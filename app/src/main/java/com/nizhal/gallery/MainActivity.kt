@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +139,14 @@ class MainActivity : AppCompatActivity() {
 
             val isAppUnlocked by appLockManager.isAppUnlocked.collectAsState()
             val appLockActive = prefs.appLockEnabled && appLockManager.hasPinConfigured()
+            var wasUnlocked by remember { mutableStateOf(isAppUnlocked) }
+            LaunchedEffect(isAppUnlocked) {
+                if (wasUnlocked && !isAppUnlocked) {
+                    externalViewUri = null
+                    externalViewMime = null
+                }
+                wasUnlocked = isAppUnlocked
+            }
             AppLockRecentsGuardEffect(enabled = appLockActive)
             if (appLockActive && !isAppUnlocked) {
                 SecureScreenEffect()
@@ -293,9 +302,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
-            externalViewUri = intent.data
-            externalViewMime = intent.type
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val validated = ExternalIntentValidator.validate(this, intent)
+        if (validated != null) {
+            externalViewUri = validated.uri
+            externalViewMime = validated.mimeType
+        } else {
+            externalViewUri = null
+            externalViewMime = null
         }
     }
 
@@ -367,12 +381,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         isInPipMode = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            latestPrefs.appLockEnabled &&
-            appLockManager.hasPinConfigured()
-        ) {
-            runCatching { setRecentsScreenshotEnabled(false) }
-            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        if (latestPrefs.appLockEnabled && appLockManager.hasPinConfigured()) {
+            externalViewUri = null
+            externalViewMime = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { setRecentsScreenshotEnabled(false) }
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
         appLockManager.onAppBackgrounded(latestPrefs.vaultAutoLockSeconds)
         if (latestPrefs.vaultAutoLockSeconds == 0) {

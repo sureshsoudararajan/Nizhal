@@ -8,6 +8,7 @@ import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.nizhal.gallery.core.common.ShareFileHelper
+import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.VaultManager
@@ -28,6 +29,9 @@ class NizhalApplication : Application(), ImageLoaderFactory {
 
     @Inject
     lateinit var appLockManager: AppLockManager
+
+    @Inject
+    lateinit var preferencesRepository: UserPreferencesRepository
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
