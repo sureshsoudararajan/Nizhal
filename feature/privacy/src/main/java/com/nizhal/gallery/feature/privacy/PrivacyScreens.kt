@@ -2,6 +2,7 @@ package com.nizhal.gallery.feature.privacy
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -112,6 +113,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -1150,6 +1152,7 @@ private fun VaultPagerViewerDialog(
                 globalProcessingMessage != null)
     }
     val showChrome = chromeVisible || isCurrentDecrypting || currentPreviewError != null
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1185,10 +1188,11 @@ private fun VaultPagerViewerDialog(
                             resumePositionMs = 0L,
                             onSavePosition = {},
                             onOpenExternal = {},
-                            onRequestPip = {},
                             controlsVisible = chromeVisible,
                             onToggleControls = { chromeVisible = !chromeVisible },
-                            vaultReaderProvider = { onOpenStreamReader(pageItem) }
+                            onRequestPip = null,
+                            vaultReaderProvider = { onOpenStreamReader(pageItem) },
+                            bottomOverlayPadding = if (isLandscape) 58.dp else 80.dp
                         )
                     } else if (decryptedFile != null) {
                         if (pageItem.isVideo) {
@@ -1200,9 +1204,10 @@ private fun VaultPagerViewerDialog(
                                 resumePositionMs = 0L,
                                 onSavePosition = {},
                                 onOpenExternal = {},
-                                onRequestPip = {},
                                 controlsVisible = chromeVisible,
-                                onToggleControls = { chromeVisible = !chromeVisible }
+                                onToggleControls = { chromeVisible = !chromeVisible },
+                                onRequestPip = null,
+                                bottomOverlayPadding = if (isLandscape) 58.dp else 80.dp
                             )
                         } else {
                             ZoomableVaultImagePage(
@@ -1269,7 +1274,10 @@ private fun VaultPagerViewerDialog(
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.65f))
                         .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .padding(
+                            horizontal = 8.dp,
+                            vertical = if (isLandscape && currentItem.isVideo) 2.dp else 6.dp
+                        )
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
@@ -1303,8 +1311,11 @@ private fun VaultPagerViewerDialog(
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.72f))
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(
+                            horizontal = 16.dp,
+                            vertical = if (isLandscape && currentItem.isVideo) 4.dp else 10.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape && currentItem.isVideo) 4.dp else 8.dp)
                 ) {
                     if (isCurrentDecrypting || (!canStreamCurrent && currentDecryptedFile == null)) {
                         Text(

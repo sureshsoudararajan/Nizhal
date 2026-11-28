@@ -42,4 +42,33 @@ class UserPreferencesRepositoryTest {
         assertTrue(prefs.reduceAnimations)
         assertTrue(prefs.removeExifGpsByDefault)
     }
+
+    @Test
+    fun `selecting color preset after custom wheel restores last non-custom mode`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+
+        // User chooses Light mode while system may be Dark, picks a preset, then uses Custom Wheel
+        repo.updateThemeMode(ThemeMode.LIGHT)
+        repo.updateColorPreset(ColorPreset.OCEAN_BLUE)
+        repo.updateCustomAccentColor(0xFFE91E63L, darkSurface = false, amoledSurface = false)
+        repo.updateThemeMode(ThemeMode.CUSTOM)
+
+        assertEquals(ThemeMode.CUSTOM, repo.userPreferences.first().themeMode)
+
+        // Clicking a preset again exits ThemeMode.CUSTOM back to LIGHT and applies preset
+        repo.updateColorPreset(ColorPreset.EMERALD_GREEN)
+        val afterPreset = repo.userPreferences.first()
+        assertEquals(ThemeMode.LIGHT, afterPreset.themeMode)
+        assertEquals(ColorPreset.EMERALD_GREEN, afterPreset.colorPreset)
+        assertFalse(afterPreset.dynamicColorEnabled)
+
+        // Enabling dynamic color after Custom Wheel also exits ThemeMode.CUSTOM cleanly
+        repo.updateThemeMode(ThemeMode.CUSTOM)
+        repo.updateDynamicColor(true)
+        val afterDynamic = repo.userPreferences.first()
+        assertEquals(ThemeMode.LIGHT, afterDynamic.themeMode)
+        assertEquals(ColorPreset.DYNAMIC, afterDynamic.colorPreset)
+        assertTrue(afterDynamic.dynamicColorEnabled)
+    }
 }

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.util.Rational
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -83,6 +85,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
+import com.nizhal.gallery.core.ui.LocalRequestPip
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.components.ConfirmDialog
 import com.nizhal.gallery.core.ui.components.EmptyState
@@ -257,14 +261,22 @@ fun MediaViewerScreen(
         context.startActivity(Intent.createChooser(intent, null))
     }
 
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isInPipMode = LocalIsInPictureInPictureMode.current
+    val requestHostPip = LocalRequestPip.current
+
     Scaffold(
         containerColor = Color.Black,
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            if (!isInPipMode) {
+                SnackbarHost(snackbarHostState)
+            }
+        }
     ) { _ ->
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = uiState.preferences.swipeToNavigate && !isCurrentZoomed,
+                userScrollEnabled = !isInPipMode && uiState.preferences.swipeToNavigate && !isCurrentZoomed,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 val item = uiState.items[page]
@@ -280,19 +292,28 @@ fun MediaViewerScreen(
                         } else 0L,
                         onSavePosition = { pos -> viewModel.savePlaybackPosition(item.id, pos) },
                         onOpenExternal = { openWithExternal(item) },
-                        onRequestPip = {
-                            val activity = context as? Activity
-                            if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                val params = PictureInPictureParams.Builder()
-                                    .setAspectRatio(Rational(16, 9))
-                                    .build()
-                                activity.enterPictureInPictureMode(params)
+                        controlsVisible = !isInPipMode && chromeVisible,
+                        onToggleControls = {
+                            if (!isInPipMode && uiState.preferences.immersiveViewerOnTap) {
+                                chromeVisible = !chromeVisible
                             }
                         },
-                        controlsVisible = chromeVisible,
-                        onToggleControls = {
-                            if (uiState.preferences.immersiveViewerOnTap) chromeVisible = !chromeVisible
-                        }
+                        onRequestPip = {
+                            if (requestHostPip != null) {
+                                requestHostPip()
+                            } else {
+                                val activity = context as? Activity
+                                if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    val params = PictureInPictureParams.Builder()
+                                        .setAspectRatio(Rational(16, 9))
+                                        .setActions(emptyList())
+                                        .build()
+                                    activity.enterPictureInPictureMode(params)
+                                }
+                            }
+                        },
+                        enableAutoPip = true,
+                        bottomOverlayPadding = if (isLandscape) 60.dp else 72.dp
                     )
                 } else {
                     ZoomableImagePage(
@@ -307,9 +328,9 @@ fun MediaViewerScreen(
                 }
             }
 
-            // Top Chrome Bar
+            // Top Chrome Bar (hidden automatically during Picture-in-Picture)
             AnimatedVisibility(
-                visible = chromeVisible,
+                visible = !isInPipMode && chromeVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter)
@@ -402,9 +423,9 @@ fun MediaViewerScreen(
                 }
             }
 
-            // Bottom Action Bar
+            // Bottom Action Bar (hidden automatically during Picture-in-Picture)
             AnimatedVisibility(
-                visible = chromeVisible,
+                visible = !isInPipMode && chromeVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -418,7 +439,7 @@ fun MediaViewerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(vertical = 8.dp)
+                            .padding(vertical = if (isLandscape && currentItem.isVideo) 2.dp else 8.dp)
                     ) {
                         IconButton(onClick = { viewModel.shareItem(currentItem) }) {
                             Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share), tint = Color.White)

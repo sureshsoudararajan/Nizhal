@@ -1,13 +1,16 @@
 package com.nizhal.gallery
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.util.Rational
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,9 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +53,9 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultManager
+import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
+import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
+import com.nizhal.gallery.core.ui.LocalRequestPip
 import com.nizhal.gallery.core.ui.R as UiR
 import com.nizhal.gallery.core.ui.theme.NizhalTheme
 import com.nizhal.gallery.feature.privacy.AppLockScreen
@@ -79,6 +87,8 @@ class MainActivity : AppCompatActivity() {
     private var latestPrefs: UserPreferences = UserPreferences()
     private var externalViewUri by mutableStateOf<Uri?>(null)
     private var externalViewMime by mutableStateOf<String?>(null)
+    private var isInPipMode by mutableStateOf(false)
+    private var isAutoPipVideoActive by mutableStateOf(false)
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -123,6 +133,11 @@ class MainActivity : AppCompatActivity() {
 
             val isAppUnlocked by appLockManager.isAppUnlocked.collectAsState()
 
+            CompositionLocalProvider(
+                LocalIsInPictureInPictureMode provides isInPipMode,
+                LocalPipPlaybackActiveSetter provides { active -> updateAutoPipState(active) },
+                LocalRequestPip provides { enterVideoPipMode() }
+            ) {
             NizhalTheme(
                 themeMode = prefs.themeMode,
                 colorPreset = prefs.colorPreset,
@@ -193,6 +208,7 @@ class MainActivity : AppCompatActivity() {
                                 .background(Color.Black)
                         ) {
                             if (isVideo) {
+                                var externalControlsVisible by remember { mutableStateOf(true) }
                                 VideoPlayerView(
                                     uri = pendingExternalUri,
                                     mediaId = -1L,
@@ -201,9 +217,15 @@ class MainActivity : AppCompatActivity() {
                                     resumePositionMs = 0L,
                                     onSavePosition = {},
                                     onOpenExternal = {},
-                                    onRequestPip = {},
-                                    controlsVisible = true,
-                                    onToggleControls = {}
+                                    controlsVisible = !isInPipMode && externalControlsVisible,
+                                    onToggleControls = {
+                                        if (!isInPipMode) {
+                                            externalControlsVisible = !externalControlsVisible
+                                        }
+                                    },
+                                    onRequestPip = { enterVideoPipMode() },
+                                    enableAutoPip = true,
+                                    bottomOverlayPadding = 16.dp
                                 )
                             } else {
                                 AsyncImage(
@@ -213,18 +235,20 @@ class MainActivity : AppCompatActivity() {
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            IconButton(
-                                onClick = { externalViewUri = null },
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .statusBarsPadding()
-                                    .padding(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = stringResource(UiR.string.cd_back),
-                                    tint = Color.White
-                                )
+                            if (!isInPipMode) {
+                                IconButton(
+                                    onClick = { externalViewUri = null },
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .statusBarsPadding()
+                                        .padding(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(UiR.string.cd_back),
+                                        tint = Color.White
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -244,6 +268,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            }
         }
     }
 
@@ -259,6 +284,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            isAutoPipVideoActive &&
+            !isInPictureInPictureMode
+        ) {
+            enterVideoPipMode()
+        }
+    }
+
+    private fun canAllowPipNow(): Boolean {
+        return !(latestPrefs.appLockEnabled &&
+            appLockManager.hasPinConfigured() &&
+            !appLockManager.isAppUnlocked.value)
+    }
+
+    private fun hasPipFeature(): Boolean {
+        return runCatching {
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        }.getOrDefault(false)
+    }
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(emptyList())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter && canAllowPipNow())
+        }
+        return builder.build()
+    }
+
+    private fun updateAutoPipState(active: Boolean) {
+        isAutoPipVideoActive = active
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            hasPipFeature() &&
+            !isInPictureInPictureMode
+        ) {
+            runCatching { setPictureInPictureParams(buildPipParams(active)) }
+        }
+    }
+
+    private fun enterVideoPipMode() {
+        if (hasPipFeature() && canAllowPipNow() && !isInPictureInPictureMode) {
+            runCatching { enterPictureInPictureMode(buildPipParams(isAutoPipVideoActive)) }
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         evaluatePermissions()
@@ -270,6 +351,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        isInPipMode = false
         appLockManager.onAppBackgrounded(latestPrefs.vaultAutoLockSeconds)
         if (latestPrefs.vaultAutoLockSeconds == 0) {
             vaultManager.clearDecryptedPreviews()

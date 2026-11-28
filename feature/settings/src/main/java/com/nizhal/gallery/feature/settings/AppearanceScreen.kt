@@ -97,8 +97,24 @@ fun AppearanceScreen(
     var stagedHexInput by remember(prefs.customAccentColor) {
         mutableStateOf(String.format("#%06X", prefs.customAccentColor.toInt() and 0xFFFFFF))
     }
-    var stagedDarkBase by remember(prefs.customDarkSurface) { mutableStateOf(prefs.customDarkSurface) }
-    var stagedAmoledBase by remember(prefs.customAmoledSurface) { mutableStateOf(prefs.customAmoledSurface) }
+    var stagedDarkBase by remember(prefs.themeMode, prefs.customDarkSurface) {
+        mutableStateOf(
+            when (prefs.themeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
+                ThemeMode.SYSTEM, ThemeMode.CUSTOM -> prefs.customDarkSurface
+            }
+        )
+    }
+    var stagedAmoledBase by remember(prefs.themeMode, prefs.customAmoledSurface) {
+        mutableStateOf(
+            when (prefs.themeMode) {
+                ThemeMode.AMOLED -> true
+                ThemeMode.LIGHT, ThemeMode.DARK -> false
+                ThemeMode.SYSTEM, ThemeMode.CUSTOM -> prefs.customAmoledSurface
+            }
+        )
+    }
 
     val stagedColor = Color.hsv(
         hue = stagedHue.coerceIn(0f, 360f),
@@ -111,9 +127,7 @@ fun AppearanceScreen(
         stagedHexInput = String.format("#%06X", c.toArgb() and 0xFFFFFF)
     }
 
-    val isPreviewingCustom = stagedColor.toArgb() != prefs.customAccentColor.toInt() ||
-        stagedDarkBase != prefs.customDarkSurface ||
-        stagedAmoledBase != prefs.customAmoledSurface
+    var isEditingCustomWheel by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -158,7 +172,25 @@ fun AppearanceScreen(
                             modes.forEach { (mode, label) ->
                                 FilterChip(
                                     selected = prefs.themeMode == mode,
-                                    onClick = { viewModel.setThemeMode(mode) },
+                                    onClick = {
+                                        isEditingCustomWheel = false
+                                        when (mode) {
+                                            ThemeMode.LIGHT -> {
+                                                stagedDarkBase = false
+                                                stagedAmoledBase = false
+                                            }
+                                            ThemeMode.DARK -> {
+                                                stagedDarkBase = true
+                                                stagedAmoledBase = false
+                                            }
+                                            ThemeMode.AMOLED -> {
+                                                stagedDarkBase = true
+                                                stagedAmoledBase = true
+                                            }
+                                            ThemeMode.SYSTEM, ThemeMode.CUSTOM -> Unit
+                                        }
+                                        viewModel.setThemeMode(mode)
+                                    },
                                     label = { Text(label) }
                                 )
                             }
@@ -207,7 +239,7 @@ fun AppearanceScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 row.forEach { preset ->
-                                    val selected = prefs.colorPreset == preset
+                                    val selected = prefs.themeMode != ThemeMode.CUSTOM && prefs.colorPreset == preset
                                     val swatch = if (preset == ColorPreset.DYNAMIC) dynamicSwatch else getColorPresetSeedColor(preset)
                                     val label = presetLabels[preset] ?: preset.key
                                     Surface(
@@ -217,7 +249,10 @@ fun AppearanceScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { viewModel.setColorPreset(preset) }
+                                            .clickable {
+                                                isEditingCustomWheel = false
+                                                viewModel.setColorPreset(preset)
+                                            }
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -262,8 +297,11 @@ fun AppearanceScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Switch(
-                                checked = prefs.dynamicColorEnabled,
-                                onCheckedChange = viewModel::setDynamicColor
+                                checked = prefs.dynamicColorEnabled && prefs.themeMode != ThemeMode.CUSTOM,
+                                onCheckedChange = { enabled ->
+                                    isEditingCustomWheel = false
+                                    viewModel.setDynamicColor(enabled)
+                                }
                             )
                         }
                     }
@@ -315,6 +353,7 @@ fun AppearanceScreen(
                                 saturation = stagedSaturation,
                                 value = stagedValue,
                                 onHueSaturationChanged = { h, s ->
+                                    isEditingCustomWheel = true
                                     stagedHue = h
                                     stagedSaturation = s
                                     syncHexFromHsv(h, s, stagedValue)
@@ -326,6 +365,7 @@ fun AppearanceScreen(
                         Slider(
                             value = stagedHue,
                             onValueChange = {
+                                isEditingCustomWheel = true
                                 stagedHue = it
                                 syncHexFromHsv(it, stagedSaturation, stagedValue)
                             },
@@ -336,6 +376,7 @@ fun AppearanceScreen(
                         Slider(
                             value = stagedSaturation,
                             onValueChange = {
+                                isEditingCustomWheel = true
                                 stagedSaturation = it
                                 syncHexFromHsv(stagedHue, it, stagedValue)
                             },
@@ -346,6 +387,7 @@ fun AppearanceScreen(
                         Slider(
                             value = stagedValue,
                             onValueChange = {
+                                isEditingCustomWheel = true
                                 stagedValue = it
                                 syncHexFromHsv(stagedHue, stagedSaturation, it)
                             },
@@ -355,6 +397,7 @@ fun AppearanceScreen(
                         OutlinedTextField(
                             value = stagedHexInput,
                             onValueChange = { raw ->
+                                isEditingCustomWheel = true
                                 stagedHexInput = raw.uppercase().take(7)
                                 val cleaned = stagedHexInput.removePrefix("#")
                                 if (cleaned.length == 6) {
@@ -389,6 +432,7 @@ fun AppearanceScreen(
                                         .clip(CircleShape)
                                         .background(sw)
                                         .clickable {
+                                            isEditingCustomWheel = true
                                             val hsv = FloatArray(3)
                                             android.graphics.Color.colorToHSV(sw.toArgb(), hsv)
                                             stagedHue = hsv[0]
@@ -403,6 +447,7 @@ fun AppearanceScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.custom_dark_base), modifier = Modifier.weight(1f))
                             Switch(checked = stagedDarkBase, onCheckedChange = {
+                                isEditingCustomWheel = true
                                 stagedDarkBase = it
                                 if (!it) stagedAmoledBase = false
                             })
@@ -410,6 +455,7 @@ fun AppearanceScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.custom_amoled_base), modifier = Modifier.weight(1f))
                             Switch(checked = stagedAmoledBase, onCheckedChange = {
+                                isEditingCustomWheel = true
                                 stagedAmoledBase = it
                                 if (it) stagedDarkBase = true
                             })
@@ -417,6 +463,7 @@ fun AppearanceScreen(
 
                         Button(
                             onClick = {
+                                isEditingCustomWheel = false
                                 val argbLong = stagedColor.toArgb().toLong() and 0xFFFFFFFFL
                                 viewModel.applyCustomColor(argbLong, stagedDarkBase, stagedAmoledBase)
                             },
@@ -430,7 +477,7 @@ fun AppearanceScreen(
 
             // 4. Live Theme Preview (Section 3.6 - Buttons, Cards, Nav Bar, Thumbnails, Dialogs, Typography, Backgrounds)
             item {
-                val previewMode = if (isPreviewingCustom || prefs.themeMode == ThemeMode.CUSTOM) {
+                val previewMode = if (isEditingCustomWheel || prefs.themeMode == ThemeMode.CUSTOM) {
                     ThemeMode.CUSTOM
                 } else {
                     prefs.themeMode

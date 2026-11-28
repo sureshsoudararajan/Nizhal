@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Upgraded In-Built Video Player (Gallery, Private Vault & External Intents):**
+  - Vertical right-side swipe gestures (down-to-up increases, up-to-down decreases) for media sound level and left-side vertical swipe gestures for screen brightness with live vertical bar HUDs (`VideoPlayerView.kt`).
+  - Dedicated `-10s` / `+10s` seek buttons (`Replay10` / `Forward10`) and left/right double-tap 10-second seek support with feedback pill overlays (full support for Private Vault `NZL3` streaming & decrypted playback).
+  - Portrait / Landscape screen orientation toggle button inside player controls.
+- **Automatic & Clean Picture-in-Picture (PiP):**
+  - Automatically enters PiP when minimizing the app during active video playback (`setAutoEnterEnabled` on Android 12+ and `onUserLeaveHint` on Android 8–11).
+  - Hides top bar, action icons (`Share`, `Favorite`, `Rotate`, `Info`, `Delete`), and player control bars in PiP mode so only clean video and OS fullscreen controls remain visible.
+
+### Fixed
+- **Appearance Color Presets After Custom Wheel:** Selecting any Color Preset or enabling Dynamic Color after applying a Custom Color Wheel accent now exits `ThemeMode.CUSTOM` back to the user's previous non-custom theme mode (`LIGHT`, `DARK`, `AMOLED`, or `SYSTEM`), immediately applying the selected preset cleanly (`UserPreferencesRepository`, `AppearanceScreen`).
+
+---
+
 ## [1.0.0] - 2026-11-28
 
 Initial stable open-source release of **Nizhal** (`com.nizhal.gallery`).

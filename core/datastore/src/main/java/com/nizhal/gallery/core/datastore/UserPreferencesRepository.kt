@@ -128,6 +128,7 @@ class UserPreferencesRepository @Inject constructor(
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val LAST_STANDARD_THEME_MODE = stringPreferencesKey("last_standard_theme_mode")
         val COLOR_PRESET = stringPreferencesKey("color_preset")
         val CUSTOM_ACCENT_COLOR = longPreferencesKey("custom_accent_color")
         val CUSTOM_DARK_SURFACE = booleanPreferencesKey("custom_dark_surface")
@@ -210,13 +211,37 @@ class UserPreferencesRepository @Inject constructor(
         )
     }
 
-    suspend fun updateThemeMode(mode: ThemeMode) { dataStore.edit { it[Keys.THEME_MODE] = mode.name } }
+    private fun resolveFallbackStandardMode(prefs: Preferences): ThemeMode {
+        val saved = prefs[Keys.LAST_STANDARD_THEME_MODE]
+            ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            ?.takeIf { it != ThemeMode.CUSTOM }
+        if (saved != null) return saved
+        return when {
+            prefs[Keys.CUSTOM_AMOLED_SURFACE] == true -> ThemeMode.AMOLED
+            prefs[Keys.CUSTOM_DARK_SURFACE] == true -> ThemeMode.DARK
+            else -> ThemeMode.LIGHT
+        }
+    }
+
+    suspend fun updateThemeMode(mode: ThemeMode) {
+        dataStore.edit {
+            it[Keys.THEME_MODE] = mode.name
+            if (mode != ThemeMode.CUSTOM) {
+                it[Keys.LAST_STANDARD_THEME_MODE] = mode.name
+            }
+        }
+    }
+
     suspend fun updateColorPreset(preset: ColorPreset) {
         dataStore.edit {
             it[Keys.COLOR_PRESET] = preset.key
             it[Keys.DYNAMIC_COLOR] = (preset == ColorPreset.DYNAMIC)
+            if (it[Keys.THEME_MODE] == ThemeMode.CUSTOM.name) {
+                it[Keys.THEME_MODE] = resolveFallbackStandardMode(it).name
+            }
         }
     }
+
     suspend fun updateCustomAccentColor(color: Long, darkSurface: Boolean? = null, amoledSurface: Boolean? = null) {
         dataStore.edit {
             it[Keys.CUSTOM_ACCENT_COLOR] = color
@@ -224,10 +249,16 @@ class UserPreferencesRepository @Inject constructor(
             if (amoledSurface != null) it[Keys.CUSTOM_AMOLED_SURFACE] = amoledSurface
         }
     }
+
     suspend fun updateDynamicColor(enabled: Boolean) {
         dataStore.edit {
             it[Keys.DYNAMIC_COLOR] = enabled
-            if (enabled) it[Keys.COLOR_PRESET] = ColorPreset.DYNAMIC.key
+            if (enabled) {
+                it[Keys.COLOR_PRESET] = ColorPreset.DYNAMIC.key
+                if (it[Keys.THEME_MODE] == ThemeMode.CUSTOM.name) {
+                    it[Keys.THEME_MODE] = resolveFallbackStandardMode(it).name
+                }
+            }
         }
     }
     suspend fun updateGridColumns(columns: Int) { dataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(2, 6) } }
