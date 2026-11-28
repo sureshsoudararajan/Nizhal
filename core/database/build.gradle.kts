@@ -37,6 +37,10 @@ ksp {
     arg("room.incremental", "true")
 }
 
+afterEvaluate {
+    tasks.findByName("mergeDebugUnitTestAssets")?.dependsOn("kspDebugKotlin")
+}
+
 dependencies {
     implementation(project(":core:common"))
 

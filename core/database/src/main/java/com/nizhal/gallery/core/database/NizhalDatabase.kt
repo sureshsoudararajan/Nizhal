@@ -3,6 +3,7 @@ package com.nizhal.gallery.core.database
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.nizhal.gallery.core.database.dao.AlbumDao
 import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
 import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
@@ -23,6 +24,8 @@ import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import com.nizhal.gallery.core.database.security.EncryptedVaultMediaDao
+import com.nizhal.gallery.core.database.security.VaultMetadataFieldCipher
 
 @Database(
     entities = [
@@ -37,7 +40,7 @@ import com.nizhal.gallery.core.database.entity.VaultMediaEntity
         ExcludedFolderEntity::class,
         RecentlyDeletedEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class NizhalDatabase : RoomDatabase() {
@@ -48,11 +51,62 @@ abstract class NizhalDatabase : RoomDatabase() {
     abstract fun customAlbumMediaDao(): CustomAlbumMediaDao
     abstract fun folderAlbumPrefDao(): FolderAlbumPrefDao
     abstract fun recentlyViewedDao(): RecentlyViewedDao
-    abstract fun vaultMediaDao(): VaultMediaDao
+    protected abstract fun vaultMediaDaoRaw(): VaultMediaDao
     abstract fun excludedFolderDao(): ExcludedFolderDao
     abstract fun recentlyDeletedDao(): RecentlyDeletedDao
 
+    private val encryptedVaultDao: VaultMediaDao by lazy {
+        EncryptedVaultMediaDao(vaultMediaDaoRaw())
+    }
+
+    open fun vaultMediaDao(): VaultMediaDao = encryptedVaultDao
+
     companion object {
-        val MIGRATIONS: Array<Migration> = emptyArray()
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.query("SELECT id, originalPath, displayName FROM vault_media").use { cursor ->
+                    val idIdx = cursor.getColumnIndexOrThrow("id")
+                    val pathIdx = cursor.getColumnIndexOrThrow("originalPath")
+                    val nameIdx = cursor.getColumnIndexOrThrow("displayName")
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idIdx)
+                        val rawPath = cursor.getString(pathIdx) ?: ""
+                        val rawName = cursor.getString(nameIdx) ?: ""
+                        val encPath = if (
+                            VaultMetadataFieldCipher.isValidCiphertext(
+                                rawPath,
+                                VaultMetadataFieldCipher.AAD_ORIGINAL_PATH
+                            )
+                        ) {
+                            rawPath
+                        } else {
+                            VaultMetadataFieldCipher.encryptField(
+                                rawPath,
+                                VaultMetadataFieldCipher.AAD_ORIGINAL_PATH
+                            )
+                        }
+                        val encName = if (
+                            VaultMetadataFieldCipher.isValidCiphertext(
+                                rawName,
+                                VaultMetadataFieldCipher.AAD_DISPLAY_NAME
+                            )
+                        ) {
+                            rawName
+                        } else {
+                            VaultMetadataFieldCipher.encryptField(
+                                rawName,
+                                VaultMetadataFieldCipher.AAD_DISPLAY_NAME
+                            )
+                        }
+                        db.execSQL(
+                            "UPDATE vault_media SET originalPath = ?, displayName = ? WHERE id = ?",
+                            arrayOf<Any>(encPath, encName, id)
+                        )
+                    }
+                }
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
     }
 }
