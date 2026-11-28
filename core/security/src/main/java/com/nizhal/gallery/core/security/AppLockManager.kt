@@ -291,7 +291,7 @@ class AppLockManager @VisibleForTesting internal constructor(
             .commit()
         _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
         _isAppUnlocked.value = true
-        _isVaultUnlocked.value = false
+        setVaultLocked()
     }
 
     fun markUnlockedViaBiometric(target: LockTarget = LockTarget.VAULT) {
@@ -388,17 +388,21 @@ class AppLockManager @VisibleForTesting internal constructor(
         }
     }
 
+    private fun setVaultLocked() {
+        _isVaultUnlocked.value = false
+        lastVaultExitTimestamp = 0L
+        VaultManager.wipePreviewCaches(context)
+    }
+
     fun lockApp() {
         if (hasPinConfigured()) {
             _isAppUnlocked.value = false
         }
-        _isVaultUnlocked.value = false
-        lastVaultExitTimestamp = 0L
+        setVaultLocked()
     }
 
     fun lockVault() {
-        _isVaultUnlocked.value = false
-        lastVaultExitTimestamp = 0L
+        setVaultLocked()
     }
 
     fun onVaultScreenEntered(autoLockSeconds: Int) {
@@ -411,8 +415,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     fun onVaultScreenLeft(autoLockSeconds: Int) {
         if (!hasPinConfigured()) return
         if (autoLockSeconds == 0) {
-            _isVaultUnlocked.value = false
-            lastVaultExitTimestamp = 0L
+            setVaultLocked()
         } else if (_isVaultUnlocked.value) {
             lastVaultExitTimestamp = System.currentTimeMillis()
         }
@@ -421,15 +424,13 @@ class AppLockManager @VisibleForTesting internal constructor(
     fun enforceVaultTimeoutIfExpired(autoLockSeconds: Int) {
         if (!_isVaultUnlocked.value) return
         if (autoLockSeconds == 0 && (lastVaultExitTimestamp > 0L || lastBackgroundTimestamp > 0L)) {
-            _isVaultUnlocked.value = false
-            lastVaultExitTimestamp = 0L
+            setVaultLocked()
             return
         }
         if (autoLockSeconds > 0 && lastVaultExitTimestamp > 0L) {
             val elapsedSec = (System.currentTimeMillis() - lastVaultExitTimestamp) / 1000L
             if (elapsedSec >= autoLockSeconds) {
-                _isVaultUnlocked.value = false
-                lastVaultExitTimestamp = 0L
+                setVaultLocked()
             }
         }
     }
@@ -438,8 +439,7 @@ class AppLockManager @VisibleForTesting internal constructor(
         val now = System.currentTimeMillis()
         lastBackgroundTimestamp = now
         if (autoLockSeconds == 0) {
-            _isVaultUnlocked.value = false
-            lastVaultExitTimestamp = 0L
+            setVaultLocked()
         } else if (_isVaultUnlocked.value) {
             lastVaultExitTimestamp = now
         }
@@ -453,8 +453,7 @@ class AppLockManager @VisibleForTesting internal constructor(
         if (lastBackgroundTimestamp > 0L && _isVaultUnlocked.value) {
             val elapsedSec = (System.currentTimeMillis() - lastBackgroundTimestamp) / 1000L
             if (autoLockSeconds >= 0 && elapsedSec >= autoLockSeconds) {
-                _isVaultUnlocked.value = false
-                lastVaultExitTimestamp = 0L
+                setVaultLocked()
             }
         }
     }

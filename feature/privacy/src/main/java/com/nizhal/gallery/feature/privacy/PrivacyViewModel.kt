@@ -18,9 +18,6 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,11 +30,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 data class PrivacyUiState(
@@ -52,11 +45,9 @@ data class PrivacyUiState(
     val vaultItems: List<VaultMediaEntity> = emptyList(),
     val publicMedia: List<MediaItem> = emptyList(),
     val generatedRecoveryCode: String? = null,
-    val previewFiles: Map<Long, File> = emptyMap(),
     val fullPreviewFiles: Map<Long, File> = emptyMap(),
     val previewErrors: Map<Long, String> = emptyMap(),
     val selectedVaultIds: Set<Long> = emptySet(),
-    val isDecryptingThumbnails: Boolean = false,
     val decryptingItemIds: Set<Long> = emptySet(),
     val processingMessage: String? = null,
     val pinError: String? = null,
@@ -64,7 +55,7 @@ data class PrivacyUiState(
     val lockoutRemainingSeconds: Long = 0L
 ) {
     val canRestore: Boolean
-        get() = processingMessage == null && !isDecryptingThumbnails && decryptingItemIds.isEmpty()
+        get() = processingMessage == null && decryptingItemIds.isEmpty()
 }
 
 sealed interface PrivacyEvent {
@@ -82,47 +73,39 @@ class PrivacyViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val generatedRecoveryCode = MutableStateFlow<String?>(null)
-    private val previewFiles = MutableStateFlow<Map<Long, File>>(emptyMap())
     private val fullPreviewFiles = MutableStateFlow<Map<Long, File>>(emptyMap())
     private val previewErrors = MutableStateFlow<Map<Long, String>>(emptyMap())
     private val selectedVaultIds = MutableStateFlow<Set<Long>>(emptySet())
-    private val isDecryptingThumbnails = MutableStateFlow(false)
     private val decryptingItemIds = MutableStateFlow<Set<Long>>(emptySet())
     private val processingMessage = MutableStateFlow<String?>(null)
     private val pinError = MutableStateFlow<String?>(null)
     private val securityRevision = MutableStateFlow(0)
-    private val inFlightThumbIds = ConcurrentHashMap.newKeySet<Long>()
-    private val activeThumbBatches = AtomicInteger(0)
 
     private val _events = MutableSharedFlow<PrivacyEvent>()
     val events = _events.asSharedFlow()
 
     private val decryptMetaFlow = combine(
-        isDecryptingThumbnails,
         decryptingItemIds,
         previewErrors,
         appLockManager.lockoutState
-    ) { thumbsBusy, itemIds, errors, lockout -> Quad(thumbsBusy, itemIds, errors, lockout) }
+    ) { itemIds, errors, lockout -> Triple(itemIds, errors, lockout) }
 
     private val transientState = combine(
         generatedRecoveryCode,
-        previewFiles,
         fullPreviewFiles,
         selectedVaultIds,
         combine(processingMessage, pinError, securityRevision, decryptMetaFlow) { msg, err, rev, dec ->
-            TransientMeta(msg, err, rev, dec.first, dec.second, dec.third, dec.fourth)
+            TransientMeta(msg, err, rev, dec.first, dec.second, dec.third)
         }
-    ) { rec, thumbs, fulls, selected, meta ->
+    ) { rec, fulls, selected, meta ->
         TransientPrivacyState(
             recoveryCode = rec,
-            thumbs = thumbs,
             fulls = fulls,
             previewErrors = meta.previewErrors,
             selectedIds = selected,
             processingMessage = meta.msg,
             pinError = meta.err,
             revision = meta.rev,
-            isDecryptingThumbnails = meta.thumbsBusy,
             decryptingItemIds = meta.decryptIds,
             lockoutState = meta.lockoutState
         )
@@ -153,11 +136,9 @@ class PrivacyViewModel @Inject constructor(
             vaultItems = vaultList,
             publicMedia = media,
             generatedRecoveryCode = transient.recoveryCode,
-            previewFiles = transient.thumbs,
             fullPreviewFiles = transient.fulls,
             previewErrors = transient.previewErrors,
             selectedVaultIds = transient.selectedIds,
-            isDecryptingThumbnails = transient.isDecryptingThumbnails,
             decryptingItemIds = transient.decryptingItemIds,
             processingMessage = transient.processingMessage,
             pinError = transient.pinError,
@@ -193,16 +174,13 @@ class PrivacyViewModel @Inject constructor(
                 }
         }
         viewModelScope.launch {
-            combine(
-                appLockManager.isVaultUnlocked,
-                vaultManager.vaultItems
-            ) { unlocked, items -> unlocked to items }
-                .distinctUntilChanged()
-                .collectLatest { (unlocked, items) ->
-                    if (unlocked && items.isNotEmpty()) {
-                        decryptGridThumbnails(items)
-                    }
+            appLockManager.isVaultUnlocked.collect { unlocked ->
+                if (!unlocked) {
+                    fullPreviewFiles.value = emptyMap()
+                    previewErrors.value = emptyMap()
+                    selectedVaultIds.value = emptySet()
                 }
+            }
         }
     }
 
@@ -367,52 +345,15 @@ class PrivacyViewModel @Inject constructor(
         previewErrors.value = emptyMap()
         if (timeout == 0) {
             vaultManager.clearDecryptedPreviews()
-            previewFiles.value = emptyMap()
             selectedVaultIds.value = emptySet()
-            inFlightThumbIds.clear()
         }
     }
 
     fun lockVaultNow() {
         appLockManager.lockVault()
-        vaultManager.clearDecryptedPreviews()
-        previewFiles.value = emptyMap()
         fullPreviewFiles.value = emptyMap()
         previewErrors.value = emptyMap()
         selectedVaultIds.value = emptySet()
-        inFlightThumbIds.clear()
-    }
-
-    fun decryptGridThumbnails(items: List<VaultMediaEntity>) {
-        val missing = items.filter { !previewFiles.value.containsKey(it.id) && inFlightThumbIds.add(it.id) }
-        if (missing.isEmpty()) return
-        viewModelScope.launch {
-            activeThumbBatches.incrementAndGet()
-            isDecryptingThumbnails.value = true
-            try {
-                val semaphore = Semaphore(4)
-                coroutineScope {
-                    missing.map { item ->
-                        async {
-                            try {
-                                semaphore.withPermit {
-                                    vaultManager.decryptToThumbnailFile(item).getOrNull()?.let { thumbFile ->
-                                        previewFiles.value = previewFiles.value + (item.id to thumbFile)
-                                    }
-                                }
-                            } finally {
-                                inFlightThumbIds.remove(item.id)
-                            }
-                        }
-                    }.awaitAll()
-                }
-            } finally {
-                if (activeThumbBatches.decrementAndGet() <= 0) {
-                    activeThumbBatches.set(0)
-                    isDecryptingThumbnails.value = false
-                }
-            }
-        }
     }
 
     fun isDirectStreamSupported(item: VaultMediaEntity): Boolean =
@@ -519,7 +460,7 @@ class PrivacyViewModel @Inject constructor(
 
     private fun restoreItemsFromVault(items: List<VaultMediaEntity>) {
         viewModelScope.launch {
-            if (isDecryptingThumbnails.value || decryptingItemIds.value.isNotEmpty() || processingMessage.value != null) {
+            if (decryptingItemIds.value.isNotEmpty() || processingMessage.value != null) {
                 _events.emit(
                     PrivacyEvent.ShowMessage("Decrypting media, please wait… Restore is allowed only after decryption finishes.")
                 )
@@ -530,7 +471,6 @@ class PrivacyViewModel @Inject constructor(
             items.forEach { item ->
                 vaultManager.exportBackToGallery(item).onSuccess {
                     successCount++
-                    previewFiles.value = previewFiles.value - item.id
                     fullPreviewFiles.value = fullPreviewFiles.value - item.id
                 }
             }
@@ -565,7 +505,6 @@ class PrivacyViewModel @Inject constructor(
             items.forEach { item ->
                 if (vaultManager.deleteVaultItem(item.id)) {
                     deletedCount++
-                    previewFiles.value = previewFiles.value - item.id
                     fullPreviewFiles.value = fullPreviewFiles.value - item.id
                 }
             }
@@ -576,18 +515,10 @@ class PrivacyViewModel @Inject constructor(
     }
 }
 
-private data class Quad<A, B, C, D>(
-    val first: A,
-    val second: B,
-    val third: C,
-    val fourth: D
-)
-
 private data class TransientMeta(
     val msg: String?,
     val err: String?,
     val rev: Int,
-    val thumbsBusy: Boolean,
     val decryptIds: Set<Long>,
     val previewErrors: Map<Long, String>,
     val lockoutState: LockoutState
@@ -595,14 +526,12 @@ private data class TransientMeta(
 
 private data class TransientPrivacyState(
     val recoveryCode: String?,
-    val thumbs: Map<Long, File>,
     val fulls: Map<Long, File>,
     val previewErrors: Map<Long, String>,
     val selectedIds: Set<Long>,
     val processingMessage: String?,
     val pinError: String?,
     val revision: Int,
-    val isDecryptingThumbnails: Boolean,
     val decryptingItemIds: Set<Long>,
     val lockoutState: LockoutState
 )

@@ -1,32 +1,91 @@
 package com.nizhal.gallery
 
 import android.app.Application
+import androidx.annotation.VisibleForTesting
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.nizhal.gallery.core.security.AppLockManager
+import com.nizhal.gallery.core.security.VaultManager
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 @HiltAndroidApp
 class NizhalApplication : Application(), ImageLoaderFactory {
+
+    @Inject
+    lateinit var vaultManager: VaultManager
+
+    @Inject
+    lateinit var appLockManager: AppLockManager
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @VisibleForTesting
+    internal var startupCleanupJob: Job? = null
+
+    @Volatile
+    private var cachedImageLoader: ImageLoader? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startupCleanupJob = applicationScope.launch(Dispatchers.IO) {
+            VaultManager.wipePreviewCaches(this@NizhalApplication)
+        }
+        applicationScope.launch {
+            var wasUnlocked = false
+            appLockManager.isVaultUnlocked.collect { unlocked ->
+                if (unlocked) {
+                    wasUnlocked = true
+                } else {
+                    if (wasUnlocked) {
+                        withContext(Dispatchers.IO) {
+                            VaultManager.wipePreviewCaches(this@NizhalApplication)
+                        }
+                        clearCoilMemoryCache()
+                        wasUnlocked = false
+                    } else {
+                        clearCoilMemoryCache()
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun clearCoilMemoryCache() {
+        cachedImageLoader?.memoryCache?.clear()
+    }
+
     override fun newImageLoader(): ImageLoader {
-        return ImageLoader.Builder(this)
-            .components {
-                add(VideoFrameDecoder.Factory())
-            }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    .maxSizePercent(0.25)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache"))
-                    .maxSizePercent(0.05)
-                    .build()
-            }
-            .crossfade(true)
-            .build()
+        return cachedImageLoader ?: synchronized(this) {
+            cachedImageLoader ?: ImageLoader.Builder(this)
+                .components {
+                    add(VaultThumbnailKeyer())
+                    add(VaultThumbnailFetcher.Factory(vaultManager, appLockManager))
+                    add(VideoFrameDecoder.Factory())
+                }
+                .memoryCache {
+                    MemoryCache.Builder(this)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(cacheDir.resolve("image_cache"))
+                        .maxSizePercent(0.05)
+                        .build()
+                }
+                .crossfade(true)
+                .build()
+                .also { cachedImageLoader = it }
+        }
     }
 }

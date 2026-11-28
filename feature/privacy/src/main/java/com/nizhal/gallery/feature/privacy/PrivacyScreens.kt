@@ -129,6 +129,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.nizhal.gallery.core.common.formatDuration
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
@@ -136,6 +138,7 @@ import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.security.BiometricHelper
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
+import com.nizhal.gallery.core.security.VaultThumbnailRequest
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
@@ -664,7 +667,6 @@ fun VaultScreen(
             items = uiState.vaultItems,
             initialItem = initialItem,
             fullPreviewFiles = uiState.fullPreviewFiles,
-            previewFiles = uiState.previewFiles,
             previewErrors = uiState.previewErrors,
             decryptingItemIds = uiState.decryptingItemIds,
             globalProcessingMessage = uiState.processingMessage,
@@ -816,9 +818,7 @@ fun VaultScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                val bannerText = uiState.processingMessage ?: if (uiState.isDecryptingThumbnails) {
-                    stringResource(R.string.decrypting_thumbnails_wait)
-                } else null
+                val bannerText = uiState.processingMessage
                 bannerText?.let { status ->
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -845,6 +845,7 @@ fun VaultScreen(
                         onAction = { showImportDialog = true }
                     )
                 } else {
+                    val context = LocalContext.current
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(8.dp),
@@ -853,7 +854,13 @@ fun VaultScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(uiState.vaultItems, key = { it.id }) { item ->
-                            val file = uiState.previewFiles[item.id]
+                            var thumbLoadFailed by remember(item.id, item.encryptedFileName) { mutableStateOf(false) }
+                            val thumbRequest = remember(item.id, item.encryptedFileName) {
+                                ImageRequest.Builder(context)
+                                    .data(VaultThumbnailRequest(item))
+                                    .diskCachePolicy(CachePolicy.DISABLED)
+                                    .build()
+                            }
                             val isSelected = item.id in uiState.selectedVaultIds
                             Card(
                                 shape = RoundedCornerShape(10.dp),
@@ -881,11 +888,12 @@ fun VaultScreen(
                                     )
                             ) {
                                 Box(Modifier.fillMaxSize()) {
-                                    if (file != null) {
+                                    if (!thumbLoadFailed) {
                                         AsyncImage(
-                                            model = file,
+                                            model = thumbRequest,
                                             contentDescription = item.displayName,
                                             contentScale = ContentScale.Crop,
+                                            onError = { thumbLoadFailed = true },
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
@@ -1131,7 +1139,6 @@ private fun VaultPagerViewerDialog(
     items: List<VaultMediaEntity>,
     initialItem: VaultMediaEntity,
     fullPreviewFiles: Map<Long, File>,
-    previewFiles: Map<Long, File>,
     previewErrors: Map<Long, String>,
     decryptingItemIds: Set<Long>,
     globalProcessingMessage: String?,
@@ -1211,8 +1218,8 @@ private fun VaultPagerViewerDialog(
                     canStreamDirectly(pageItem)
                 }
                 val decryptedFile = fullPreviewFiles[pageItem.id]
-                val thumbnailFile = previewFiles[pageItem.id]
                 val previewError = previewErrors[pageItem.id]
+                val context = LocalContext.current
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (canStreamPage && pageItem.isVideo) {
@@ -1259,9 +1266,15 @@ private fun VaultPagerViewerDialog(
                             )
                         }
                     } else {
-                        if (thumbnailFile != null && !pageItem.isVideo) {
+                        if (!pageItem.isVideo) {
+                            val thumbRequest = remember(pageItem.id, pageItem.encryptedFileName) {
+                                ImageRequest.Builder(context)
+                                    .data(VaultThumbnailRequest(pageItem))
+                                    .diskCachePolicy(CachePolicy.DISABLED)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = thumbnailFile,
+                                model = thumbRequest,
                                 contentDescription = pageItem.displayName,
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.fillMaxSize()

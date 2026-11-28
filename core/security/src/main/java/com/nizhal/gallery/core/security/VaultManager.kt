@@ -52,6 +52,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.sync.Mutex
 
+data class VaultThumbnailRequest(
+    val entity: VaultMediaEntity
+)
+
 data class VaultSourceDescriptor(
     val sourceUri: Uri,
     val originalMediaId: Long,
@@ -323,16 +327,7 @@ class VaultManager internal constructor(
                 dateAdded = System.currentTimeMillis()
             )
             val insertedId = vaultMediaDao.insert(entity)
-            val inserted = entity.copy(id = insertedId)
-            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
-                runCatching {
-                    val thumbFile = File(previewThumbDir, "thumb_${inserted.id}.jpg")
-                    BufferedOutputStream(FileOutputStream(thumbFile), IO_BUFFER_SIZE).use { out ->
-                        out.write(thumbBytes)
-                    }
-                }
-            }
-            inserted
+            entity.copy(id = insertedId)
         }
     }
 
@@ -366,38 +361,49 @@ class VaultManager internal constructor(
         }
     }
 
-    suspend fun decryptToThumbnailFile(item: VaultMediaEntity): Result<File> = withContext(Dispatchers.IO) {
+    /**
+     * Decrypts [item]'s thumbnail directly into memory without persisting plaintext thumbnails
+     * in [previewThumbDir]. Legacy items lacking an encrypted `.thumb` sidecar generate one
+     * once via an ephemeral temp file inside [previewCacheDir] and delete that temp file before
+     * returning.
+     */
+    suspend fun decryptThumbnailBytes(item: VaultMediaEntity): Result<ByteArray> = withContext(Dispatchers.IO) {
         val lock = thumbMutexes.computeIfAbsent(item.id) { Mutex() }
         lock.lock()
         try {
             runCatching {
-                val thumbFile = File(previewThumbDir, "thumb_${item.id}.jpg")
-                if (thumbFile.exists() && thumbFile.length() > 0L) return@runCatching thumbFile
-
-                // Fast path: decrypt only the ~15KB encrypted sidecar thumbnail instead of full media
                 val encThumb = thumbArchiveFile(item.encryptedFileName)
                 if (encThumb.exists() && encThumb.length() > 16L) {
                     val decryptedThumb = runCatching { decryptFileToBytes(encThumb) }.getOrNull()
                     if (decryptedThumb != null && decryptedThumb.isNotEmpty()) {
-                        val tmpThumb = File(previewThumbDir, "thumb_${item.id}.tmp_${UUID.randomUUID()}")
-                        try {
-                            BufferedOutputStream(FileOutputStream(tmpThumb), IO_BUFFER_SIZE).use { out ->
-                                out.write(decryptedThumb)
-                            }
-                            if (!tmpThumb.renameTo(thumbFile)) {
-                                tmpThumb.copyTo(thumbFile, overwrite = true)
-                                tmpThumb.delete()
-                            }
-                            return@runCatching thumbFile
-                        } finally {
-                            tmpThumb.delete()
-                        }
+                        return@runCatching decryptedThumb
                     }
                 }
 
-                // Legacy item fallback: decrypt once (fast chunked stream), generate thumbnail, and save sidecar
-                val fullFile = decryptToPreviewFile(item).getOrThrow()
-                buildThumbnailFromFile(item, fullFile, item.encryptedFileName) ?: fullFile
+                // If an unlocked-session full preview already exists, reuse it in-memory to build the sidecar.
+                val existingPreview = File(previewCacheDir, "${item.id}_${item.displayName}")
+                if (existingPreview.exists() && existingPreview.length() > 0L) {
+                    val jpegBytes = extractThumbnailJpegBytesFromFile(existingPreview, item.isVideo)
+                        ?: if (!item.isVideo) existingPreview.readBytes() else error("Unable to extract video thumbnail")
+                    runCatching { encryptBytesToFile(jpegBytes, encThumb) }
+                    return@runCatching jpegBytes
+                }
+
+                // Legacy item fallback: decrypt to a short-lived temp file, extract JPEG, save .thumb, then delete temp.
+                val encryptedFile = File(vaultDir, item.encryptedFileName)
+                require(encryptedFile.exists()) { "Encrypted vault file missing" }
+                val tempPlain = File(previewCacheDir, ".thumbgen_${item.id}_${UUID.randomUUID()}")
+                try {
+                    BufferedOutputStream(FileOutputStream(tempPlain), SOFTWARE_BUFFER_SIZE).use { fos ->
+                        decryptAnyVersionToStream(encryptedFile, fos)
+                    }
+                    val jpegBytes = extractThumbnailJpegBytesFromFile(tempPlain, item.isVideo)
+                        ?: if (!item.isVideo) tempPlain.readBytes() else error("Unable to extract video thumbnail")
+                    runCatching { encryptBytesToFile(jpegBytes, encThumb) }
+                    jpegBytes
+                } finally {
+                    tempPlain.delete()
+                }
             }
         } finally {
             lock.unlock()
@@ -432,14 +438,11 @@ class VaultManager internal constructor(
         return compressScaledThumbnailJpeg(rawBmp)
     }
 
-    private fun buildThumbnailFromFile(
-        item: VaultMediaEntity,
+    private fun extractThumbnailJpegBytesFromFile(
         fullFile: File,
-        encryptedFileName: String
-    ): File? {
-        val thumbFile = File(previewThumbDir, "thumb_${item.id}.jpg")
-        if (thumbFile.exists() && thumbFile.length() > 0L) return thumbFile
-        val bmp = if (item.isVideo) {
+        isVideo: Boolean
+    ): ByteArray? {
+        val bmp = if (isVideo) {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(fullFile.absolutePath)
@@ -465,14 +468,7 @@ class VaultManager internal constructor(
             } else null
         } ?: return null
 
-        val jpegBytes = compressScaledThumbnailJpeg(bmp)
-        return runCatching {
-            BufferedOutputStream(FileOutputStream(thumbFile), IO_BUFFER_SIZE).use { out ->
-                out.write(jpegBytes)
-            }
-            runCatching { encryptBytesToFile(jpegBytes, thumbArchiveFile(encryptedFileName)) }
-            thumbFile
-        }.getOrNull()
+        return compressScaledThumbnailJpeg(bmp)
     }
 
     private fun compressScaledThumbnailJpeg(source: Bitmap): ByteArray {
@@ -935,24 +931,35 @@ class VaultManager internal constructor(
     }
 
     fun clearFullPreviewsOnly() {
-        previewCacheDir.listFiles()?.forEach { it.delete() }
+        previewCacheDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
     fun clearDecryptedPreviews() {
-        previewCacheDir.listFiles()?.forEach { it.delete() }
-        previewThumbDir.listFiles()?.forEach { it.delete() }
+        wipePreviewCaches(context)
     }
 
-    private companion object {
-        const val VAULT_KEY_ALIAS_V1 = "nizhal_vault_aes256_gcm_key"
-        const val VAULT_KEY_ALIAS_V2 = "nizhal_vault_aes256_gcm_key_v2"
-        const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IO_BUFFER_SIZE = 65_536
-        const val KEYSTORE_CHUNK_SIZE = 65_536
-        const val SOFTWARE_BUFFER_SIZE = 262_144
-        const val SEEKABLE_CHUNK_PLAIN_SIZE = 1_048_576
-        val ENVELOPE_MAGIC_V2 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '2'.code.toByte())
-        val ENVELOPE_MAGIC_V3 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '3'.code.toByte())
+    companion object {
+        private const val VAULT_KEY_ALIAS_V1 = "nizhal_vault_aes256_gcm_key"
+        private const val VAULT_KEY_ALIAS_V2 = "nizhal_vault_aes256_gcm_key_v2"
+        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IO_BUFFER_SIZE = 65_536
+        private const val KEYSTORE_CHUNK_SIZE = 65_536
+        private const val SOFTWARE_BUFFER_SIZE = 262_144
+        private const val SEEKABLE_CHUNK_PLAIN_SIZE = 1_048_576
+        private val ENVELOPE_MAGIC_V2 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '2'.code.toByte())
+        private val ENVELOPE_MAGIC_V3 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '3'.code.toByte())
+
+        @JvmStatic
+        fun wipePreviewCaches(context: Context) {
+            listOf("vault_preview", "vault_thumb").forEach { dirName ->
+                val dir = File(context.cacheDir, dirName)
+                if (dir.exists()) {
+                    dir.listFiles()?.forEach { child ->
+                        child.deleteRecursively()
+                    }
+                }
+            }
+        }
     }
 }
 

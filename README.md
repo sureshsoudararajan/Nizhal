@@ -49,7 +49,7 @@
 ### Private Vault & App Lock
 - **Hybrid AES-256-GCM Vault (`NZL2` & `NZL3`):**
   - **`NZL3` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index AAD so ExoPlayer seeks and plays multi-GB movies directly via `VaultStreamDataSource` + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext temp files on disk.
-  - **`NZL2` Envelope Format:** High-speed buffered AES-256-GCM encryption for photos and smaller items with encrypted cached thumbnails.
+  - **`NZL2` Envelope Format:** High-speed buffered AES-256-GCM encryption for photos and smaller items; thumbnails stay encrypted on disk as `.thumb` sidecars and are decrypted directly into memory (no plaintext thumbnail files on disk and disk-cached disabled in Coil), while on-demand full previews are wiped on every lock transition and cold start.
 - **Swipeable Vault Pager Viewer:** Swipe horizontally across decrypted Vault photos and directly-streamed videos with pinch-to-zoom, automatic off-page video pause, and strict **Restore** lock protection until decryption completes cleanly.
 - **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (65,536 iterations) hashed PIN (4–6 digits), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code with a one-tap **Save Recovery Code Screenshot** button.
 - **Stealth & Safety Controls:** Configurable bottom navigation bar **Show/Hide Vault** toggle, configurable auto-lock timeout, and a clear **App Storage Warning** reminding users that clearing Android App Storage permanently deletes private vault archives.
@@ -115,7 +115,8 @@ flowchart LR
     WrapKey -->|Photos & Images| NZL2["NZL2 Archive\nHeader + Wrapped Key + AES-256-GCM Payload"]
     WrapKey -->|Videos & Large Media| NZL3["NZL3 Chunked Archive\n1 MiB Chunks + XOR Chunk Nonce + Chunk Index AAD"]
 
-    NZL2 -->|Vault Image Pager| Preview["Decrypt to App Cache on Demand\n(Cleared on Lock / Exit)"]
+    NZL2 -->|Vault Grid| ThumbMem["Encrypted .thumb Sidecar -> In-Memory Coil Fetcher\n(No Disk Cache; Memory Cache Cleared on Lock)"]
+    NZL2 -->|Vault Image Pager| Preview["Decrypt to App Cache on Demand\n(Wiped on Lock, Timeout, Exit & Cold Start)"]
     NZL3 -->|vault://stream/id| Stream["VaultRandomAccessReader + VaultStreamDataSource\nO(1) Chunk Seek in ~1 MiB RAM"]
     Stream --> Exo["AndroidX Media3 ExoPlayer\n(Zero Plaintext Disk File)"]
 
