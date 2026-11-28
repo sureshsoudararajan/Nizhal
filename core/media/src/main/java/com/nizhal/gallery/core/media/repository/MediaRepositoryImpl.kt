@@ -24,6 +24,8 @@ import com.nizhal.gallery.core.common.IoDispatcher
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.aspectRatioLabel
 import com.nizhal.gallery.core.common.getFileExtension
+import com.nizhal.gallery.core.common.resolveSafeChildFile
+import com.nizhal.gallery.core.common.sanitizeFileName
 import com.nizhal.gallery.core.database.dao.AlbumDao
 import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
 import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
@@ -723,10 +725,11 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = withContext(ioDispatcher) {
-        val cleanName = newName.trim()
-        if (cleanName.isBlank()) return@withContext RenameOutcome.Failed("Filename cannot be empty")
+        val rawTrimmed = newName.trim()
+        if (rawTrimmed.isBlank()) return@withContext RenameOutcome.Failed("Filename cannot be empty")
         val ext = item.name.getFileExtension()
-        val finalName = if (cleanName.contains('.') || ext.isBlank()) cleanName else "$cleanName.$ext"
+        val withExt = if (rawTrimmed.contains('.') || ext.isBlank()) rawTrimmed else "$rawTrimmed.$ext"
+        val finalName = sanitizeFileName(withExt, fallback = "renamed_media")
         return@withContext try {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
@@ -737,7 +740,8 @@ class MediaRepositoryImpl @Inject constructor(
                 RenameOutcome.Success
             } else if (hasAllFilesAccess() && item.path.isNotBlank()) {
                 val src = File(item.path)
-                val dst = File(src.parentFile, finalName)
+                val parent = src.parentFile ?: return@withContext RenameOutcome.Failed("Invalid parent directory")
+                val dst = resolveSafeChildFile(parent, finalName)
                 if (src.exists() && src.renameTo(dst)) {
                     MediaScannerConnection.scanFile(context, arrayOf(src.absolutePath, dst.absolutePath), null, null)
                     refreshMedia()
@@ -751,8 +755,9 @@ class MediaRepositoryImpl @Inject constructor(
         } catch (se: SecurityException) {
             if (hasAllFilesAccess() && item.path.isNotBlank()) {
                 val src = File(item.path)
-                val dst = File(src.parentFile, finalName)
-                if (src.exists() && src.renameTo(dst)) {
+                val parent = src.parentFile
+                val dst = parent?.let { resolveSafeChildFile(it, finalName) }
+                if (src.exists() && dst != null && src.renameTo(dst)) {
                     MediaScannerConnection.scanFile(context, arrayOf(src.absolutePath, dst.absolutePath), null, null)
                     refreshMedia()
                     return@withContext RenameOutcome.Success

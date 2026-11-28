@@ -52,10 +52,10 @@ class Nzl4FormatTest {
             listFiles()?.forEach { it.delete() }
         }
 
-    private fun buildEntity(name: String, plainSize: Long, isVideo: Boolean = true): VaultMediaEntity =
+    private fun buildEntity(name: String, plainSize: Long, isVideo: Boolean = true, id: Long = 100L): VaultMediaEntity =
         VaultMediaEntity(
-            id = 100L,
-            originalMediaId = 100L,
+            id = id,
+            originalMediaId = id,
             originalPath = "/sdcard/Movies/$name",
             encryptedFileName = name,
             displayName = name,
@@ -140,7 +140,7 @@ class Nzl4FormatTest {
         val emptyFile = File(vaultDir, emptyName)
         val emptyMeta = meta.copy(displayName = "empty.jpg", mimeType = "image/jpeg", sizeBytes = 0L, isVideo = false)
         vault.encryptNzl4ToFile(ByteArray(0).inputStream(), emptyFile, emptyMeta, chunkPlainSize = chunkSize)
-        val emptyEntity = buildEntity(emptyName, 0L, isVideo = false)
+        val emptyEntity = buildEntity(emptyName, 0L, isVideo = false, id = 101L)
         assertEquals(0, vault.decryptToPreviewFile(emptyEntity).getOrThrow().length().toInt())
         vault.openRandomAccessReader(emptyEntity).getOrThrow().use { reader ->
             assertEquals(0L, reader.totalPlainSize)

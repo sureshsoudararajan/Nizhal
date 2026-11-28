@@ -14,6 +14,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import androidx.annotation.VisibleForTesting
+import com.nizhal.gallery.core.common.resolveSafeChildFile
+import com.nizhal.gallery.core.common.sanitizeFileExtension
+import com.nizhal.gallery.core.common.sanitizeFileName
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -546,7 +549,7 @@ class VaultManager internal constructor(
                 }
 
                 // If an unlocked-session full preview already exists, reuse it in-memory to build the sidecar.
-                val existingPreview = File(previewCacheDir, "${item.id}_${item.displayName}")
+                val existingPreview = previewFileFor(item)
                 if (existingPreview.exists() && existingPreview.length() > 0L) {
                     val jpegBytes = extractThumbnailJpegBytesFromFile(existingPreview, item.isVideo)
                         ?: if (!item.isVideo) existingPreview.readBytes() else error("Unable to extract video thumbnail")
@@ -1052,6 +1055,11 @@ class VaultManager internal constructor(
         return baos.toByteArray()
     }
 
+    private fun previewFileFor(item: VaultMediaEntity): File {
+        val safeExt = sanitizeFileExtension(item.displayName, item.mimeType, item.isVideo)
+        return resolveSafeChildFile(previewCacheDir, "${item.id}.$safeExt")
+    }
+
     suspend fun decryptToPreviewFile(item: VaultMediaEntity): Result<File> = withContext(Dispatchers.IO) {
         val lock = previewMutexes.computeIfAbsent(item.id) { Mutex() }
         lock.lock()
@@ -1059,7 +1067,7 @@ class VaultManager internal constructor(
             runCatching {
                 val encryptedFile = File(vaultDir, item.encryptedFileName)
                 require(encryptedFile.exists()) { "Encrypted vault file missing" }
-                val outFile = File(previewCacheDir, "${item.id}_${item.displayName}")
+                val outFile = previewFileFor(item)
                 if (outFile.exists() && outFile.length() > 0L) return@runCatching outFile
 
                 val tmpOut = File(previewCacheDir, "${item.id}_${UUID.randomUUID()}.tmp")
@@ -1525,18 +1533,20 @@ class VaultManager internal constructor(
         relativeDir: String,
         desiredName: String
     ): String {
-        val cleanDesired = desiredName.ifBlank { "restored_media" }
+        val cleanDesired = sanitizeFileName(desiredName, fallback = "restored_media")
         val dotIdx = cleanDesired.lastIndexOf('.')
         val stem = if (dotIdx > 0) cleanDesired.substring(0, dotIdx) else cleanDesired
         val ext = if (dotIdx in 1 until cleanDesired.lastIndex) cleanDesired.substring(dotIdx) else ""
 
         for (attempt in 0..999) {
-            val candidate = if (attempt == 0) cleanDesired else "$stem ($attempt)$ext"
+            val suffix = if (attempt == 0) "" else " ($attempt)"
+            val trimmedStem = stem.take((120 - ext.length - suffix.length).coerceAtLeast(1))
+            val candidate = sanitizeFileName("$trimmedStem$suffix$ext", fallback = "restored_media")
             if (!mediaStoreEntryExists(collection, relativeDir, candidate)) {
                 return candidate
             }
         }
-        return "${stem}_${System.currentTimeMillis()}$ext"
+        return sanitizeFileName("${stem.take(64)}_${System.currentTimeMillis()}$ext", fallback = "restored_media")
     }
 
     private fun mediaStoreEntryExists(
@@ -1558,7 +1568,7 @@ class VaultManager internal constructor(
         } else {
             @Suppress("DEPRECATION")
             val legacyDir = File(Environment.getExternalStorageDirectory(), relativeDir)
-            if (File(legacyDir, displayName).exists()) return true
+            if (resolveSafeChildFile(legacyDir, displayName).exists()) return true
         }
         return false
     }
@@ -1568,7 +1578,7 @@ class VaultManager internal constructor(
         File(vaultDir, item.encryptedFileName).delete()
         thumbArchiveFile(item.encryptedFileName).delete()
         metaArchiveFile(item.encryptedFileName).delete()
-        File(previewCacheDir, "${item.id}_${item.displayName}").delete()
+        previewFileFor(item).delete()
         File(previewThumbDir, "thumb_${item.id}.jpg").delete()
         vaultMediaDao.deleteById(id)
         true
@@ -1609,6 +1619,9 @@ class VaultManager internal constructor(
                 vaultMediaDao.insert(restoredEntity)
                 existingNames.add(archive.name)
                 restored++
+            }
+            if (restored > 0) {
+                wipePreviewCaches(context)
             }
             VaultRebuildSummary(
                 scannedArchives = archives.size,

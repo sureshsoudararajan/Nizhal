@@ -1,5 +1,6 @@
 package com.nizhal.gallery.core.common
 
+import java.io.File
 import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -165,4 +166,76 @@ fun Pair<Int, Int>.formatDimensions(): String {
 fun Pair<Int, Int>.aspectRatio(): Float {
     if (second == 0) return 1f
     return first.toFloat() / second.toFloat()
+}
+
+/**
+ * Sanitizes a user/MediaStore-supplied filename so it cannot contain path separators, traversal
+ * segments, control/NUL characters, or exceed safe filesystem filename limits.
+ */
+fun sanitizeFileName(
+    raw: String,
+    fallback: String = "media",
+    maxLength: Int = 120
+): String {
+    val safeFallback = fallback.ifBlank { "media" }
+    val cleaned = raw
+        .filterNot { it.code < 0x20 || it.code == 0x7F }
+        .replace('/', '_')
+        .replace('\\', '_')
+        .replace(':', '_')
+        .replace('*', '_')
+        .replace('?', '_')
+        .replace('"', '_')
+        .replace('<', '_')
+        .replace('>', '_')
+        .replace('|', '_')
+        .replace(Regex("\\.{2,}"), "_")
+        .replace(Regex("_+"), "_")
+        .trim()
+        .trim('.')
+    val candidate = cleaned.ifBlank { safeFallback }
+    if (candidate.length <= maxLength) return candidate
+    val dotIdx = candidate.lastIndexOf('.')
+    if (dotIdx in 1 until candidate.lastIndex) {
+        val ext = candidate.substring(dotIdx).take(16)
+        val maxStem = (maxLength - ext.length).coerceAtLeast(1)
+        return candidate.substring(0, dotIdx).take(maxStem).trimEnd('.') + ext
+    }
+    return candidate.take(maxLength)
+}
+
+/**
+ * Extracts a safe alphanumeric extension (or falls back by media kind) for cache files.
+ */
+fun sanitizeFileExtension(name: String, mimeType: String = "", isVideo: Boolean = false): String {
+    val ignoredInternalExtensions = setOf("nzl", "nzlt", "meta", "thumb", "tmp", "bak")
+    val rawExt = name.substringAfterLast('.', "")
+        .filter { it.isLetterOrDigit() }
+        .lowercase(Locale.US)
+        .take(10)
+    if (rawExt.isNotBlank() && rawExt !in ignoredInternalExtensions) return rawExt
+    val fromMime = mimeType.substringAfter('/', "").substringBefore(';')
+        .filter { it.isLetterOrDigit() }
+        .lowercase(Locale.US)
+        .take(10)
+    if (fromMime.isNotBlank()) return fromMime
+    return if (isVideo) "mp4" else "jpg"
+}
+
+/**
+ * Resolves [childName] under [parentDir] after sanitization and verifies the canonical path
+ * stays strictly within [parentDir].
+ */
+fun resolveSafeChildFile(parentDir: File, childName: String): File {
+    val safeName = sanitizeFileName(childName)
+    val canonicalParent = parentDir.canonicalFile
+    val candidate = File(canonicalParent, safeName)
+    val canonicalCandidate = candidate.canonicalFile
+    val parentPrefix = canonicalParent.path.let {
+        if (it.endsWith(File.separator)) it else it + File.separator
+    }
+    require(canonicalCandidate.path.startsWith(parentPrefix)) {
+        "Resolved path escapes target directory"
+    }
+    return candidate
 }
