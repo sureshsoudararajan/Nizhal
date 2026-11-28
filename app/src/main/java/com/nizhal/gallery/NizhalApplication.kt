@@ -80,26 +80,40 @@ class NizhalApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         return cachedImageLoader ?: synchronized(this) {
-            cachedImageLoader ?: ImageLoader.Builder(this)
-                .components {
-                    add(VaultThumbnailKeyer())
-                    add(VaultThumbnailFetcher.Factory(vaultManager, appLockManager))
-                    add(VideoFrameDecoder.Factory())
-                }
-                .memoryCache {
-                    MemoryCache.Builder(this)
-                        .maxSizePercent(0.25)
-                        .build()
-                }
-                .diskCache {
-                    DiskCache.Builder()
-                        .directory(cacheDir.resolve("image_cache"))
-                        .maxSizePercent(0.05)
-                        .build()
-                }
-                .crossfade(true)
-                .build()
+            cachedImageLoader ?: buildImageLoader(vaultManager, appLockManager)
                 .also { cachedImageLoader = it }
         }
+    }
+
+    @VisibleForTesting
+    internal fun installTestImageLoader(vault: VaultManager): ImageLoader {
+        return buildImageLoader(vault, appLockManager).also {
+            cachedImageLoader = it
+        }
+    }
+
+    private fun buildImageLoader(
+        vault: VaultManager,
+        lockManager: AppLockManager
+    ): ImageLoader {
+        return ImageLoader.Builder(this)
+            .components {
+                add(VaultThumbnailKeyer())
+                add(VaultThumbnailFetcher.Factory(vault, lockManager))
+                add(VideoFrameDecoder.Factory())
+            }
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("image_cache"))
+                    .maxSizePercent(0.05)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
     }
 }

@@ -1818,6 +1818,14 @@ class VaultManager internal constructor(
         }.getOrDefault(Long.MAX_VALUE)
 
         @JvmStatic
+        @VisibleForTesting
+        fun createForTesting(
+            context: Context,
+            vaultMediaDao: VaultMediaDao,
+            keyOverride: SecretKey
+        ): VaultManager = VaultManager(context, vaultMediaDao, keyOverride)
+
+        @JvmStatic
         fun wipePreviewCaches(context: Context) {
             listOf("vault_preview", "vault_thumb").forEach { dirName ->
                 val dir = File(context.cacheDir, dirName)

@@ -1567,8 +1567,16 @@ private fun ZoomableVaultImagePage(
                 }
             }
     ) {
+        val context = LocalContext.current
+        val secureImageRequest = remember(file.absolutePath, itemId) {
+            ImageRequest.Builder(context)
+                .data(file)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
         AsyncImage(
-            model = file,
+            model = secureImageRequest,
             contentDescription = contentDescription,
             contentScale = ContentScale.Fit,
             modifier = Modifier
