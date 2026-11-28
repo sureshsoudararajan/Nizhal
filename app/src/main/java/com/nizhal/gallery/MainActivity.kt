@@ -113,7 +113,8 @@ class MainActivity : AppCompatActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        var isThemeReady = false
+        var isThemeReady by mutableStateOf(false)
+        var startupPrefs by mutableStateOf(UserPreferences())
         splashScreen.setKeepOnScreenCondition { !isThemeReady }
 
         enableEdgeToEdge()
@@ -127,15 +128,25 @@ class MainActivity : AppCompatActivity() {
             appLockManager.warmUp()
             val prefs = preferencesRepository.userPreferences.first()
             latestPrefs = prefs
+            startupPrefs = prefs
+            appLockManager.syncAppLockEnabled(prefs.appLockEnabled)
             if (prefs.appLockEnabled && appLockManager.hasPinConfigured()) {
                 appLockManager.lockApp()
             }
+            isThemeReady = true
         }
 
         setContent {
-            val prefs by preferencesRepository.userPreferences.collectAsState(initial = UserPreferences())
+            val prefs by preferencesRepository.userPreferences.collectAsState(initial = startupPrefs)
             latestPrefs = prefs
-            isThemeReady = true
+
+            if (!isThemeReady) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {}
+                return@setContent
+            }
 
             val isAppUnlocked by appLockManager.isAppUnlocked.collectAsState()
             val appLockActive = prefs.appLockEnabled && appLockManager.hasPinConfigured()

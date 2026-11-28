@@ -103,6 +103,7 @@ class AppLockManager @VisibleForTesting internal constructor(
      */
     suspend fun warmUp() = withContext(Dispatchers.IO) {
         secureStore?.warmUp()
+        _isAppUnlocked.value = computeColdStartUnlockedState()
         refreshLockoutState()
     }
 
@@ -110,8 +111,29 @@ class AppLockManager @VisibleForTesting internal constructor(
         secureStore?.acknowledgeResetNotice()
     }
 
-    private val _isAppUnlocked = MutableStateFlow(true)
-    val isAppUnlocked: StateFlow<Boolean> = _isAppUnlocked.asStateFlow()
+    fun setAppLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).commit()
+        if (!enabled) {
+            _isAppUnlocked.value = true
+        }
+    }
+
+    fun syncAppLockEnabled(enabled: Boolean) {
+        if (prefs.getBoolean(KEY_APP_LOCK_ENABLED, false) != enabled) {
+            prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).commit()
+        }
+    }
+
+    private fun computeColdStartUnlockedState(): Boolean {
+        if (!hasPinConfigured()) return true
+        val appLockEnabled = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
+        return !appLockEnabled
+    }
+
+    private val _isAppUnlocked: MutableStateFlow<Boolean> by lazy {
+        MutableStateFlow(computeColdStartUnlockedState())
+    }
+    val isAppUnlocked: StateFlow<Boolean> get() = _isAppUnlocked.asStateFlow()
 
     private val _isVaultUnlocked = MutableStateFlow(false)
     val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked.asStateFlow()
@@ -421,6 +443,7 @@ class AppLockManager @VisibleForTesting internal constructor(
             .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
             .remove(KEY_LOCKOUT_DURATION_MS)
             .remove(KEY_LOCKOUT_BOOT_COUNT)
+            .remove(KEY_APP_LOCK_ENABLED)
             .commit()
         _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
         _isAppUnlocked.value = true
@@ -701,6 +724,7 @@ class AppLockManager @VisibleForTesting internal constructor(
         const val KEY_LOCKOUT_STARTED_ELAPSED_MS = "lockout_started_elapsed_ms"
         const val KEY_LOCKOUT_DURATION_MS = "lockout_duration_ms"
         const val KEY_LOCKOUT_BOOT_COUNT = "lockout_boot_count"
+        const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
 
         fun readDeviceBootCount(context: Context): Int = runCatching {
             Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, NO_BOOT_COUNT)

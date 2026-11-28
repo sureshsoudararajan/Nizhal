@@ -163,6 +163,8 @@ class PrivacyViewModel @Inject constructor(
                 hasSecurityQuestions = appLockManager.hasSecurityQuestionsConfigured(),
                 securityQuestions = appLockManager.getSecurityQuestions(),
                 isBiometricAvailable = biometricHelper.isBiometricAvailable(),
+                isAppUnlocked = appLockManager.isAppUnlocked.value,
+                isVaultUnlocked = appLockManager.isVaultUnlocked.value,
                 isLockedOut = initialLockout.isLockedOut,
                 lockoutRemainingSeconds = initialLockout.remainingSecondsCeil,
                 lockResetRequiredNotice = appLockManager.lockResetRequiredNotice.value
@@ -196,6 +198,7 @@ class PrivacyViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 val recoveryCode = appLockManager.setPinOffMain(pin)
+                appLockManager.setAppLockEnabled(enableAppLock)
                 preferencesRepository.updateAppLockEnabled(enableAppLock)
                 generatedRecoveryCode.value = recoveryCode
                 pinError.value = null
@@ -238,6 +241,7 @@ class PrivacyViewModel @Inject constructor(
 
     fun toggleAppLock(enabled: Boolean) {
         viewModelScope.launch {
+            appLockManager.setAppLockEnabled(enabled)
             preferencesRepository.updateAppLockEnabled(enabled)
             if (enabled) {
                 _events.emit(PrivacyEvent.ShowMessage("App lock on launch enabled"))
