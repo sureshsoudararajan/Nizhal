@@ -113,6 +113,7 @@ import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
 import com.nizhal.gallery.core.ui.LocalSubtitleBackground
 import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.components.SecureScreenEffect
 import kotlinx.coroutines.delay
 import java.io.IOException
 import kotlin.math.roundToInt
@@ -165,6 +166,12 @@ fun VideoPlayerView(
     var controlsInteractionVersion by remember { mutableIntStateOf(0) }
 
     val hostActivity = remember(context) { context.findActivity() }
+    val isVaultVideo = remember(uri, vaultReaderProvider) {
+        vaultReaderProvider != null || "vault".equals(uri.scheme, ignoreCase = true)
+    }
+    if (isVaultVideo) {
+        SecureScreenEffect()
+    }
     val targetWindow = remember(view, hostActivity) {
         findTargetWindow(view, hostActivity)
     }

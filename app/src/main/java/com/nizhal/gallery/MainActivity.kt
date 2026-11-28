@@ -59,6 +59,8 @@ import com.nizhal.gallery.core.ui.LocalRequestPip
 import com.nizhal.gallery.core.ui.LocalSubtitleBackground
 import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R as UiR
+import com.nizhal.gallery.core.ui.components.AppLockRecentsGuardEffect
+import com.nizhal.gallery.core.ui.components.SecureScreenEffect
 import com.nizhal.gallery.core.ui.theme.NizhalTheme
 import com.nizhal.gallery.feature.privacy.AppLockScreen
 import com.nizhal.gallery.feature.viewer.VideoPlayerView
@@ -135,6 +137,11 @@ class MainActivity : AppCompatActivity() {
             isThemeReady = true
 
             val isAppUnlocked by appLockManager.isAppUnlocked.collectAsState()
+            val appLockActive = prefs.appLockEnabled && appLockManager.hasPinConfigured()
+            AppLockRecentsGuardEffect(enabled = appLockActive)
+            if (appLockActive && !isAppUnlocked) {
+                SecureScreenEffect()
+            }
 
             CompositionLocalProvider(
                 LocalIsInPictureInPictureMode provides isInPipMode,
@@ -360,6 +367,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         isInPipMode = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            latestPrefs.appLockEnabled &&
+            appLockManager.hasPinConfigured()
+        ) {
+            runCatching { setRecentsScreenshotEnabled(false) }
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         appLockManager.onAppBackgrounded(latestPrefs.vaultAutoLockSeconds)
         if (latestPrefs.vaultAutoLockSeconds == 0) {
             vaultManager.clearDecryptedPreviews()

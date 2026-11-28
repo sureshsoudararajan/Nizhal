@@ -121,6 +121,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -138,6 +139,7 @@ import com.nizhal.gallery.core.security.VaultThumbnailRequest
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
+import com.nizhal.gallery.core.ui.components.SecureScreenEffect as SharedSecureScreenEffect
 import com.nizhal.gallery.core.ui.components.VaultStorageWarningBanner
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import com.nizhal.gallery.feature.viewer.VideoPlayerView
@@ -152,18 +154,7 @@ import java.util.Locale
 
 @Composable
 fun SecureScreenEffect(allowScreenshot: Boolean = false) {
-    val context = LocalContext.current
-    DisposableEffect(allowScreenshot) {
-        val window = (context as? Activity)?.window
-        if (allowScreenshot) {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
+    SharedSecureScreenEffect(allowScreenshot = allowScreenshot)
 }
 
 @Composable
@@ -1042,8 +1033,12 @@ private fun FullScreenVaultImportDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = SecureFlagPolicy.SecureOn
+        )
     ) {
+        SecureScreenEffect()
         Surface(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier.fillMaxSize()
@@ -1262,8 +1257,12 @@ private fun VaultPagerViewerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            securePolicy = SecureFlagPolicy.SecureOn
+        )
     ) {
+        SecureScreenEffect()
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1678,6 +1677,7 @@ internal fun RecoveryCodeDialog(
 
     AlertDialog(
         onDismissRequest = onDone,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(stringResource(R.string.recovery_code)) },
         text = {
@@ -1998,9 +1998,11 @@ private fun PinSetupDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(title) },
         text = {
+            SecureScreenEffect()
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!currentPinVerified) {
                     IdentityVerificationBlock(
@@ -2154,9 +2156,11 @@ fun PrivacySecuritySettingsCard(
     if (showDisableConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDisableConfirmDialog = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(stringResource(R.string.disable_pin)) },
             text = {
+                SecureScreenEffect()
                 var verifiedPin by remember { mutableStateOf<String?>(null) }
                 var verifiedCode by remember { mutableStateOf<String?>(null) }
                 var verifiedAnswers by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -2207,9 +2211,11 @@ fun PrivacySecuritySettingsCard(
         var sqValidationErrorRes by remember(showSecurityQuestionsDialog) { mutableStateOf<Int?>(null) }
         AlertDialog(
             onDismissRequest = { showSecurityQuestionsDialog = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(stringResource(R.string.security_questions)) },
             text = {
+                SecureScreenEffect()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (needVerify) {
                         IdentityVerificationBlock(
