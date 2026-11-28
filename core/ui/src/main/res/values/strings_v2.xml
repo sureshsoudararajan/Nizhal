@@ -137,6 +137,10 @@
     <string name="confirm_export_recovery_code">I Understand, Choose Location</string>
     <string name="recovery_file_saved">Recovery file saved to chosen location</string>
     <string name="recovery_file_save_failed">Could not save recovery file</string>
+    <string name="rebuild_vault_index">Rebuild Vault Index</string>
+    <string name="rebuilding_vault_index">Scanning encrypted vault archives…</string>
+    <string name="rebuild_vault_index_result">Scanned %1$d archive(s): restored %2$d, already indexed %3$d</string>
+    <string name="rebuild_vault_index_failed">Could not rebuild vault index</string>
     <string name="wait_decrypt_before_restore">Decrypting media, please wait… Restore unlocks once finished.</string>
     <string name="decrypting_thumbnails_wait">Decrypting vault previews, please wait… Restore is disabled until decryption completes.</string>
     <string name="vault_storage_warning_title">Important: App Storage &amp; Vault Data</string>

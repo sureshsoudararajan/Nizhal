@@ -31,7 +31,7 @@ object DatabaseModule {
             context,
             NizhalDatabase::class.java,
             "nizhal_gallery.db"
-        ).fallbackToDestructiveMigration(dropAllTables = true)
+        ).addMigrations(*NizhalDatabase.MIGRATIONS)
             .build()
     }
 

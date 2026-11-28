@@ -2,6 +2,7 @@ package com.nizhal.gallery.core.database
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import com.nizhal.gallery.core.database.dao.AlbumDao
 import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
 import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
@@ -37,7 +38,7 @@ import com.nizhal.gallery.core.database.entity.VaultMediaEntity
         RecentlyDeletedEntity::class,
     ],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class NizhalDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
@@ -50,4 +51,8 @@ abstract class NizhalDatabase : RoomDatabase() {
     abstract fun vaultMediaDao(): VaultMediaDao
     abstract fun excludedFolderDao(): ExcludedFolderDao
     abstract fun recentlyDeletedDao(): RecentlyDeletedDao
+
+    companion object {
+        val MIGRATIONS: Array<Migration> = emptyArray()
+    }
 }

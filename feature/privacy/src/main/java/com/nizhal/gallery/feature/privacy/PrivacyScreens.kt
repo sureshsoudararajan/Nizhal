@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Security
@@ -109,6 +110,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -567,10 +569,14 @@ fun VaultScreen(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) {}
 
+    val resources = LocalResources.current
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             when (event) {
                 is PrivacyEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is PrivacyEvent.ShowResourceMessage -> snackbarHostState.showSnackbar(
+                    resources.getString(event.resId, *event.args.toTypedArray())
+                )
                 is PrivacyEvent.LaunchIntentSender -> deleteConfirmLauncher.launch(
                     IntentSenderRequest.Builder(event.intentSender).build()
                 )
@@ -747,6 +753,9 @@ fun VaultScreen(
                                     Icon(Icons.Filled.SelectAll, contentDescription = "Select")
                                 }
                             }
+                            IconButton(onClick = viewModel::rebuildVaultIndex) {
+                                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.rebuild_vault_index))
+                            }
                             IconButton(onClick = {
                                 viewModel.lockVaultNow()
                                 if (showNavigateBack) onBack()
@@ -829,13 +838,29 @@ fun VaultScreen(
                 }
 
                 if (uiState.vaultItems.isEmpty()) {
-                    EmptyState(
-                        title = stringResource(R.string.vault_empty),
-                        subtitle = stringResource(R.string.vault_empty_subtitle),
-                        icon = Icons.Filled.Security,
-                        actionLabel = stringResource(R.string.add_to_vault),
-                        onAction = { showImportDialog = true }
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            EmptyState(
+                                title = stringResource(R.string.vault_empty),
+                                subtitle = stringResource(R.string.vault_empty_subtitle),
+                                icon = Icons.Filled.Security,
+                                actionLabel = stringResource(R.string.add_to_vault),
+                                onAction = { showImportDialog = true }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::rebuildVaultIndex,
+                            enabled = uiState.processingMessage == null,
+                            modifier = Modifier.padding(bottom = 16.dp)
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.rebuild_vault_index))
+                        }
+                    }
                 } else {
                     val context = LocalContext.current
                     LazyVerticalGrid(

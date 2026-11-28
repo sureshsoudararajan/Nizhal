@@ -21,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -64,6 +65,22 @@ data class VaultSourceDescriptor(
     val mimeType: String,
     val sizeBytes: Long,
     val isVideo: Boolean
+)
+
+data class VaultRebuildSummary(
+    val scannedArchives: Int,
+    val restoredCount: Int,
+    val alreadyIndexedCount: Int
+)
+
+internal data class VaultArchiveMetadata(
+    val originalMediaId: Long?,
+    val originalPath: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val isVideo: Boolean,
+    val dateAdded: Long
 )
 
 /**
@@ -276,6 +293,8 @@ class VaultManager internal constructor(
 
     private fun thumbArchiveFile(encryptedFileName: String): File = File(vaultDir, "$encryptedFileName.thumb")
 
+    private fun metaArchiveFile(encryptedFileName: String): File = File(vaultDir, "$encryptedFileName.meta")
+
     suspend fun encryptAndStore(
         sourceUri: Uri,
         originalMediaId: Long?,
@@ -316,6 +335,20 @@ class VaultManager internal constructor(
                 runCatching { encryptBytesToFile(thumbBytes, thumbArchiveFile(encryptedFileName)) }
             }
 
+            val now = System.currentTimeMillis()
+            val metadata = VaultArchiveMetadata(
+                originalMediaId = originalMediaId,
+                originalPath = originalPath,
+                displayName = displayName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                isVideo = isVideo,
+                dateAdded = now
+            )
+            runCatching {
+                encryptBytesToFile(encodeVaultMetadata(metadata), metaArchiveFile(encryptedFileName))
+            }
+
             val entity = VaultMediaEntity(
                 originalMediaId = originalMediaId,
                 originalPath = originalPath,
@@ -324,7 +357,7 @@ class VaultManager internal constructor(
                 mimeType = mimeType,
                 sizeBytes = sizeBytes,
                 isVideo = isVideo,
-                dateAdded = System.currentTimeMillis()
+                dateAdded = now
             )
             val insertedId = vaultMediaDao.insert(entity)
             entity.copy(id = insertedId)
@@ -924,11 +957,127 @@ class VaultManager internal constructor(
         val item = vaultMediaDao.getById(id) ?: return@withContext false
         File(vaultDir, item.encryptedFileName).delete()
         thumbArchiveFile(item.encryptedFileName).delete()
+        metaArchiveFile(item.encryptedFileName).delete()
         File(previewCacheDir, "${item.id}_${item.displayName}").delete()
         File(previewThumbDir, "thumb_${item.id}.jpg").delete()
         vaultMediaDao.deleteById(id)
         true
     }
+
+    /**
+     * Scans `filesDir/nizhal_vault` for `.nzl` archives that are missing from Room (for example,
+     * after DB corruption or missing migration) and reconstructs index entries from encrypted
+     * self-describing metadata sidecars (and fallback archive inspection for legacy files).
+     */
+    suspend fun rebuildVaultIndex(): Result<VaultRebuildSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val existingNames = vaultMediaDao.getAllVaultMedia().first()
+                .mapTo(HashSet()) { it.encryptedFileName }
+            val archives = vaultDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".nzl", ignoreCase = true) }
+                ?.sortedBy { it.lastModified() }
+                ?: emptyList()
+
+            var restored = 0
+            var skipped = 0
+            for (archive in archives) {
+                if (archive.name in existingNames) {
+                    skipped++
+                    continue
+                }
+                val meta = readSelfDescribingMetadata(archive)
+                val restoredEntity = VaultMediaEntity(
+                    originalMediaId = meta.originalMediaId,
+                    originalPath = meta.originalPath,
+                    encryptedFileName = archive.name,
+                    displayName = meta.displayName,
+                    mimeType = meta.mimeType,
+                    sizeBytes = meta.sizeBytes,
+                    isVideo = meta.isVideo,
+                    dateAdded = meta.dateAdded
+                )
+                vaultMediaDao.insert(restoredEntity)
+                existingNames.add(archive.name)
+                restored++
+            }
+            VaultRebuildSummary(
+                scannedArchives = archives.size,
+                restoredCount = restored,
+                alreadyIndexedCount = skipped
+            )
+        }
+    }
+
+    private fun readSelfDescribingMetadata(archiveFile: File): VaultArchiveMetadata {
+        val encMeta = metaArchiveFile(archiveFile.name)
+        if (encMeta.exists() && encMeta.length() > 16L) {
+            runCatching { decryptFileToBytes(encMeta) }.getOrNull()?.let { plainMeta ->
+                decodeVaultMetadata(plainMeta)?.let { return it }
+            }
+        }
+        val magic = ByteArray(4)
+        val hasMagic = runCatching {
+            FileInputStream(archiveFile).use { fis -> fis.read(magic) == 4 }
+        }.getOrDefault(false)
+        val isSeekableVideo = hasMagic && magic.contentEquals(ENVELOPE_MAGIC_V3)
+        val ext = if (isSeekableVideo) "mp4" else "jpg"
+        val shortStem = archiveFile.name.removeSuffix(".nzl").take(8).ifBlank { "item" }
+        return VaultArchiveMetadata(
+            originalMediaId = null,
+            originalPath = "",
+            displayName = "Recovered_$shortStem.$ext",
+            mimeType = if (isSeekableVideo) "video/mp4" else "image/jpeg",
+            sizeBytes = archiveFile.length(),
+            isVideo = isSeekableVideo,
+            dateAdded = archiveFile.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+    }
+
+    internal fun encodeVaultMetadata(meta: VaultArchiveMetadata): ByteArray {
+        val baos = ByteArrayOutputStream(256)
+        DataOutputStream(baos).use { dos ->
+            dos.write(VAULT_META_MAGIC)
+            dos.writeByte(VAULT_META_VERSION)
+            dos.writeBoolean(meta.originalMediaId != null)
+            if (meta.originalMediaId != null) {
+                dos.writeLong(meta.originalMediaId)
+            }
+            dos.writeUTF(meta.originalPath)
+            dos.writeUTF(meta.displayName)
+            dos.writeUTF(meta.mimeType)
+            dos.writeLong(meta.sizeBytes)
+            dos.writeBoolean(meta.isVideo)
+            dos.writeLong(meta.dateAdded)
+        }
+        return baos.toByteArray()
+    }
+
+    internal fun decodeVaultMetadata(bytes: ByteArray): VaultArchiveMetadata? = runCatching {
+        DataInputStream(bytes.inputStream()).use { dis ->
+            val magic = ByteArray(4)
+            dis.readFully(magic)
+            if (!magic.contentEquals(VAULT_META_MAGIC)) return null
+            val version = dis.readUnsignedByte()
+            if (version != VAULT_META_VERSION) return null
+            val hasOrigId = dis.readBoolean()
+            val origId = if (hasOrigId) dis.readLong() else null
+            val origPath = dis.readUTF()
+            val displayName = dis.readUTF()
+            val mimeType = dis.readUTF()
+            val sizeBytes = dis.readLong()
+            val isVideo = dis.readBoolean()
+            val dateAdded = dis.readLong()
+            VaultArchiveMetadata(
+                originalMediaId = origId,
+                originalPath = origPath,
+                displayName = displayName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                isVideo = isVideo,
+                dateAdded = dateAdded
+            )
+        }
+    }.getOrNull()
 
     fun clearFullPreviewsOnly() {
         previewCacheDir.listFiles()?.forEach { it.deleteRecursively() }
@@ -948,6 +1097,8 @@ class VaultManager internal constructor(
         private const val SEEKABLE_CHUNK_PLAIN_SIZE = 1_048_576
         private val ENVELOPE_MAGIC_V2 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '2'.code.toByte())
         private val ENVELOPE_MAGIC_V3 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '3'.code.toByte())
+        private val VAULT_META_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'M'.code.toByte())
+        private const val VAULT_META_VERSION = 1
 
         @JvmStatic
         fun wipePreviewCaches(context: Context) {

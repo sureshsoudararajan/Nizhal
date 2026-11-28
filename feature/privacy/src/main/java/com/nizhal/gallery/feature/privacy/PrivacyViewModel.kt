@@ -1,6 +1,7 @@
 package com.nizhal.gallery.feature.privacy
 
 import android.content.IntentSender
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
@@ -60,6 +61,7 @@ data class PrivacyUiState(
 
 sealed interface PrivacyEvent {
     data class ShowMessage(val message: String) : PrivacyEvent
+    data class ShowResourceMessage(@param:StringRes val resId: Int, val args: List<Any> = emptyList()) : PrivacyEvent
     data class LaunchIntentSender(val intentSender: IntentSender) : PrivacyEvent
 }
 
@@ -496,6 +498,31 @@ class PrivacyViewModel @Inject constructor(
         val items = uiState.value.vaultItems.filter { it.id in ids }
         if (items.isEmpty()) return
         deleteItemsFromVault(items)
+    }
+
+    fun rebuildVaultIndex() {
+        if (processingMessage.value != null) return
+        viewModelScope.launch {
+            processingMessage.value = "Scanning encrypted vault archives…"
+            val result = vaultManager.rebuildVaultIndex()
+            processingMessage.value = null
+            result
+                .onSuccess { summary ->
+                    _events.emit(
+                        PrivacyEvent.ShowResourceMessage(
+                            resId = com.nizhal.gallery.core.ui.R.string.rebuild_vault_index_result,
+                            args = listOf(summary.scannedArchives, summary.restoredCount, summary.alreadyIndexedCount)
+                        )
+                    )
+                }
+                .onFailure {
+                    _events.emit(
+                        PrivacyEvent.ShowResourceMessage(
+                            resId = com.nizhal.gallery.core.ui.R.string.rebuild_vault_index_failed
+                        )
+                    )
+                }
+        }
     }
 
     private fun deleteItemsFromVault(items: List<VaultMediaEntity>) {
