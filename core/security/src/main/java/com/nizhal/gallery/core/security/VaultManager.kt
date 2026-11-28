@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
 import androidx.annotation.VisibleForTesting
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
@@ -41,6 +42,7 @@ import java.security.KeyStore
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -126,12 +128,50 @@ class VaultRandomAccessReader internal constructor(
     }
 }
 
+internal interface VaultMasterKeyStore {
+    fun getExistingKey(alias: String): SecretKey?
+    fun generateKey(spec: KeyGenParameterSpec): SecretKey
+}
+
+private object AndroidVaultMasterKeyStore : VaultMasterKeyStore {
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+
+    override fun getExistingKey(alias: String): SecretKey? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(alias, null) as? SecretKey
+    }
+
+    override fun generateKey(spec: KeyGenParameterSpec): SecretKey {
+        val keyGenerator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            ANDROID_KEYSTORE
+        )
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+}
+
 @Singleton
-class VaultManager @VisibleForTesting internal constructor(
+class VaultManager internal constructor(
     private val context: Context,
     private val vaultMediaDao: VaultMediaDao,
-    private val keyOverride: SecretKey?
+    private val keyOverride: SecretKey?,
+    private val masterKeyStore: VaultMasterKeyStore,
+    private val sdkIntProvider: () -> Int
 ) {
+    @VisibleForTesting
+    internal constructor(
+        context: Context,
+        vaultMediaDao: VaultMediaDao,
+        keyOverride: SecretKey?
+    ) : this(
+        context = context,
+        vaultMediaDao = vaultMediaDao,
+        keyOverride = keyOverride,
+        masterKeyStore = AndroidVaultMasterKeyStore,
+        sdkIntProvider = { Build.VERSION.SDK_INT }
+    )
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -156,27 +196,78 @@ class VaultManager @VisibleForTesting internal constructor(
 
     val vaultItems: Flow<List<VaultMediaEntity>> = vaultMediaDao.getAllVaultMedia()
 
-    private fun getOrCreateMasterKey(): SecretKey {
+    /**
+     * Returns the active master key used to wrap new vault archives.
+     *
+     * Uses a versioned alias (`nizhal_vault_aes256_gcm_key_v2`) so newly generated keys are bound
+     * with `setUnlockedDeviceRequired(true)` (API 28+) and attempt StrongBox backing with a TEE
+     * fallback on [StrongBoxUnavailableException]. Pre-existing legacy keys under
+     * `nizhal_vault_aes256_gcm_key` are never regenerated so old vaults stay decryptable.
+     */
+    internal fun getOrCreateMasterKey(): SecretKey {
         if (keyOverride != null) return keyOverride
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(VAULT_KEY_ALIAS, null) as? SecretKey
-        if (existing != null) return existing
+        masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)?.let { return it }
+        return generateHardenedMasterKeyV2()
+    }
 
-        val keyGenerator = KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES,
-            ANDROID_KEYSTORE
+    internal fun getLegacyMasterKeyOrNull(): SecretKey? {
+        if (keyOverride != null) return keyOverride
+        return masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V1)
+    }
+
+    private fun generateHardenedMasterKeyV2(): SecretKey {
+        val sdkInt = sdkIntProvider()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && sdkInt >= Build.VERSION_CODES.P) {
+            try {
+                val strongBoxSpec = buildHardenedKeyGenSpec(
+                    alias = VAULT_KEY_ALIAS_V2,
+                    useStrongBox = true,
+                    sdkInt = sdkInt
+                )
+                return masterKeyStore.generateKey(strongBoxSpec)
+            } catch (e: Throwable) {
+                if (!isStrongBoxUnavailable(e)) throw e
+            }
+        }
+        val teeSpec = buildHardenedKeyGenSpec(
+            alias = VAULT_KEY_ALIAS_V2,
+            useStrongBox = false,
+            sdkInt = sdkInt
         )
-        val spec = KeyGenParameterSpec.Builder(
-            VAULT_KEY_ALIAS,
+        return masterKeyStore.generateKey(teeSpec)
+    }
+
+    private fun isStrongBoxUnavailable(error: Throwable): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        var current: Throwable? = error
+        while (current != null) {
+            if (current is StrongBoxUnavailableException) return true
+            current = current.cause
+        }
+        return false
+    }
+
+    internal fun buildHardenedKeyGenSpec(
+        alias: String = VAULT_KEY_ALIAS_V2,
+        useStrongBox: Boolean,
+        sdkInt: Int = sdkIntProvider()
+    ): KeyGenParameterSpec {
+        val builder = KeyGenParameterSpec.Builder(
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setRandomizedEncryptionRequired(true)
-            .build()
-        keyGenerator.init(spec)
-        return keyGenerator.generateKey()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && sdkInt >= Build.VERSION_CODES.P) {
+            builder.setUnlockedDeviceRequired(true)
+            if (useStrongBox) {
+                builder.setIsStrongBoxBacked(true)
+            }
+        }
+        return builder.build()
     }
 
     private fun thumbArchiveFile(encryptedFileName: String): File = File(vaultDir, "$encryptedFileName.thumb")
@@ -459,15 +550,34 @@ class VaultManager @VisibleForTesting internal constructor(
     }
 
     private fun unwrapEnvelopeDataKey(wrapIv: ByteArray, wrappedKey: ByteArray): SecretKeySpec {
-        val unwrapCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(128, wrapIv))
+        val rawDataKey = try {
+            val v2Key = if (keyOverride != null) keyOverride else masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)
+            val legacyKey = getLegacyMasterKeyOrNull()
+            val primaryKey = v2Key ?: legacyKey ?: getOrCreateMasterKey()
+            try {
+                unwrapWithKey(primaryKey, wrapIv, wrappedKey)
+            } catch (e: AEADBadTagException) {
+                if (v2Key != null && legacyKey != null && v2Key !== legacyKey) {
+                    unwrapWithKey(legacyKey, wrapIv, wrappedKey)
+                } else {
+                    throw e
+                }
+            }
+        } catch (e: Throwable) {
+            throw e
         }
-        val rawDataKey = unwrapCipher.doFinal(wrappedKey)
         return try {
             SecretKeySpec(rawDataKey, "AES")
         } finally {
             rawDataKey.fill(0)
         }
+    }
+
+    private fun unwrapWithKey(masterKey: SecretKey, wrapIv: ByteArray, wrappedKey: ByteArray): ByteArray {
+        val unwrapCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(128, wrapIv))
+        }
+        return unwrapCipher.doFinal(wrappedKey)
     }
 
     private fun wrapNewEnvelopeDataKey(): Triple<SecretKeySpec, ByteArray, ByteArray> {
@@ -723,8 +833,9 @@ class VaultManager @VisibleForTesting internal constructor(
                 require(ivLen in 12..16) { "Corrupt vault file header" }
                 val iv = ByteArray(ivLen)
                 DataInputStream(bis).readFully(iv)
+                val legacyKey = getLegacyMasterKeyOrNull() ?: getOrCreateMasterKey()
                 val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                    init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(128, iv))
+                    init(Cipher.DECRYPT_MODE, legacyKey, GCMParameterSpec(128, iv))
                 }
                 streamCipherTransform(bis, output, cipher, KEYSTORE_CHUNK_SIZE)
                 return true
@@ -833,8 +944,8 @@ class VaultManager @VisibleForTesting internal constructor(
     }
 
     private companion object {
-        const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val VAULT_KEY_ALIAS = "nizhal_vault_aes256_gcm_key"
+        const val VAULT_KEY_ALIAS_V1 = "nizhal_vault_aes256_gcm_key"
+        const val VAULT_KEY_ALIAS_V2 = "nizhal_vault_aes256_gcm_key_v2"
         const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         const val IO_BUFFER_SIZE = 65_536
         const val KEYSTORE_CHUNK_SIZE = 65_536
