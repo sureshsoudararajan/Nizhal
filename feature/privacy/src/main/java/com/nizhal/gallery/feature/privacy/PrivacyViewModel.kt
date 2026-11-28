@@ -488,11 +488,18 @@ class PrivacyViewModel @Inject constructor(
             }
             processingMessage.value = "Decrypting and restoring ${items.size} file(s), please wait…"
             var successCount = 0
+            var firstFailureMessage: String? = null
             items.forEach { item ->
-                vaultManager.exportBackToGallery(item).onSuccess {
-                    successCount++
-                    fullPreviewFiles.value = fullPreviewFiles.value - item.id
-                }
+                vaultManager.exportBackToGallery(item)
+                    .onSuccess {
+                        successCount++
+                        fullPreviewFiles.value = fullPreviewFiles.value - item.id
+                    }
+                    .onFailure { err ->
+                        if (firstFailureMessage == null) {
+                            firstFailureMessage = err.message
+                        }
+                    }
             }
             if (successCount > 0) {
                 mediaRepository.refreshMedia()
@@ -502,7 +509,8 @@ class PrivacyViewModel @Inject constructor(
             if (successCount == items.size) {
                 _events.emit(PrivacyEvent.ShowMessage("Restored $successCount file(s) to gallery"))
             } else {
-                _events.emit(PrivacyEvent.ShowMessage("Restored $successCount of ${items.size} file(s)"))
+                val detail = firstFailureMessage?.let { ": $it" }.orEmpty()
+                _events.emit(PrivacyEvent.ShowMessage("Restored $successCount of ${items.size} file(s)$detail"))
             }
         }
     }

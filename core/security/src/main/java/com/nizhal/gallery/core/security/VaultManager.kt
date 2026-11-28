@@ -41,6 +41,7 @@ import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.security.DigestInputStream
+import java.security.DigestOutputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -1416,56 +1417,150 @@ class VaultManager internal constructor(
 
     suspend fun exportBackToGallery(item: VaultMediaEntity): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
-            val collection = if (item.isVideo) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                } else {
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                }
-            } else {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                } else {
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                }
-            }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, item.displayName)
-                put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val dir = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/NizhalRestored")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-            }
-            val outUri = context.contentResolver.insert(collection, values)
-                ?: error("Failed to create MediaStore entry")
-
-            val cachedPlain = File(previewCacheDir, "${item.id}_${item.displayName}")
             val encryptedFile = File(vaultDir, item.encryptedFileName)
-            context.contentResolver.openOutputStream(outUri)?.use { rawOut ->
-                BufferedOutputStream(rawOut, SOFTWARE_BUFFER_SIZE).use { out ->
-                    if (cachedPlain.exists() && cachedPlain.length() > 0L) {
-                        BufferedInputStream(FileInputStream(cachedPlain), SOFTWARE_BUFFER_SIZE).use { input ->
-                            input.copyTo(out, SOFTWARE_BUFFER_SIZE)
-                        }
-                    } else {
-                        // Stream directly from encrypted vault archive to MediaStore (no redundant temp file!)
-                        require(encryptedFile.exists()) { "Encrypted vault file missing" }
-                        decryptAnyVersionToStream(encryptedFile, out)
-                    }
+            require(encryptedFile.exists()) { "Encrypted vault file missing" }
+
+            // Decrypt and authenticate completely in a private staging file BEFORE inserting into MediaStore
+            val stagedPlainTmp = File(previewCacheDir, ".restore_${item.id}_${UUID.randomUUID()}.tmp")
+            var outUri: Uri? = null
+            var restoredAndVerified = false
+            try {
+                val decryptDigest = MessageDigest.getInstance("SHA-256")
+                BufferedOutputStream(
+                    DigestOutputStream(FileOutputStream(stagedPlainTmp), decryptDigest),
+                    SOFTWARE_BUFFER_SIZE
+                ).use { out ->
+                    decryptAnyVersionToStream(encryptedFile, out)
                     out.flush()
                 }
-            } ?: error("Failed to write restored media")
+                val expectedSha256 = decryptDigest.digest()
+                val expectedSize = stagedPlainTmp.length()
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                context.contentResolver.update(outUri, values, null, null)
+                val collection = if (item.isVideo) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    }
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                }
+                val targetDirName = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                val relativeRestoredDir = "$targetDirName/NizhalRestored"
+                val uniqueDisplayName = resolveNonCollidingDisplayName(
+                    collection = collection,
+                    relativeDir = relativeRestoredDir,
+                    desiredName = item.displayName
+                )
+
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueDisplayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, relativeRestoredDir)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                }
+                outUri = context.contentResolver.insert(collection, values)
+                    ?: error("Failed to create MediaStore entry")
+
+                context.contentResolver.openOutputStream(outUri)?.use { rawOut ->
+                    BufferedOutputStream(rawOut, SOFTWARE_BUFFER_SIZE).use { out ->
+                        BufferedInputStream(FileInputStream(stagedPlainTmp), SOFTWARE_BUFFER_SIZE).use { input ->
+                            input.copyTo(out, SOFTWARE_BUFFER_SIZE)
+                        }
+                        out.flush()
+                    }
+                } ?: error("Failed to write restored media")
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(outUri, values, null, null)
+                }
+
+                // Verify the published public copy matches expected byte length and SHA-256 before removing vault entry
+                val verifyDigest = MessageDigest.getInstance("SHA-256")
+                var actualRestoredSize = 0L
+                val buf = ByteArray(SOFTWARE_BUFFER_SIZE)
+                context.contentResolver.openInputStream(outUri)?.use { rawIn ->
+                    while (true) {
+                        val r = rawIn.read(buf)
+                        if (r < 0) break
+                        if (r > 0) {
+                            verifyDigest.update(buf, 0, r)
+                            actualRestoredSize += r.toLong()
+                        }
+                    }
+                } ?: error("Failed to read back restored MediaStore entry for verification")
+
+                require(actualRestoredSize == expectedSize) {
+                    "Restored file size mismatch (expected $expectedSize, got $actualRestoredSize)"
+                }
+                require(MessageDigest.isEqual(verifyDigest.digest(), expectedSha256)) {
+                    "Restored file SHA-256 verification failed"
+                }
+                restoredAndVerified = true
+
+                val vaultDeleted = deleteVaultItem(item.id)
+                check(vaultDeleted) { "Restored file confirmed, but failed removing vault entry ${item.id}" }
+                outUri
+            } catch (t: Throwable) {
+                if (!restoredAndVerified && outUri != null) {
+                    runCatching { context.contentResolver.delete(outUri, null, null) }
+                }
+                throw t
+            } finally {
+                stagedPlainTmp.delete()
             }
-            deleteVaultItem(item.id)
-            outUri
         }
+    }
+
+    private fun resolveNonCollidingDisplayName(
+        collection: Uri,
+        relativeDir: String,
+        desiredName: String
+    ): String {
+        val cleanDesired = desiredName.ifBlank { "restored_media" }
+        val dotIdx = cleanDesired.lastIndexOf('.')
+        val stem = if (dotIdx > 0) cleanDesired.substring(0, dotIdx) else cleanDesired
+        val ext = if (dotIdx in 1 until cleanDesired.lastIndex) cleanDesired.substring(dotIdx) else ""
+
+        for (attempt in 0..999) {
+            val candidate = if (attempt == 0) cleanDesired else "$stem ($attempt)$ext"
+            if (!mediaStoreEntryExists(collection, relativeDir, candidate)) {
+                return candidate
+            }
+        }
+        return "${stem}_${System.currentTimeMillis()}$ext"
+    }
+
+    private fun mediaStoreEntryExists(
+        collection: Uri,
+        relativeDir: String,
+        displayName: String
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val found = runCatching {
+                val projection = arrayOf(MediaStore.MediaColumns._ID)
+                val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
+                    "(${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} = ?)"
+                val args = arrayOf(displayName, "$relativeDir/", relativeDir)
+                context.contentResolver.query(collection, projection, selection, args, null)?.use { cursor ->
+                    cursor.count > 0
+                } ?: false
+            }.getOrDefault(false)
+            if (found) return true
+        } else {
+            @Suppress("DEPRECATION")
+            val legacyDir = File(Environment.getExternalStorageDirectory(), relativeDir)
+            if (File(legacyDir, displayName).exists()) return true
+        }
+        return false
     }
 
     suspend fun deleteVaultItem(id: Long): Boolean = withContext(Dispatchers.IO) {
