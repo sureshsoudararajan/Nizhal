@@ -1,10 +1,10 @@
-# Nizhal — Development Status (`v1.0.0`)
+# Nizhal — Development Status (`v1.0.1`)
 
 This document tracks the current implementation status, module layout, and release readiness of **Nizhal** (`com.nizhal.gallery`).
 
 ---
 
-## Release `1.0.0` Checklist
+## Release `1.0.1` Checklist
 
 | Area | Status | Key Implementation Files |
 | :--- | :---: | :--- |
@@ -27,11 +27,11 @@ This document tracks the current implementation status, module layout, and relea
 
 ---
 
-## Automated Test Suites (12 Suites)
+## Automated Test Suites (13 Suites)
 
 - **App Module:** `AboutScreenTest`, `MainActivityLaunchTest`, `NavigationTest`
 - **Core Modules:** `ExtensionsTest` (`:core:common`), `NizhalDatabaseTest` (`:core:database`), `UserPreferencesRepositoryTest` (`:core:datastore`), `MediaUtilitiesTest` (`:core:media`), `AppLockManagerTest` (`:core:security`), `ThemeTest` (`:core:ui`)
-- **Feature Modules:** `DeviceInfoViewModelTest` (`:feature:deviceinfo`), `EditorViewModelTest` (`:feature:editor`), `HomeViewModelTest` (`:feature:home`)
+- **Feature Modules:** `DeviceInfoViewModelTest` (`:feature:deviceinfo`), `EditorViewModelTest` (`:feature:editor`), `HomeViewModelTest` (`:feature:home`), `VideoPlayerUtilsTest` (`:feature:viewer`)
 
 ---
 

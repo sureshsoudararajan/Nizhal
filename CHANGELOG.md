@@ -6,7 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [1.0.1] - 2026-11-28
+
+Maintenance and media-playback release for **Nizhal** (`com.nizhal.gallery`).
 
 ### Added
 - **Upgraded In-Built Video Player (Gallery, Private Vault & External Intents):**
