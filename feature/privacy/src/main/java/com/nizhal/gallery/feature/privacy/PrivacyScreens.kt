@@ -1,16 +1,13 @@
 package com.nizhal.gallery.feature.privacy
 
 import android.app.Activity
-import android.content.ContentValues
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,6 +61,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Warning
@@ -103,13 +101,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -150,7 +144,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -549,8 +542,7 @@ fun VaultScreen(
     viewModel: PrivacyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    // Allow screenshots temporarily while generated recovery code dialog is shown
-    SecureScreenEffect(allowScreenshot = uiState.generatedRecoveryCode != null)
+    SecureScreenEffect()
 
     LaunchedEffect(Unit) {
         viewModel.onVaultScreenEntered()
@@ -1558,22 +1550,60 @@ private fun VaultPermanentDeleteDialog(
 }
 
 @Composable
-private fun RecoveryCodeDialog(
+internal fun RecoveryCodeDialog(
     code: String,
     onDone: () -> Unit
 ) {
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val scope = rememberCoroutineScope()
-    val captureLayer = rememberGraphicsLayer()
-    var isSavingScreenshot by remember { mutableStateOf(false) }
-    var screenshotStatus by remember { mutableStateOf<String?>(null) }
+    var isSavingFile by remember { mutableStateOf(false) }
+    var showExportWarning by remember { mutableStateOf(false) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
 
-    // Ensure screenshots remain permitted while viewing this dialog
-    SecureScreenEffect(allowScreenshot = true)
+    // Keep screenshots blocked while recovery code is displayed.
+    SecureScreenEffect(allowScreenshot = false)
 
-    val savedMsg = stringResource(R.string.recovery_screenshot_saved)
-    val failedMsg = stringResource(R.string.recovery_screenshot_failed)
+    val savedMsg = stringResource(R.string.recovery_file_saved)
+    val failedMsg = stringResource(R.string.recovery_file_save_failed)
+
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isSavingFile = true
+        scope.launch {
+            val saved = writeRecoveryBitmapToDocument(context, uri, code)
+            exportStatus = if (saved) savedMsg else failedMsg
+            Toast.makeText(context, exportStatus, Toast.LENGTH_SHORT).show()
+            isSavingFile = false
+        }
+    }
+
+    if (showExportWarning) {
+        AlertDialog(
+            onDismissRequest = { showExportWarning = false },
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.recovery_export_warning_title)) },
+            text = { Text(stringResource(R.string.recovery_export_warning_message)) },
+            dismissButton = {
+                TextButton(onClick = { showExportWarning = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showExportWarning = false
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                        createDocumentLauncher.launch("nizhal_recovery_$stamp.png")
+                    }
+                ) {
+                    Text(stringResource(R.string.confirm_export_recovery_code))
+                }
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDone,
@@ -1584,14 +1614,7 @@ private fun RecoveryCodeDialog(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawWithContent {
-                            captureLayer.record {
-                                this@drawWithContent.drawContent()
-                            }
-                            drawLayer(captureLayer)
-                        }
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1621,14 +1644,14 @@ private fun RecoveryCodeDialog(
                     }
                 }
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = screenshotStatus ?: stringResource(R.string.recovery_screenshot_allowed),
+                        text = exportStatus ?: stringResource(R.string.recovery_write_down_warning),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -1636,33 +1659,36 @@ private fun RecoveryCodeDialog(
         },
         dismissButton = {
             FilledTonalButton(
-                enabled = !isSavingScreenshot,
-                onClick = {
-                    isSavingScreenshot = true
-                    scope.launch {
-                        val layerBitmap = runCatching { captureLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
-                        val bitmapToSave = layerBitmap ?: renderFallbackRecoveryBitmap(code)
-                        val saved = saveRecoveryBitmapToPictures(context, bitmapToSave)
-                        if (saved) {
-                            screenshotStatus = savedMsg
-                            Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
-                        } else {
-                            screenshotStatus = failedMsg
-                            Toast.makeText(context, failedMsg, Toast.LENGTH_SHORT).show()
-                        }
-                        isSavingScreenshot = false
-                    }
-                }
+                enabled = !isSavingFile,
+                onClick = { showExportWarning = true }
             ) {
-                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.save_screenshot))
+                Text(stringResource(R.string.export_recovery_code))
             }
         },
         confirmButton = {
             TextButton(onClick = onDone) { Text(stringResource(R.string.done)) }
         }
     )
+}
+
+internal suspend fun writeRecoveryBitmapToDocument(
+    context: Context,
+    uri: Uri,
+    code: String
+): Boolean = withContext(Dispatchers.IO) {
+    val bmp = renderFallbackRecoveryBitmap(code)
+    try {
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) error("Bitmap compression failed")
+            } ?: error("Unable to open SAF output stream")
+            true
+        }.getOrDefault(false)
+    } finally {
+        bmp.recycle()
+    }
 }
 
 private fun renderFallbackRecoveryBitmap(code: String): Bitmap {
@@ -1690,42 +1716,6 @@ private fun renderFallbackRecoveryBitmap(code: String): Bitmap {
     canvas.drawText(code, 480f, 240f, codePaint)
     canvas.drawText("Keep this code offline in a safe place.", 480f, 340f, notePaint)
     return bmp
-}
-
-private suspend fun saveRecoveryBitmapToPictures(
-    context: android.content.Context,
-    bitmap: Bitmap
-): Boolean = withContext(Dispatchers.IO) {
-    runCatching {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val fileName = "nizhal_recovery_$stamp.png"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Nizhal")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                ?: error("MediaStore insert failed")
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("Bitmap compression failed")
-            } ?: error("Unable to open MediaStore output stream")
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            context.contentResolver.update(uri, values, null, null)
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Nizhal")
-            dir.mkdirs()
-            val target = File(dir, fileName)
-            FileOutputStream(target).use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("Bitmap compression failed")
-            }
-            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf("image/png"), null)
-        }
-        true
-    }.getOrDefault(false)
 }
 
 private enum class IdentityVerifyMode {

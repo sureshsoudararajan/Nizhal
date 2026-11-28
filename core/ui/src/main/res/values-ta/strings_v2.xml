@@ -39,7 +39,7 @@
     <string name="unlock_with_security_questions">பாதுகாப்பு கேள்விகள்</string>
     <string name="security_answers_mismatch">பதில்கள் பொருந்தவில்லை</string>
     <string name="reset_pin_after_recovery">அடையாளம் சரிபார்க்கப்பட்டது. புதிய 4 அல்லது 6 இலக்க PIN அமைக்கவும்.</string>
-    <string name="recovery_screenshot_allowed">இந்தக் குறியீட்டைச் சேமிக்க ஸ்கிரீன்ஷாட் எடுக்க தற்காலிகமாக அனுமதி உள்ளது.</string>
+    <string name="recovery_write_down_warning">உங்கள் பாதுகாப்பிற்காக ஸ்கிரீன்ஷாட்கள் தடுக்கப்பட்டுள்ளன. இந்த மீட்புக் குறியீட்டை ஆஃப்லைனில் காகிதத்தில் எழுதி வைக்கவும் — இதைப் பெறும் எவரும் உங்கள் பெட்டகத்தைத் திறக்க முடியும்.</string>
 
     <string name="encrypting_please_wait">%d கோப்பு(கள்) மறையாக்கப்படுகிறது, காத்திருக்கவும்…</string>
     <string name="restoring_please_wait">%d கோப்பு(கள்) மீட்டெடுக்கப்படுகிறது, காத்திருக்கவும்…</string>
@@ -120,11 +120,14 @@
     <string name="saturation_slider">செறிவு</string>
     <string name="hex_color_label">ஹெக்ஸ் நிறம் (#RRGGBB)</string>
 
-    <!-- Batch Vault Move, Recovery Screenshot, Decrypt Guard -->
+    <!-- Batch Vault Move, Offline Recovery Export, Decrypt Guard -->
     <string name="moved_to_vault_count">%d உருப்படி(கள்) தனிப்பட்ட பெட்டகத்திற்கு நகர்த்தப்பட்டன</string>
-    <string name="save_screenshot">ஸ்கிரீன்ஷாட் சேமி</string>
-    <string name="recovery_screenshot_saved">மீட்புக் குறியீடு ஸ்கிரீன்ஷாட் Pictures/Nizhal-இல் சேமிக்கப்பட்டது</string>
-    <string name="recovery_screenshot_failed">மீட்புக் குறியீடு ஸ்கிரீன்ஷாட் சேமிக்க முடியவில்லை</string>
+    <string name="export_recovery_code">கோப்பாகச் சேமி…</string>
+    <string name="recovery_export_warning_title">பாதுகாப்பு எச்சரிக்கை</string>
+    <string name="recovery_export_warning_message">மீட்புக் குறியீட்டைச் சாதனத்தில் கோப்பாகச் சேமித்தால் பிற செயலிகள் அல்லது கிளவுட் காப்புப்பிரதி அதை அணுகக்கூடும். காகிதத்தில் ஆஃப்லைனில் எழுதி வைப்பதே சிறந்தது. இருந்தாலும் தனிப்பயன் இடத்தைத் தேர்ந்தெடுக்கவா?</string>
+    <string name="confirm_export_recovery_code">புரிந்தது, இடம் தேர்ந்தெடு</string>
+    <string name="recovery_file_saved">தேர்ந்தெடுத்த இடத்தில் மீட்புக் கோப்பு சேமிக்கப்பட்டது</string>
+    <string name="recovery_file_save_failed">மீட்புக் கோப்பைச் சேமிக்க முடியவில்லை</string>
     <string name="wait_decrypt_before_restore">ஊடகம் மறையவிழ்க்கப்படுகிறது, காத்திருக்கவும்… முடிந்த பிறகே மீட்டெடுக்க முடியும்.</string>
     <string name="decrypting_thumbnails_wait">பெட்டகச் சிறுபடங்கள் மறையவிழ்க்கப்படுகின்றன, காத்திருக்கவும்… முடிந்த பிறகே மீட்டெடுக்க முடியும்.</string>
     <string name="vault_storage_warning_title">முக்கிய எச்சரிக்கை: செயலி சேமிப்பு &amp; பெட்டகத் தரவு</string>

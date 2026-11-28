@@ -230,6 +230,9 @@ class MediaRepositoryImpl @Inject constructor(
                     val orientation = if (orientCol >= 0) cursor.getInt(orientCol) else 0
                     val path = (if (dataCol >= 0) cursor.getString(dataCol) else null).orEmpty()
                     val relativePath = (if (relPathCol >= 0) cursor.getString(relPathCol) else null).orEmpty()
+                    if (isExcludedRecoveryFile(name = name, relativePath = relativePath, path = path)) {
+                        continue
+                    }
 
                     items.add(
                         MediaItem(
@@ -1178,4 +1181,20 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
+
+    companion object {
+        internal fun isExcludedRecoveryFile(
+            name: String,
+            relativePath: String,
+            path: String
+        ): Boolean {
+            if (!name.startsWith("nizhal_recovery_", ignoreCase = true)) return false
+            val normRel = relativePath.replace('\\', '/')
+            val normPath = path.replace('\\', '/')
+            val inPicturesNizhalRel = normRel.equals("Pictures/Nizhal", ignoreCase = true) ||
+                normRel.startsWith("Pictures/Nizhal/", ignoreCase = true)
+            val inPicturesNizhalPath = normPath.contains("/Pictures/Nizhal/", ignoreCase = true)
+            return inPicturesNizhalRel || inPicturesNizhalPath || (normRel.isBlank() && normPath.isBlank())
+        }
+    }
 }

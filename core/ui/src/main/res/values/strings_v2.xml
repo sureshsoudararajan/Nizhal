@@ -42,7 +42,7 @@
     <string name="unlock_with_security_questions">Security Questions</string>
     <string name="security_answers_mismatch">One or both security answers do not match</string>
     <string name="reset_pin_after_recovery">Identity verified. Set a new 4 or 6 digit PIN.</string>
-    <string name="recovery_screenshot_allowed">Screenshots are temporarily allowed while this recovery code is visible so you can save it safely.</string>
+    <string name="recovery_write_down_warning">Screenshots are blocked for your protection. Write this recovery code down offline — anyone who obtains it can unlock your vault.</string>
 
     <!-- Vault Picker, Progress & Actions -->
     <string name="encrypting_please_wait">Encrypting %d file(s), please wait…</string>
@@ -129,11 +129,14 @@
     <string name="saturation_slider">Saturation</string>
     <string name="hex_color_label">Hex Color (#RRGGBB)</string>
 
-    <!-- Batch Vault Move, Recovery Screenshot, Decrypt Guard -->
+    <!-- Batch Vault Move, Offline Recovery Export, Decrypt Guard -->
     <string name="moved_to_vault_count">Moved %d item(s) to Private Vault</string>
-    <string name="save_screenshot">Save Screenshot</string>
-    <string name="recovery_screenshot_saved">Recovery screenshot saved to Pictures/Nizhal</string>
-    <string name="recovery_screenshot_failed">Could not save recovery screenshot</string>
+    <string name="export_recovery_code">Save to File…</string>
+    <string name="recovery_export_warning_title">Security Risk Warning</string>
+    <string name="recovery_export_warning_message">Saving your recovery code as a file on this device may expose it to other apps or cloud backups. Writing it down on paper offline is strongly recommended. Choose a custom save location anyway?</string>
+    <string name="confirm_export_recovery_code">I Understand, Choose Location</string>
+    <string name="recovery_file_saved">Recovery file saved to chosen location</string>
+    <string name="recovery_file_save_failed">Could not save recovery file</string>
     <string name="wait_decrypt_before_restore">Decrypting media, please wait… Restore unlocks once finished.</string>
     <string name="decrypting_thumbnails_wait">Decrypting vault previews, please wait… Restore is disabled until decryption completes.</string>
     <string name="vault_storage_warning_title">Important: App Storage &amp; Vault Data</string>
