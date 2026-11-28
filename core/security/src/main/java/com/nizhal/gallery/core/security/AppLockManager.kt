@@ -6,12 +6,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import androidx.annotation.VisibleForTesting
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
@@ -58,20 +58,31 @@ class AppLockManager @VisibleForTesting internal constructor(
         bootCountProvider = { readDeviceBootCount(context) }
     )
 
-    @Suppress("DEPRECATION")
-    private val prefs: SharedPreferences by lazy {
-        overridePrefs ?: run {
-            val masterKey = MasterKey.Builder(context)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            EncryptedSharedPreferences.create(
-                context,
-                "nizhal_secure_lock_prefs",
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        }
+    internal val secureStore: SecureLockStore? = if (overridePrefs == null) {
+        SecureLockStore(context)
+    } else {
+        null
+    }
+
+    private val prefs: SharedPreferences
+        get() = overridePrefs ?: secureStore!!
+
+    val lockResetRequiredNotice: StateFlow<Boolean>
+        get() = secureStore?.lockResetRequiredNotice ?: noResetNoticeFlow
+
+    private val noResetNoticeFlow = MutableStateFlow(false).asStateFlow()
+
+    /**
+     * Initializes encrypted lock preferences off the caller's UI thread and runs one-time
+     * migration or corruption recovery without crashing app startup.
+     */
+    suspend fun warmUp() = withContext(Dispatchers.IO) {
+        secureStore?.warmUp()
+        refreshLockoutState()
+    }
+
+    fun acknowledgeLockResetNotice() {
+        secureStore?.acknowledgeResetNotice()
     }
 
     private val _isAppUnlocked = MutableStateFlow(true)

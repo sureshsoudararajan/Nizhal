@@ -147,6 +147,8 @@
     <string name="decrypting_thumbnails_wait">Decrypting vault previews, please wait… Restore is disabled until decryption completes.</string>
     <string name="vault_storage_warning_title">Important: App Storage &amp; Vault Data</string>
     <string name="vault_storage_warning_body">Encrypted Private Vault photos and videos are stored inside Nizhal\'s private app storage, so Android App Info may show a large app size. Do NOT tap "Clear Storage" / "Clear Data" in Android System Settings unless you restore your Vault files first — clearing app storage permanently erases all encrypted Vault files and app data.</string>
+    <string name="lock_reset_title">Security Lock Needs Setup</string>
+    <string name="lock_reset_message">Encrypted lock credentials could not be read (for example after a keystore change) and were safely reset. Your encrypted vault archives remain untouched in private storage. Set a new PIN and use Rebuild Vault Index if needed.</string>
 
     <!-- Support Developer -->
     <string name="support_developer">Support the Developer</string>

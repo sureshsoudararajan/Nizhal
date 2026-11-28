@@ -613,6 +613,29 @@ fun VaultScreen(
         return
     }
 
+    if (uiState.lockResetRequiredNotice) {
+        AlertDialog(
+            onDismissRequest = viewModel::acknowledgeLockResetNotice,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(stringResource(R.string.lock_reset_title)) },
+            text = { Text(stringResource(R.string.lock_reset_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.acknowledgeLockResetNotice()
+                        showSetupPinDialog = true
+                    }
+                ) { Text(stringResource(R.string.set_pin)) }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::acknowledgeLockResetNotice) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+
     if (showSetupPinDialog) {
         PinSetupDialog(
             title = stringResource(R.string.set_pin),
@@ -2055,6 +2078,29 @@ fun PrivacySecuritySettingsCard(
 
     uiState.generatedRecoveryCode?.let { code ->
         RecoveryCodeDialog(code = code, onDone = viewModel::clearRecoveryBanner)
+    }
+
+    if (uiState.lockResetRequiredNotice) {
+        AlertDialog(
+            onDismissRequest = viewModel::acknowledgeLockResetNotice,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(stringResource(R.string.lock_reset_title)) },
+            text = { Text(stringResource(R.string.lock_reset_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.acknowledgeLockResetNotice()
+                        showPinDialog = true
+                    }
+                ) { Text(stringResource(R.string.set_pin)) }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::acknowledgeLockResetNotice) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
     }
 
     if (showPinDialog) {

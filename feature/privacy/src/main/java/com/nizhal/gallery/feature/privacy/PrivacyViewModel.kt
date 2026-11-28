@@ -53,7 +53,8 @@ data class PrivacyUiState(
     val processingMessage: String? = null,
     val pinError: String? = null,
     val isLockedOut: Boolean = false,
-    val lockoutRemainingSeconds: Long = 0L
+    val lockoutRemainingSeconds: Long = 0L,
+    val lockResetRequiredNotice: Boolean = false
 ) {
     val canRestore: Boolean
         get() = processingMessage == null && decryptingItemIds.isEmpty()
@@ -89,15 +90,16 @@ class PrivacyViewModel @Inject constructor(
     private val decryptMetaFlow = combine(
         decryptingItemIds,
         previewErrors,
-        appLockManager.lockoutState
-    ) { itemIds, errors, lockout -> Triple(itemIds, errors, lockout) }
+        appLockManager.lockoutState,
+        appLockManager.lockResetRequiredNotice
+    ) { itemIds, errors, lockout, resetNotice -> QuadMeta(itemIds, errors, lockout, resetNotice) }
 
     private val transientState = combine(
         generatedRecoveryCode,
         fullPreviewFiles,
         selectedVaultIds,
         combine(processingMessage, pinError, securityRevision, decryptMetaFlow) { msg, err, rev, dec ->
-            TransientMeta(msg, err, rev, dec.first, dec.second, dec.third)
+            TransientMeta(msg, err, rev, dec.first, dec.second, dec.third, dec.fourth)
         }
     ) { rec, fulls, selected, meta ->
         TransientPrivacyState(
@@ -109,7 +111,8 @@ class PrivacyViewModel @Inject constructor(
             pinError = meta.err,
             revision = meta.rev,
             decryptingItemIds = meta.decryptIds,
-            lockoutState = meta.lockoutState
+            lockoutState = meta.lockoutState,
+            lockResetRequiredNotice = meta.lockResetRequiredNotice
         )
     }
 
@@ -145,7 +148,8 @@ class PrivacyViewModel @Inject constructor(
             processingMessage = transient.processingMessage,
             pinError = transient.pinError,
             isLockedOut = transient.lockoutState.isLockedOut,
-            lockoutRemainingSeconds = transient.lockoutState.remainingSecondsCeil
+            lockoutRemainingSeconds = transient.lockoutState.remainingSecondsCeil,
+            lockResetRequiredNotice = transient.lockResetRequiredNotice
         )
     }.stateIn(
         scope = viewModelScope,
@@ -159,7 +163,8 @@ class PrivacyViewModel @Inject constructor(
                 securityQuestions = appLockManager.getSecurityQuestions(),
                 isBiometricAvailable = biometricHelper.isBiometricAvailable(),
                 isLockedOut = initialLockout.isLockedOut,
-                lockoutRemainingSeconds = initialLockout.remainingSecondsCeil
+                lockoutRemainingSeconds = initialLockout.remainingSecondsCeil,
+                lockResetRequiredNotice = appLockManager.lockResetRequiredNotice.value
             )
         }
     )
@@ -206,6 +211,10 @@ class PrivacyViewModel @Inject constructor(
 
     fun clearPinError() {
         pinError.value = null
+    }
+
+    fun acknowledgeLockResetNotice() {
+        appLockManager.acknowledgeLockResetNotice()
     }
 
     fun checkCurrentPin(pin: String): Boolean {
@@ -568,13 +577,21 @@ class PrivacyViewModel @Inject constructor(
     }
 }
 
+private data class QuadMeta(
+    val first: Set<Long>,
+    val second: Map<Long, String>,
+    val third: LockoutState,
+    val fourth: Boolean
+)
+
 private data class TransientMeta(
     val msg: String?,
     val err: String?,
     val rev: Int,
     val decryptIds: Set<Long>,
     val previewErrors: Map<Long, String>,
-    val lockoutState: LockoutState
+    val lockoutState: LockoutState,
+    val lockResetRequiredNotice: Boolean
 )
 
 private data class TransientPrivacyState(
@@ -586,5 +603,6 @@ private data class TransientPrivacyState(
     val pinError: String?,
     val revision: Int,
     val decryptingItemIds: Set<Long>,
-    val lockoutState: LockoutState
+    val lockoutState: LockoutState,
+    val lockResetRequiredNotice: Boolean
 )

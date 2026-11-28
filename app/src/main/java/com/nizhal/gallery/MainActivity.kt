@@ -121,6 +121,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
+            appLockManager.warmUp()
             val prefs = preferencesRepository.userPreferences.first()
             latestPrefs = prefs
             if (prefs.appLockEnabled && appLockManager.hasPinConfigured()) {

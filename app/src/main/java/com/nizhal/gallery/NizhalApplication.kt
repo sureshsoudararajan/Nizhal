@@ -33,6 +33,9 @@ class NizhalApplication : Application(), ImageLoaderFactory {
     @VisibleForTesting
     internal var startupCleanupJob: Job? = null
 
+    @VisibleForTesting
+    internal var appLockWarmupJob: Job? = null
+
     @Volatile
     private var cachedImageLoader: ImageLoader? = null
 
@@ -41,6 +44,9 @@ class NizhalApplication : Application(), ImageLoaderFactory {
         startupCleanupJob = applicationScope.launch(Dispatchers.IO) {
             VaultManager.wipePreviewCaches(this@NizhalApplication)
             runCatching { TrashPurgeScheduler.enqueuePeriodicPurge(this@NizhalApplication) }
+        }
+        appLockWarmupJob = applicationScope.launch(Dispatchers.IO) {
+            appLockManager.warmUp()
         }
         applicationScope.launch {
             var wasUnlocked = false
