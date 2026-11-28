@@ -131,12 +131,11 @@
 
     <!-- Support Developer -->
     <string name="support_developer">உருவாக்குநருக்கு ஆதரவளிக்க</string>
-    <string name="support_developer_subtitle" formatted="false">நிழல் 100% இலவசம், இணையமற்றது மற்றும் விளம்பரமில்லாதது. UPI மூலம் நேரடியாக ஆதரவளிக்கலாம்.</string>
+    <string name="support_developer_subtitle" formatted="false">நிழல் 100% இலவசம், இணையமற்றது மற்றும் விளம்பரமில்லாதது. GitHub Sponsors அல்லது UPI மூலம் ஆதரவளிக்கலாம்.</string>
     <string name="upi_id_label">UPI முகவரி</string>
     <string name="copy_upi_id">UPI முகவரியை நகலெடு</string>
     <string name="upi_copied">UPI முகவரி கிளிப்போர்டுக்கு நகலெடுக்கப்பட்டது</string>
-    <string name="pay_via_upi">UPI செயலி மூலம் ஆதரவளி</string>
-    <string name="no_upi_app_found">UPI செயலி கிடைக்கவில்லை — UPI முகவரி நகலெடுக்கப்பட்டது</string>
+    <string name="sponsor_on_github">ஸ்பான்சர்</string>
 
     <!-- In-Built Video Player Controls -->
     <string name="seek_backward_10s">10 வினாடி பின்னோக்கு</string>
@@ -149,4 +148,8 @@
     <string name="pause_video">இடைநிறுத்து</string>
     <string name="mute_video">ஒலியடக்கு</string>
     <string name="unmute_video">ஒலி இயக்கு</string>
+    <string name="subtitle_background">துணைத்தலைப்பு பின்னணி</string>
+    <string name="subtitle_bg_transparent">வெளிப்படையானது</string>
+    <string name="subtitle_bg_black">கருப்பு</string>
+    <string name="subtitle_bg_white">வெள்ளை</string>
 </resources>

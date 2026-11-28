@@ -13,6 +13,7 @@ import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.DateFormatOption
 import com.nizhal.gallery.core.common.LayoutType
 import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.TimelineGrouping
@@ -108,6 +109,7 @@ data class UserPreferences(
     val startVideoMuted: Boolean = false,
     val resumeVideoPosition: Boolean = true,
     val immersiveViewerOnTap: Boolean = true,
+    val subtitleBackground: SubtitleBackground = SubtitleBackground.TRANSPARENT,
     val appLockEnabled: Boolean = false,
     val biometricEnabled: Boolean = false,
     val vaultAutoLockSeconds: Int = 60,
@@ -152,6 +154,7 @@ class UserPreferencesRepository @Inject constructor(
         val START_VIDEO_MUTED = booleanPreferencesKey("start_video_muted")
         val RESUME_VIDEO_POS = booleanPreferencesKey("resume_video_pos")
         val IMMERSIVE_TAP = booleanPreferencesKey("immersive_tap")
+        val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val VAULT_AUTO_LOCK_SEC = intPreferencesKey("vault_auto_lock_sec")
@@ -198,6 +201,9 @@ class UserPreferencesRepository @Inject constructor(
             startVideoMuted = prefs[Keys.START_VIDEO_MUTED] ?: false,
             resumeVideoPosition = prefs[Keys.RESUME_VIDEO_POS] ?: true,
             immersiveViewerOnTap = prefs[Keys.IMMERSIVE_TAP] ?: true,
+            subtitleBackground = prefs[Keys.SUBTITLE_BACKGROUND]
+                ?.let { runCatching { SubtitleBackground.valueOf(it) }.getOrNull() }
+                ?: SubtitleBackground.TRANSPARENT,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             vaultAutoLockSeconds = prefs[Keys.VAULT_AUTO_LOCK_SEC] ?: 60,
@@ -286,6 +292,9 @@ class UserPreferencesRepository @Inject constructor(
             it[Keys.RESUME_VIDEO_POS] = resumePosition
             it[Keys.IMMERSIVE_TAP] = immersiveOnTap
         }
+    }
+    suspend fun updateSubtitleBackground(style: SubtitleBackground) {
+        dataStore.edit { it[Keys.SUBTITLE_BACKGROUND] = style.name }
     }
     suspend fun updateAppLockEnabled(enabled: Boolean) { dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled } }
     suspend fun updateBiometricEnabled(enabled: Boolean) { dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled } }

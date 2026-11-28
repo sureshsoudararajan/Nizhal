@@ -140,12 +140,11 @@
 
     <!-- Support Developer -->
     <string name="support_developer">Support the Developer</string>
-    <string name="support_developer_subtitle" formatted="false">Nizhal is 100% free, offline, and ad-free. You can support ongoing open-source development via UPI.</string>
+    <string name="support_developer_subtitle" formatted="false">Nizhal is 100% free, offline, and ad-free. You can support ongoing open-source development via GitHub Sponsors or UPI.</string>
     <string name="upi_id_label">UPI ID</string>
     <string name="copy_upi_id">Copy UPI ID</string>
     <string name="upi_copied">UPI ID copied to clipboard</string>
-    <string name="pay_via_upi">Support via UPI App</string>
-    <string name="no_upi_app_found">No UPI app found — UPI ID copied to clipboard</string>
+    <string name="sponsor_on_github">Sponsor</string>
 
     <!-- In-Built Video Player Controls -->
     <string name="seek_backward_10s">Rewind 10 seconds</string>
@@ -158,4 +157,8 @@
     <string name="pause_video">Pause</string>
     <string name="mute_video">Mute</string>
     <string name="unmute_video">Unmute</string>
+    <string name="subtitle_background">Subtitle Background</string>
+    <string name="subtitle_bg_transparent">Transparent</string>
+    <string name="subtitle_bg_black">Black</string>
+    <string name="subtitle_bg_white">White</string>
 </resources>

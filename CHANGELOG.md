@@ -15,9 +15,13 @@ Maintenance and media-playback release for **Nizhal** (`com.nizhal.gallery`).
   - Vertical right-side swipe gestures (down-to-up increases, up-to-down decreases) for media sound level and left-side vertical swipe gestures for screen brightness with live vertical bar HUDs (`VideoPlayerView.kt`).
   - Dedicated `-10s` / `+10s` seek buttons (`Replay10` / `Forward10`) and left/right double-tap 10-second seek support with feedback pill overlays (full support for Private Vault `NZL3` streaming & decrypted playback).
   - Portrait / Landscape screen orientation toggle button inside player controls.
+  - Subtitle background style selector inside the player Subtitles menu and Viewer Settings supporting **Transparent** (default, dark outline for readability), **Black**, and **White** backgrounds.
 - **Automatic & Clean Picture-in-Picture (PiP):**
   - Automatically enters PiP when minimizing the app during active video playback (`setAutoEnterEnabled` on Android 12+ and `onUserLeaveHint` on Android 8–11).
   - Hides top bar, action icons (`Share`, `Favorite`, `Rotate`, `Info`, `Delete`), and player control bars in PiP mode so only clean video and OS fullscreen controls remain visible.
+- **GitHub Sponsors Integration:**
+  - Added `.github/FUNDING.yml` enabling the repository Sponsor button for `@sureshsoudararajan`.
+  - Updated the Developer Support card in Settings & About to keep **Copy UPI ID** (`sureshsoundararajan18@ptyes`) alongside a direct **Sponsor** button linking to GitHub Sponsors (replacing the direct UPI app launch button).
 
 ### Fixed
 - **Clean Video Playback Chrome (Portrait & Landscape):** Removed the gallery bottom action bar (`Share`, `Rotate`, `Favorite`, `Info`, `Delete`) and Vault bottom action bar during video playback in both portrait and landscape (moving video actions cleanly to the top-right overflow menu / top bar), and added automatic 2.5s control chrome hiding once playback starts.

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -240,7 +241,6 @@ fun SupportDeveloperCard(
     val extended = LocalNizhalColors.current
     val upiId = ProjectMetadata.DEVELOPER_UPI_ID
     val copiedMsg = stringResource(R.string.upi_copied)
-    val noUpiMsg = stringResource(R.string.no_upi_app_found)
 
     fun copyUpiToClipboard(message: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -309,21 +309,17 @@ fun SupportDeveloperCard(
                 }
                 FilledTonalButton(
                     onClick = {
-                        val upiUri = Uri.parse(
-                            "upi://pay?pa=${Uri.encode(upiId)}&pn=${Uri.encode(ProjectMetadata.DEVELOPER_NAME)}&cu=INR&tn=${Uri.encode("Support Nizhal Gallery")}"
-                        )
-                        val intent = Intent(Intent.ACTION_VIEW, upiUri)
                         runCatching {
-                            context.startActivity(Intent.createChooser(intent, null))
-                        }.onFailure {
-                            copyUpiToClipboard(noUpiMsg)
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(ProjectMetadata.SPONSOR_URL))
+                            )
                         }
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.VolunteerActivism, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.pay_via_upi), maxLines = 1)
+                    Text(stringResource(R.string.sponsor_on_github), maxLines = 1)
                 }
             }
         }

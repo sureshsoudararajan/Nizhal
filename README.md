@@ -303,9 +303,10 @@ Nizhal is built by **[Suresh Soundararajan](https://github.com/sureshsoudararaja
 
 ## Support the Developer
 
-Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memories safe and makes your gallery experience better, you can directly support development via UPI (also available inside **Settings** and **About** in the app):
+Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memories safe and makes your gallery experience better, you can support ongoing development through **GitHub Sponsors** or **UPI** (also available inside **Settings** and **About** in the app):
 
 - **Developer:** Suresh Soundararajan
+- **GitHub Sponsors:** [https://github.com/sponsors/sureshsoudararajan](https://github.com/sponsors/sureshsoudararajan)
 - **UPI ID:** `sureshsoundararajan18@ptyes`
 
 ---

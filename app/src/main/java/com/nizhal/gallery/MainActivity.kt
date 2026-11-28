@@ -56,6 +56,8 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
 import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
 import com.nizhal.gallery.core.ui.LocalRequestPip
+import com.nizhal.gallery.core.ui.LocalSubtitleBackground
+import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R as UiR
 import com.nizhal.gallery.core.ui.theme.NizhalTheme
 import com.nizhal.gallery.feature.privacy.AppLockScreen
@@ -136,7 +138,11 @@ class MainActivity : AppCompatActivity() {
             CompositionLocalProvider(
                 LocalIsInPictureInPictureMode provides isInPipMode,
                 LocalPipPlaybackActiveSetter provides { active -> updateAutoPipState(active) },
-                LocalRequestPip provides { enterVideoPipMode() }
+                LocalRequestPip provides { enterVideoPipMode() },
+                LocalSubtitleBackground provides prefs.subtitleBackground,
+                LocalSubtitleBackgroundSetter provides { style ->
+                    lifecycleScope.launch { preferencesRepository.updateSubtitleBackground(style) }
+                }
             ) {
             NizhalTheme(
                 themeMode = prefs.themeMode,

@@ -53,6 +53,7 @@ import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.DateFormatOption
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.ProjectMetadata
+import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.formatFileSize
@@ -273,6 +274,26 @@ fun SettingsScreen(
                                 viewModel.setViewerPrefs(prefs.startVideoMuted, it, prefs.immersiveViewerOnTap)
                             }
                         )
+                        Text(
+                            text = stringResource(R.string.subtitle_background),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            listOf(
+                                SubtitleBackground.TRANSPARENT to stringResource(R.string.subtitle_bg_transparent),
+                                SubtitleBackground.BLACK to stringResource(R.string.subtitle_bg_black),
+                                SubtitleBackground.WHITE to stringResource(R.string.subtitle_bg_white)
+                            ).forEach { (style, label) ->
+                                FilterChip(
+                                    selected = prefs.subtitleBackground == style,
+                                    onClick = { viewModel.setSubtitleBackground(style) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
                         Text(
                             text = "${stringResource(R.string.slideshow_interval)}: ${prefs.slideshowIntervalSeconds}s",
                             style = MaterialTheme.typography.bodyMedium

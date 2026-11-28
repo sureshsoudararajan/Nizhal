@@ -9,6 +9,7 @@ import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.DateFormatOption
 import com.nizhal.gallery.core.common.LayoutType
 import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.datastore.BottomNavTab
@@ -122,6 +123,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setViewerPrefs(startMuted: Boolean, resumePosition: Boolean, immersiveOnTap: Boolean) = viewModelScope.launch {
         preferencesRepository.updateViewerPreferences(startMuted, resumePosition, immersiveOnTap)
+    }
+
+    fun setSubtitleBackground(style: SubtitleBackground) = viewModelScope.launch {
+        preferencesRepository.updateSubtitleBackground(style)
     }
 
     fun setSlideshowSettings(intervalSec: Int, loop: Boolean) = viewModelScope.launch {

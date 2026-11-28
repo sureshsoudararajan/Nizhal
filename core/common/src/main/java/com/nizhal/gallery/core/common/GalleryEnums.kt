@@ -56,3 +56,9 @@ enum class TimeFormatOption {
     TWELVE_HOUR,
     TWENTY_FOUR_HOUR
 }
+
+enum class SubtitleBackground {
+    TRANSPARENT,
+    BLACK,
+    WHITE
+}

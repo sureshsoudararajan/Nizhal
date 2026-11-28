@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,11 +103,15 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.formatDuration
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
 import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
+import com.nizhal.gallery.core.ui.LocalSubtitleBackground
+import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R
 import kotlinx.coroutines.delay
 import java.io.IOException
@@ -151,6 +157,11 @@ fun VideoPlayerView(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isInPipMode = LocalIsInPictureInPictureMode.current
     val setAutoPipPlayback = LocalPipPlaybackActiveSetter.current
+    val hostSubtitleBackground = LocalSubtitleBackground.current
+    val setHostSubtitleBackground = LocalSubtitleBackgroundSetter.current
+    var activeSubtitleBackground by remember(hostSubtitleBackground) {
+        mutableStateOf(hostSubtitleBackground)
+    }
     var controlsInteractionVersion by remember { mutableIntStateOf(0) }
 
     val hostActivity = remember(context) { context.findActivity() }
@@ -384,13 +395,17 @@ fun VideoPlayerView(
                         isClickable = false
                         isFocusable = false
                         player = exoPlayer
+                        applySubtitleStyle(this, activeSubtitleBackground)
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                     }
                 },
-                update = { playerView -> playerView.player = exoPlayer },
+                update = { playerView ->
+                    playerView.player = exoPlayer
+                    applySubtitleStyle(playerView, activeSubtitleBackground)
+                },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -827,27 +842,34 @@ fun VideoPlayerView(
                             }
 
                             val textGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-                            if (textGroups.isNotEmpty()) {
-                                val subtitlesDisabled =
-                                    C.TRACK_TYPE_TEXT in exoPlayer.trackSelectionParameters.disabledTrackTypes
-                                val activeTextGroup =
-                                    if (subtitlesDisabled) null else textGroups.firstOrNull { isGroupSelected(it) }
-                                val isOffSelected = activeTextGroup == null
-                                Box {
-                                    IconButton(
-                                        onClick = { showSubtitleMenu = true },
-                                        modifier = Modifier.size(40.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Subtitles,
-                                            contentDescription = stringResource(R.string.subtitles),
-                                            tint = if (!isOffSelected) MaterialTheme.colorScheme.primary else Color.White
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = showSubtitleMenu,
-                                        onDismissRequest = { showSubtitleMenu = false }
-                                    ) {
+                            val subtitlesDisabled =
+                                C.TRACK_TYPE_TEXT in exoPlayer.trackSelectionParameters.disabledTrackTypes
+                            val activeTextGroup =
+                                if (subtitlesDisabled) null else textGroups.firstOrNull { isGroupSelected(it) }
+                            val isOffSelected = activeTextGroup == null
+                            Box {
+                                IconButton(
+                                    onClick = {
+                                        controlsInteractionVersion += 1
+                                        showSubtitleMenu = true
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Subtitles,
+                                        contentDescription = stringResource(R.string.subtitles),
+                                        tint = if (!isOffSelected || activeSubtitleBackground != SubtitleBackground.TRANSPARENT) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.White
+                                        }
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSubtitleMenu,
+                                    onDismissRequest = { showSubtitleMenu = false }
+                                ) {
+                                    if (textGroups.isNotEmpty()) {
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
@@ -876,6 +898,7 @@ fun VideoPlayerView(
                                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                                     .build()
                                                 trackSelectionVersion += 1
+                                                controlsInteractionVersion += 1
                                                 showSubtitleMenu = false
                                             }
                                         )
@@ -910,10 +933,54 @@ fun VideoPlayerView(
                                                         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
                                                         .build()
                                                     trackSelectionVersion += 1
+                                                    controlsInteractionVersion += 1
                                                     showSubtitleMenu = false
                                                 }
                                             )
                                         }
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    }
+
+                                    Text(
+                                        text = stringResource(R.string.subtitle_background),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                    listOf(
+                                        SubtitleBackground.TRANSPARENT to stringResource(R.string.subtitle_bg_transparent),
+                                        SubtitleBackground.BLACK to stringResource(R.string.subtitle_bg_black),
+                                        SubtitleBackground.WHITE to stringResource(R.string.subtitle_bg_white)
+                                    ).forEach { (bgOption, bgLabel) ->
+                                        val isBgSelected = activeSubtitleBackground == bgOption
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = bgLabel,
+                                                    fontWeight = if (isBgSelected) FontWeight.Bold else null,
+                                                    color = if (isBgSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                )
+                                            },
+                                            trailingIcon = {
+                                                if (isBgSelected) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                activeSubtitleBackground = bgOption
+                                                setHostSubtitleBackground(bgOption)
+                                                controlsInteractionVersion += 1
+                                                showSubtitleMenu = false
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1057,6 +1124,44 @@ internal fun computeSeekTargetMs(
     } else {
         rawTarget.coerceAtLeast(0L)
     }
+}
+
+@OptIn(UnstableApi::class)
+internal fun buildCaptionStyleCompat(background: SubtitleBackground): CaptionStyleCompat {
+    return when (background) {
+        SubtitleBackground.TRANSPARENT -> CaptionStyleCompat(
+            android.graphics.Color.WHITE,
+            android.graphics.Color.TRANSPARENT,
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+            android.graphics.Color.BLACK,
+            Typeface.DEFAULT
+        )
+        SubtitleBackground.BLACK -> CaptionStyleCompat(
+            android.graphics.Color.WHITE,
+            android.graphics.Color.BLACK,
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_NONE,
+            android.graphics.Color.TRANSPARENT,
+            Typeface.DEFAULT
+        )
+        SubtitleBackground.WHITE -> CaptionStyleCompat(
+            android.graphics.Color.BLACK,
+            android.graphics.Color.WHITE,
+            android.graphics.Color.TRANSPARENT,
+            CaptionStyleCompat.EDGE_TYPE_NONE,
+            android.graphics.Color.TRANSPARENT,
+            Typeface.DEFAULT
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun applySubtitleStyle(playerView: PlayerView, background: SubtitleBackground) {
+    val subtitleView = playerView.subtitleView ?: return
+    subtitleView.setApplyEmbeddedStyles(false)
+    subtitleView.setApplyEmbeddedFontSizes(true)
+    subtitleView.setStyle(buildCaptionStyleCompat(background))
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

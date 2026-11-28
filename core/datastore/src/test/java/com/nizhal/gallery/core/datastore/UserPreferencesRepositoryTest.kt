@@ -71,4 +71,27 @@ class UserPreferencesRepositoryTest {
         assertEquals(ColorPreset.DYNAMIC, afterDynamic.colorPreset)
         assertTrue(afterDynamic.dynamicColorEnabled)
     }
+
+    @Test
+    fun `subtitle background defaults to transparent and persists changes`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+
+        assertEquals(
+            com.nizhal.gallery.core.common.SubtitleBackground.TRANSPARENT,
+            repo.userPreferences.first().subtitleBackground
+        )
+
+        repo.updateSubtitleBackground(com.nizhal.gallery.core.common.SubtitleBackground.WHITE)
+        assertEquals(
+            com.nizhal.gallery.core.common.SubtitleBackground.WHITE,
+            repo.userPreferences.first().subtitleBackground
+        )
+
+        repo.updateSubtitleBackground(com.nizhal.gallery.core.common.SubtitleBackground.BLACK)
+        assertEquals(
+            com.nizhal.gallery.core.common.SubtitleBackground.BLACK,
+            repo.userPreferences.first().subtitleBackground
+        )
+    }
 }
