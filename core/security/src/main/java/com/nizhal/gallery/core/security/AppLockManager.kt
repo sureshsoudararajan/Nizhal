@@ -37,8 +37,23 @@ class AppLockManager @VisibleForTesting internal constructor(
     private val context: Context,
     private val overridePrefs: SharedPreferences?,
     private val elapsedRealtimeProvider: () -> Long,
-    private val bootCountProvider: () -> Int
+    private val bootCountProvider: () -> Int,
+    private val targetPbkdf2Iterations: Int
 ) {
+    @VisibleForTesting
+    internal constructor(
+        context: Context,
+        overridePrefs: SharedPreferences?,
+        elapsedRealtimeProvider: () -> Long,
+        bootCountProvider: () -> Int
+    ) : this(
+        context = context,
+        overridePrefs = overridePrefs,
+        elapsedRealtimeProvider = elapsedRealtimeProvider,
+        bootCountProvider = bootCountProvider,
+        targetPbkdf2Iterations = CURRENT_PBKDF2_ITERATIONS
+    )
+
     @VisibleForTesting
     internal constructor(
         context: Context,
@@ -47,7 +62,8 @@ class AppLockManager @VisibleForTesting internal constructor(
         context = context,
         overridePrefs = overridePrefs,
         elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
-        bootCountProvider = { readDeviceBootCount(context) }
+        bootCountProvider = { readDeviceBootCount(context) },
+        targetPbkdf2Iterations = CURRENT_PBKDF2_ITERATIONS
     )
 
     @Inject
@@ -55,7 +71,8 @@ class AppLockManager @VisibleForTesting internal constructor(
         context = context,
         overridePrefs = null,
         elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
-        bootCountProvider = { readDeviceBootCount(context) }
+        bootCountProvider = { readDeviceBootCount(context) },
+        targetPbkdf2Iterations = CURRENT_PBKDF2_ITERATIONS
     )
 
     internal val secureStore: SecureLockStore? = if (overridePrefs == null) {
@@ -151,18 +168,16 @@ class AppLockManager @VisibleForTesting internal constructor(
         require((pin.length == 4 || pin.length == 6) && pin.all { it.isDigit() }) {
             "PIN must be strictly 4 or 6 digits"
         }
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val hash = pbkdf2Hash(pin.toCharArray(), salt)
+        val pinRecord = encodeVersionedHash(pin.toCharArray())
         val recoveryCode = generateRecoveryCode()
-        val recoverySalt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val recoveryHash = pbkdf2Hash(recoveryCode.toCharArray(), recoverySalt)
+        val recoveryRecord = encodeVersionedHash(recoveryCode.toCharArray())
 
         prefs.edit()
-            .putString(KEY_PIN_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-            .putString(KEY_PIN_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
+            .remove(KEY_PIN_SALT)
+            .putString(KEY_PIN_HASH, pinRecord)
             .putInt(KEY_PIN_LENGTH, pin.length)
-            .putString(KEY_RECOVERY_SALT, Base64.encodeToString(recoverySalt, Base64.NO_WRAP))
-            .putString(KEY_RECOVERY_HASH, Base64.encodeToString(recoveryHash, Base64.NO_WRAP))
+            .remove(KEY_RECOVERY_SALT)
+            .putString(KEY_RECOVERY_HASH, recoveryRecord)
             .remove(KEY_FAILED_ATTEMPTS)
             .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
             .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
@@ -179,6 +194,10 @@ class AppLockManager @VisibleForTesting internal constructor(
         return recoveryCode
     }
 
+    suspend fun setPinOffMain(pin: String): String = withContext(Dispatchers.Default) {
+        setPin(pin)
+    }
+
     fun setSecurityQuestions(q1: String, a1: String, q2: String, a2: String) {
         val cleanQ1 = q1.trim()
         val cleanQ2 = q2.trim()
@@ -187,38 +206,48 @@ class AppLockManager @VisibleForTesting internal constructor(
         require(cleanQ1.isNotBlank() && cleanQ2.isNotBlank()) { "Security questions cannot be empty" }
         require(cleanA1.isNotBlank() && cleanA2.isNotBlank()) { "Security answers cannot be empty" }
 
-        val s1 = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val h1 = pbkdf2Hash(cleanA1.toCharArray(), s1)
-        val s2 = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val h2 = pbkdf2Hash(cleanA2.toCharArray(), s2)
+        val a1Record = encodeVersionedHash(cleanA1.toCharArray())
+        val a2Record = encodeVersionedHash(cleanA2.toCharArray())
 
         prefs.edit()
             .putString(KEY_SQ_Q1, cleanQ1)
-            .putString(KEY_SQ_A1_SALT, Base64.encodeToString(s1, Base64.NO_WRAP))
-            .putString(KEY_SQ_A1_HASH, Base64.encodeToString(h1, Base64.NO_WRAP))
+            .remove(KEY_SQ_A1_SALT)
+            .putString(KEY_SQ_A1_HASH, a1Record)
             .putString(KEY_SQ_Q2, cleanQ2)
-            .putString(KEY_SQ_A2_SALT, Base64.encodeToString(s2, Base64.NO_WRAP))
-            .putString(KEY_SQ_A2_HASH, Base64.encodeToString(h2, Base64.NO_WRAP))
+            .remove(KEY_SQ_A2_SALT)
+            .putString(KEY_SQ_A2_HASH, a2Record)
             .apply()
     }
+
+    suspend fun setSecurityQuestionsOffMain(q1: String, a1: String, q2: String, a2: String) =
+        withContext(Dispatchers.Default) {
+            setSecurityQuestions(q1, a1, q2, a2)
+        }
 
     /**
      * Checks [pin] against the stored hash without changing unlock flags.
      */
     fun checkCurrentPin(pin: String): Boolean {
         if (refreshLockoutState().isLockedOut) return false
-        val saltB64 = prefs.getString(KEY_PIN_SALT, null) ?: return false
-        val expectedHashB64 = prefs.getString(KEY_PIN_HASH, null) ?: return false
-        val salt = Base64.decode(saltB64, Base64.NO_WRAP)
-        val expectedHash = Base64.decode(expectedHashB64, Base64.NO_WRAP)
-        val actualHash = pbkdf2Hash(pin.toCharArray(), salt)
-        val matches = MessageDigest.isEqual(expectedHash, actualHash)
+        val storedRecord = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val legacySalt = prefs.getString(KEY_PIN_SALT, null)
+        val (matches, needsUpgrade) = verifyHashRecord(pin.toCharArray(), storedRecord, legacySalt)
         if (matches) {
+            if (needsUpgrade) {
+                prefs.edit()
+                    .remove(KEY_PIN_SALT)
+                    .putString(KEY_PIN_HASH, encodeVersionedHash(pin.toCharArray()))
+                    .commit()
+            }
             resetLockoutFailures()
         } else {
             recordLockoutFailure()
         }
         return matches
+    }
+
+    suspend fun checkCurrentPinOffMain(pin: String): Boolean = withContext(Dispatchers.Default) {
+        checkCurrentPin(pin)
     }
 
     fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
@@ -233,43 +262,73 @@ class AppLockManager @VisibleForTesting internal constructor(
         return matches
     }
 
+    suspend fun verifyPinOffMain(pin: String, target: LockTarget = LockTarget.VAULT): Boolean =
+        withContext(Dispatchers.Default) {
+            verifyPin(pin, target)
+        }
+
     fun checkRecoveryCode(code: String): Boolean {
         if (refreshLockoutState().isLockedOut) return false
         val normalized = code.trim().uppercase()
-        val saltB64 = prefs.getString(KEY_RECOVERY_SALT, null) ?: return false
-        val expectedHashB64 = prefs.getString(KEY_RECOVERY_HASH, null) ?: return false
-        val salt = Base64.decode(saltB64, Base64.NO_WRAP)
-        val expectedHash = Base64.decode(expectedHashB64, Base64.NO_WRAP)
-        val actualHash = pbkdf2Hash(normalized.toCharArray(), salt)
-        val matches = MessageDigest.isEqual(expectedHash, actualHash)
+        val storedRecord = prefs.getString(KEY_RECOVERY_HASH, null) ?: return false
+        val legacySalt = prefs.getString(KEY_RECOVERY_SALT, null)
+        val (matches, needsUpgrade) = verifyHashRecord(normalized.toCharArray(), storedRecord, legacySalt)
         if (matches) {
+            if (needsUpgrade) {
+                prefs.edit()
+                    .remove(KEY_RECOVERY_SALT)
+                    .putString(KEY_RECOVERY_HASH, encodeVersionedHash(normalized.toCharArray()))
+                    .commit()
+            }
             resetLockoutFailures()
         } else {
             recordLockoutFailure()
         }
         return matches
+    }
+
+    suspend fun checkRecoveryCodeOffMain(code: String): Boolean = withContext(Dispatchers.Default) {
+        checkRecoveryCode(code)
     }
 
     fun checkSecurityAnswers(a1: String, a2: String): Boolean {
         if (refreshLockoutState().isLockedOut) return false
-        val s1B64 = prefs.getString(KEY_SQ_A1_SALT, null) ?: return false
-        val h1B64 = prefs.getString(KEY_SQ_A1_HASH, null) ?: return false
-        val s2B64 = prefs.getString(KEY_SQ_A2_SALT, null) ?: return false
-        val h2B64 = prefs.getString(KEY_SQ_A2_HASH, null) ?: return false
+        val r1 = prefs.getString(KEY_SQ_A1_HASH, null) ?: return false
+        val s1 = prefs.getString(KEY_SQ_A1_SALT, null)
+        val r2 = prefs.getString(KEY_SQ_A2_HASH, null) ?: return false
+        val s2 = prefs.getString(KEY_SQ_A2_SALT, null)
 
-        val expected1 = Base64.decode(h1B64, Base64.NO_WRAP)
-        val actual1 = pbkdf2Hash(normalizeAnswer(a1).toCharArray(), Base64.decode(s1B64, Base64.NO_WRAP))
-        val expected2 = Base64.decode(h2B64, Base64.NO_WRAP)
-        val actual2 = pbkdf2Hash(normalizeAnswer(a2).toCharArray(), Base64.decode(s2B64, Base64.NO_WRAP))
-
-        val matches = MessageDigest.isEqual(expected1, actual1) && MessageDigest.isEqual(expected2, actual2)
+        val norm1 = normalizeAnswer(a1)
+        val norm2 = normalizeAnswer(a2)
+        val (m1, u1) = verifyHashRecord(norm1.toCharArray(), r1, s1)
+        val (m2, u2) = verifyHashRecord(norm2.toCharArray(), r2, s2)
+        val matches = m1 && m2
         if (matches) {
+            if (u1 || u2) {
+                prefs.edit()
+                    .apply {
+                        if (u1) {
+                            remove(KEY_SQ_A1_SALT)
+                            putString(KEY_SQ_A1_HASH, encodeVersionedHash(norm1.toCharArray()))
+                        }
+                        if (u2) {
+                            remove(KEY_SQ_A2_SALT)
+                            putString(KEY_SQ_A2_HASH, encodeVersionedHash(norm2.toCharArray()))
+                        }
+                    }
+                    .commit()
+            }
             resetLockoutFailures()
         } else {
             recordLockoutFailure()
         }
         return matches
     }
+
+    suspend fun checkSecurityAnswersOffMain(a1: String, a2: String): Boolean =
+        withContext(Dispatchers.Default) {
+            checkSecurityAnswers(a1, a2)
+        }
 
     fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val matches = checkRecoveryCode(code)
@@ -279,12 +338,25 @@ class AppLockManager @VisibleForTesting internal constructor(
         return matches
     }
 
+    suspend fun verifyRecoveryCodeOffMain(code: String, target: LockTarget = LockTarget.VAULT): Boolean =
+        withContext(Dispatchers.Default) {
+            verifyRecoveryCode(code, target)
+        }
+
     fun verifySecurityAnswers(a1: String, a2: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val matches = checkSecurityAnswers(a1, a2)
         if (matches) {
             applyUnlock(target)
         }
         return matches
+    }
+
+    suspend fun verifySecurityAnswersOffMain(
+        a1: String,
+        a2: String,
+        target: LockTarget = LockTarget.VAULT
+    ): Boolean = withContext(Dispatchers.Default) {
+        verifySecurityAnswers(a1, a2, target)
     }
 
     fun clearPin() {
@@ -486,9 +558,59 @@ class AppLockManager @VisibleForTesting internal constructor(
 
     private fun normalizeAnswer(answer: String): String = answer.trim().lowercase()
 
-    private fun pbkdf2Hash(chars: CharArray, salt: ByteArray): ByteArray {
+    private fun encodeVersionedHash(
+        chars: CharArray,
+        iterations: Int = targetPbkdf2Iterations
+    ): String {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val hash = pbkdf2Hash(chars, salt, iterations)
+        return buildString {
+            append(HASH_FORMAT_VERSION)
+            append(':')
+            append(iterations)
+            append(':')
+            append(Base64.encodeToString(salt, Base64.NO_WRAP))
+            append(':')
+            append(Base64.encodeToString(hash, Base64.NO_WRAP))
+        }
+    }
+
+    private fun verifyHashRecord(
+        chars: CharArray,
+        storedHashOrRecord: String?,
+        legacySaltB64: String?
+    ): Pair<Boolean, Boolean> {
+        if (storedHashOrRecord.isNullOrBlank()) return false to false
+        if (storedHashOrRecord.startsWith("$HASH_FORMAT_VERSION:")) {
+            val parts = storedHashOrRecord.split(':')
+            if (parts.size != 4) return false to false
+            val iterations = parts[1].toIntOrNull()?.takeIf { it in 10_000..5_000_000 }
+                ?: return false to false
+            val salt = runCatching { Base64.decode(parts[2], Base64.NO_WRAP) }.getOrNull()
+                ?: return false to false
+            val expectedHash = runCatching { Base64.decode(parts[3], Base64.NO_WRAP) }.getOrNull()
+                ?: return false to false
+            val actualHash = pbkdf2Hash(chars, salt, iterations)
+            val matches = MessageDigest.isEqual(expectedHash, actualHash)
+            return matches to (matches && iterations < targetPbkdf2Iterations)
+        }
+        if (legacySaltB64.isNullOrBlank()) return false to false
+        val salt = runCatching { Base64.decode(legacySaltB64, Base64.NO_WRAP) }.getOrNull()
+            ?: return false to false
+        val expectedHash = runCatching { Base64.decode(storedHashOrRecord, Base64.NO_WRAP) }.getOrNull()
+            ?: return false to false
+        val actualHash = pbkdf2Hash(chars, salt, LEGACY_PBKDF2_ITERATIONS)
+        val matches = MessageDigest.isEqual(expectedHash, actualHash)
+        return matches to matches
+    }
+
+    private fun pbkdf2Hash(
+        chars: CharArray,
+        salt: ByteArray,
+        iterations: Int = targetPbkdf2Iterations
+    ): ByteArray {
         pbkdf2InvocationCount += 1
-        val spec = PBEKeySpec(chars, salt, 65536, 256)
+        val spec = PBEKeySpec(chars, salt, iterations, 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                 .generateSecret(spec)
@@ -509,7 +631,10 @@ class AppLockManager @VisibleForTesting internal constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
+        const val HASH_FORMAT_VERSION = "v2"
+        const val LEGACY_PBKDF2_ITERATIONS = 65_536
+        const val CURRENT_PBKDF2_ITERATIONS = 600_000
         const val LOCKOUT_THRESHOLD = 5
         const val NO_BOOT_COUNT = -1
         const val UNSET_TIMESTAMP = -1L

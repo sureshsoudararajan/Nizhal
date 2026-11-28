@@ -180,6 +180,8 @@ fun AppLockScreen(
     val biometricHelper = remember(context) { BiometricHelper(context.applicationContext) }
 
     var pinInput by remember { mutableStateOf("") }
+    var isVerifying by remember { mutableStateOf(false) }
+    val verifyScope = rememberCoroutineScope()
     var showRecoveryDialog by remember { mutableStateOf(false) }
     var recoveryInput by remember { mutableStateOf("") }
     var showSecurityQuestionsUnlock by remember { mutableStateOf(false) }
@@ -246,12 +248,18 @@ fun AppLockScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isLockedOut && recoveryInput.isNotBlank(),
+                    enabled = !isLockedOut && !isVerifying && recoveryInput.isNotBlank(),
                     onClick = {
-                        if (viewModel.verifyRecoveryCode(recoveryInput, lockTarget)) {
-                            recoveryInput = ""
-                            showRecoveryDialog = false
-                            showPostRecoveryResetPin = true
+                        val candidate = recoveryInput
+                        isVerifying = true
+                        verifyScope.launch {
+                            val ok = viewModel.verifyRecoveryCode(candidate, lockTarget)
+                            isVerifying = false
+                            if (ok) {
+                                recoveryInput = ""
+                                showRecoveryDialog = false
+                                showPostRecoveryResetPin = true
+                            }
                         }
                     }
                 ) { Text(stringResource(R.string.confirm)) }
@@ -309,13 +317,20 @@ fun AppLockScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !isLockedOut && answer1Input.isNotBlank() && answer2Input.isNotBlank(),
+                    enabled = !isLockedOut && !isVerifying && answer1Input.isNotBlank() && answer2Input.isNotBlank(),
                     onClick = {
-                        if (viewModel.verifySecurityAnswers(answer1Input, answer2Input, lockTarget)) {
-                            answer1Input = ""
-                            answer2Input = ""
-                            showSecurityQuestionsUnlock = false
-                            showPostRecoveryResetPin = true
+                        val a1 = answer1Input
+                        val a2 = answer2Input
+                        isVerifying = true
+                        verifyScope.launch {
+                            val ok = viewModel.verifySecurityAnswers(a1, a2, lockTarget)
+                            isVerifying = false
+                            if (ok) {
+                                answer1Input = ""
+                                answer2Input = ""
+                                showSecurityQuestionsUnlock = false
+                                showPostRecoveryResetPin = true
+                            }
                         }
                     }
                 ) { Text(stringResource(R.string.confirm)) }
@@ -333,7 +348,7 @@ fun AppLockScreen(
             title = stringResource(R.string.change_pin),
             subtitle = stringResource(R.string.reset_pin_after_recovery),
             requireCurrentPin = false,
-            onCheckCurrentPin = { true },
+            onCheckCurrentPin = { _ -> true },
             onPinConfirmed = { newPin ->
                 viewModel.setPin(newPin, enableAppLock = uiState.preferences.appLockEnabled)
                 showPostRecoveryResetPin = false
@@ -467,16 +482,20 @@ fun AppLockScreen(
                                 Surface(
                                     shape = CircleShape,
                                     color = if (isLockedOut) extended.cardSurface.copy(alpha = 0.5f) else extended.cardSurface,
-                                    modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut) {
+                                    modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut && !isVerifying) {
                                         if (pinInput.length < maxPadLen) {
                                             pinInput += key
                                             viewModel.clearPinError()
                                             if (pinInput.length == configuredLen) {
-                                                if (viewModel.verifyPin(pinInput, lockTarget)) {
+                                                val candidate = pinInput
+                                                isVerifying = true
+                                                verifyScope.launch {
+                                                    val ok = viewModel.verifyPin(candidate, lockTarget)
+                                                    isVerifying = false
                                                     pinInput = ""
-                                                    onUnlocked()
-                                                } else {
-                                                    pinInput = ""
+                                                    if (ok) {
+                                                        onUnlocked()
+                                                    }
                                                 }
                                             }
                                         }
@@ -519,13 +538,17 @@ fun AppLockScreen(
             }
             if (pinInput.length >= 4 && pinInput.length != configuredLen) {
                 Button(
-                    enabled = !isLockedOut,
+                    enabled = !isLockedOut && !isVerifying,
                     onClick = {
-                        if (viewModel.verifyPin(pinInput, lockTarget)) {
+                        val candidate = pinInput
+                        isVerifying = true
+                        verifyScope.launch {
+                            val ok = viewModel.verifyPin(candidate, lockTarget)
+                            isVerifying = false
                             pinInput = ""
-                            onUnlocked()
-                        } else {
-                            pinInput = ""
+                            if (ok) {
+                                onUnlocked()
+                            }
                         }
                     }
                 ) {
@@ -641,7 +664,7 @@ fun VaultScreen(
             title = stringResource(R.string.set_pin),
             subtitle = stringResource(R.string.pin_rule_4_or_6),
             requireCurrentPin = false,
-            onCheckCurrentPin = { true },
+            onCheckCurrentPin = { _ -> true },
             onPinConfirmed = { newPin ->
                 viewModel.setPin(newPin, enableAppLock = false)
                 showSetupPinDialog = false
@@ -1792,9 +1815,9 @@ private fun IdentityVerificationBlock(
     isLockedOut: Boolean = false,
     lockoutRemainingSeconds: Long = 0L,
     onVerified: () -> Unit,
-    onCheckPin: (String) -> Boolean,
-    onCheckRecoveryCode: (String) -> Boolean,
-    onCheckSecurityAnswers: (String, String) -> Boolean,
+    onCheckPin: suspend (String) -> Boolean,
+    onCheckRecoveryCode: suspend (String) -> Boolean,
+    onCheckSecurityAnswers: suspend (String, String) -> Boolean,
     confirmLabel: String,
     isDestructiveConfirm: Boolean = false,
     onDismiss: () -> Unit
@@ -1805,6 +1828,8 @@ private fun IdentityVerificationBlock(
     var answer1 by remember { mutableStateOf("") }
     var answer2 by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var isVerifying by remember { mutableStateOf(false) }
+    val verifyScope = rememberCoroutineScope()
     val lockoutDisplay = if (isLockedOut) {
         stringResource(R.string.lockout_wait_message, formatLockoutDuration(lockoutRemainingSeconds))
     } else null
@@ -1915,20 +1940,24 @@ private fun IdentityVerificationBlock(
                 Text(stringResource(R.string.cancel))
             }
             TextButton(
-                enabled = inputReady,
+                enabled = inputReady && !isVerifying,
                 onClick = {
-                    val ok = when (mode) {
-                        IdentityVerifyMode.PIN -> onCheckPin(currentPin)
-                        IdentityVerifyMode.RECOVERY_CODE -> onCheckRecoveryCode(recoveryCode)
-                        IdentityVerifyMode.SECURITY_QUESTIONS -> onCheckSecurityAnswers(answer1, answer2)
-                    }
-                    if (ok) {
-                        onVerified()
-                    } else {
-                        errorMsg = when (mode) {
-                            IdentityVerifyMode.PIN -> "Current PIN is incorrect"
-                            IdentityVerifyMode.RECOVERY_CODE -> "Invalid recovery code"
-                            IdentityVerifyMode.SECURITY_QUESTIONS -> "Security answers do not match"
+                    isVerifying = true
+                    verifyScope.launch {
+                        val ok = when (mode) {
+                            IdentityVerifyMode.PIN -> onCheckPin(currentPin)
+                            IdentityVerifyMode.RECOVERY_CODE -> onCheckRecoveryCode(recoveryCode)
+                            IdentityVerifyMode.SECURITY_QUESTIONS -> onCheckSecurityAnswers(answer1, answer2)
+                        }
+                        isVerifying = false
+                        if (ok) {
+                            onVerified()
+                        } else {
+                            errorMsg = when (mode) {
+                                IdentityVerifyMode.PIN -> "Current PIN is incorrect"
+                                IdentityVerifyMode.RECOVERY_CODE -> "Invalid recovery code"
+                                IdentityVerifyMode.SECURITY_QUESTIONS -> "Security answers do not match"
+                            }
                         }
                     }
                 }
@@ -1951,9 +1980,9 @@ private fun PinSetupDialog(
     securityQuestions: Pair<String, String>? = null,
     isLockedOut: Boolean = false,
     lockoutRemainingSeconds: Long = 0L,
-    onCheckCurrentPin: (String) -> Boolean,
-    onCheckRecoveryCode: (String) -> Boolean = { false },
-    onCheckSecurityAnswers: (String, String) -> Boolean = { _, _ -> false },
+    onCheckCurrentPin: suspend (String) -> Boolean,
+    onCheckRecoveryCode: suspend (String) -> Boolean = { false },
+    onCheckSecurityAnswers: suspend (String, String) -> Boolean = { _, _ -> false },
     onPinConfirmed: (String) -> Unit,
     onDismiss: () -> Unit
 ) {

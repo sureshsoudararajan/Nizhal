@@ -131,6 +131,70 @@ class AppLockManagerTest {
     }
 
     @Test
+    fun `versioned pbkdf2 hash round-trips and silently upgrades legacy 65536 iteration entries`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_pbkdf2_versioned", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val manager = AppLockManager(context, prefs)
+        val recovery = manager.setPinOffMain("4920")
+        val storedPinRecord = prefs.getString("pin_hash", null) ?: ""
+        val storedRecoveryRecord = prefs.getString("recovery_hash", null) ?: ""
+        assertTrue(storedPinRecord.startsWith("v2:600000:"))
+        assertTrue(storedRecoveryRecord.startsWith("v2:600000:"))
+        assertFalse(prefs.contains("pin_salt"))
+        assertFalse(prefs.contains("recovery_salt"))
+
+        assertTrue(manager.verifyPinOffMain("4920", LockTarget.APP))
+        assertTrue(manager.checkRecoveryCodeOffMain(recovery))
+
+        // Populate legacy unversioned 65,536-iteration PIN + recovery + security questions
+        prefs.edit().clear().commit()
+        fun legacyHashB64(secret: String, saltByte: Byte): Pair<String, String> {
+            val salt = ByteArray(16) { saltByte }
+            val hash = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(javax.crypto.spec.PBEKeySpec(secret.toCharArray(), salt, 65_536, 256))
+                .encoded
+            return android.util.Base64.encodeToString(salt, android.util.Base64.NO_WRAP) to
+                android.util.Base64.encodeToString(hash, android.util.Base64.NO_WRAP)
+        }
+        val (pSalt, pHash) = legacyHashB64("6410", 11)
+        val (rSalt, rHash) = legacyHashB64("ABCD-EFGH-2345", 22)
+        val (s1Salt, s1Hash) = legacyHashB64("nizhalpet", 33)
+        val (s2Salt, s2Hash) = legacyHashB64("madurai", 44)
+        prefs.edit()
+            .putString("pin_salt", pSalt)
+            .putString("pin_hash", pHash)
+            .putInt("pin_length", 4)
+            .putString("recovery_salt", rSalt)
+            .putString("recovery_hash", rHash)
+            .putString("sq_q1", "First pet?")
+            .putString("sq_a1_salt", s1Salt)
+            .putString("sq_a1_hash", s1Hash)
+            .putString("sq_q2", "Birth city?")
+            .putString("sq_a2_salt", s2Salt)
+            .putString("sq_a2_hash", s2Hash)
+            .commit()
+
+        assertTrue(manager.verifyPinOffMain("6410", LockTarget.VAULT))
+        assertTrue((prefs.getString("pin_hash", "") ?: "").startsWith("v2:600000:"))
+        assertFalse(prefs.contains("pin_salt"))
+
+        assertTrue(manager.checkRecoveryCodeOffMain("ABCD-EFGH-2345"))
+        assertTrue((prefs.getString("recovery_hash", "") ?: "").startsWith("v2:600000:"))
+        assertFalse(prefs.contains("recovery_salt"))
+
+        assertTrue(manager.verifySecurityAnswersOffMain("NizhalPet", "Madurai", LockTarget.VAULT))
+        assertTrue((prefs.getString("sq_a1_hash", "") ?: "").startsWith("v2:600000:"))
+        assertTrue((prefs.getString("sq_a2_hash", "") ?: "").startsWith("v2:600000:"))
+        assertFalse(prefs.contains("sq_a1_salt"))
+        assertFalse(prefs.contains("sq_a2_salt"))
+
+        // Re-verify upgraded entries succeed without downgrade
+        assertTrue(manager.checkCurrentPinOffMain("6410"))
+    }
+
+    @Test
     fun `lockout limits attempts across pin recovery and security answers and survives restart and reboot`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("test_lockout_prefs", Context.MODE_PRIVATE)

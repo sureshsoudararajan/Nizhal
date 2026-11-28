@@ -194,7 +194,7 @@ class PrivacyViewModel @Inject constructor(
     fun setPin(pin: String, enableAppLock: Boolean = uiState.value.preferences.appLockEnabled) {
         viewModelScope.launch {
             runCatching {
-                val recoveryCode = appLockManager.setPin(pin)
+                val recoveryCode = appLockManager.setPinOffMain(pin)
                 preferencesRepository.updateAppLockEnabled(enableAppLock)
                 generatedRecoveryCode.value = recoveryCode
                 pinError.value = null
@@ -217,20 +217,20 @@ class PrivacyViewModel @Inject constructor(
         appLockManager.acknowledgeLockResetNotice()
     }
 
-    fun checkCurrentPin(pin: String): Boolean {
-        val ok = appLockManager.checkCurrentPin(pin)
+    suspend fun checkCurrentPin(pin: String): Boolean {
+        val ok = appLockManager.checkCurrentPinOffMain(pin)
         pinError.value = if (ok || appLockManager.isLockedOut()) null else "Current PIN is incorrect"
         return ok
     }
 
-    fun checkRecoveryCodeOnly(code: String): Boolean {
-        val ok = appLockManager.checkRecoveryCode(code)
+    suspend fun checkRecoveryCodeOnly(code: String): Boolean {
+        val ok = appLockManager.checkRecoveryCodeOffMain(code)
         pinError.value = if (ok || appLockManager.isLockedOut()) null else "Invalid recovery code"
         return ok
     }
 
-    fun checkSecurityAnswersOnly(a1: String, a2: String): Boolean {
-        val ok = appLockManager.checkSecurityAnswers(a1, a2)
+    suspend fun checkSecurityAnswersOnly(a1: String, a2: String): Boolean {
+        val ok = appLockManager.checkSecurityAnswersOffMain(a1, a2)
         pinError.value = if (ok || appLockManager.isLockedOut()) null else "One or both security answers do not match"
         return ok
     }
@@ -250,20 +250,23 @@ class PrivacyViewModel @Inject constructor(
         currentPin: String? = null,
         recoveryCode: String? = null,
         securityAnswers: Pair<String, String>? = null
-    ): Boolean {
-        if (appLockManager.hasPinConfigured()) {
-            val verified = when {
-                !currentPin.isNullOrBlank() -> appLockManager.checkCurrentPin(currentPin)
-                !recoveryCode.isNullOrBlank() -> appLockManager.checkRecoveryCode(recoveryCode)
-                securityAnswers != null -> appLockManager.checkSecurityAnswers(securityAnswers.first, securityAnswers.second)
-                else -> false
-            }
-            if (!verified) {
-                pinError.value = "Verification failed"
-                return false
-            }
-        }
+    ) {
         viewModelScope.launch {
+            if (appLockManager.hasPinConfigured()) {
+                val verified = when {
+                    !currentPin.isNullOrBlank() -> appLockManager.checkCurrentPinOffMain(currentPin)
+                    !recoveryCode.isNullOrBlank() -> appLockManager.checkRecoveryCodeOffMain(recoveryCode)
+                    securityAnswers != null -> appLockManager.checkSecurityAnswersOffMain(
+                        securityAnswers.first,
+                        securityAnswers.second
+                    )
+                    else -> false
+                }
+                if (!verified) {
+                    pinError.value = "Verification failed"
+                    return@launch
+                }
+            }
             appLockManager.clearPin()
             preferencesRepository.updateAppLockEnabled(false)
             preferencesRepository.updateBiometricEnabled(false)
@@ -271,7 +274,6 @@ class PrivacyViewModel @Inject constructor(
             securityRevision.value += 1
             _events.emit(PrivacyEvent.ShowMessage("Security PIN disabled"))
         }
-        return true
     }
 
     fun toggleBiometric(enabled: Boolean) {
@@ -308,33 +310,33 @@ class PrivacyViewModel @Inject constructor(
             pinError.value = "Both security questions and answers are required"
             return false
         }
-        appLockManager.setSecurityQuestions(question1, answer1, question2, answer2)
         pinError.value = null
-        securityRevision.value += 1
         viewModelScope.launch {
+            appLockManager.setSecurityQuestionsOffMain(question1, answer1, question2, answer2)
+            securityRevision.value += 1
             _events.emit(PrivacyEvent.ShowMessage("Security questions saved"))
         }
         return true
     }
 
-    fun verifySecurityAnswers(
+    suspend fun verifySecurityAnswers(
         answer1: String,
         answer2: String,
         target: LockTarget = LockTarget.VAULT
     ): Boolean {
-        val ok = appLockManager.verifySecurityAnswers(answer1, answer2, target)
+        val ok = appLockManager.verifySecurityAnswersOffMain(answer1, answer2, target)
         pinError.value = if (ok || appLockManager.isLockedOut()) null else "One or both security answers do not match"
         return ok
     }
 
-    fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
-        val ok = appLockManager.verifyPin(pin, target)
+    suspend fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
+        val ok = appLockManager.verifyPinOffMain(pin, target)
         pinError.value = if (ok || appLockManager.isLockedOut()) null else "Incorrect PIN"
         return ok
     }
 
-    fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
-        val ok = appLockManager.verifyRecoveryCode(code, target)
+    suspend fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
+        val ok = appLockManager.verifyRecoveryCodeOffMain(code, target)
         pinError.value = if (ok || appLockManager.isLockedOut()) null else "Invalid recovery code"
         return ok
     }

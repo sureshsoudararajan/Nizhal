@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Removed silent `MediaStore.Images` public saving of plaintext vault recovery-code screenshots (`Pictures/Nizhal/nizhal_recovery_*.png`); replaced with a `FLAG_SECURE`-protected dialog and a user-initiated Storage Access Framework (`CreateDocument`) export gated by an explicit security warning.
 - Excluded any legacy `Pictures/Nizhal/nizhal_recovery_*` files from the in-app media timeline (`MediaRepositoryImpl`).
 - Clarified PIN rules in UI and documentation: new PINs require strictly 4 or 6 digits while existing 5/7/8-digit legacy PINs keep verifying cleanly.
+- Upgraded `AppLockManager` PBKDF2-HMAC-SHA256 credential records to versioned `v2:iterations:salt:hash` (`600,000` iterations) with transparent off-main-thread re-hashing of legacy `65,536`-iteration entries on successful verification.
 
 ---
 
