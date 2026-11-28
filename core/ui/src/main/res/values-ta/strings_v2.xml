@@ -10,6 +10,7 @@
     <string name="vault_permanent_delete_warning">தனிப்பட்ட பெட்டகத்திலிருந்து %d கோப்பு(கள்) நிரந்தரமாக நீக்கவா? இவற்றை மீட்க முடியாது.</string>
 
     <string name="pin_rule_4_or_6">PIN 4 அல்லது 6 இலக்கங்களாக இருக்க வேண்டும்</string>
+    <string name="lockout_wait_message">அதிக தவறான முயற்சிகள். %1$s கழித்து மீண்டும் முயற்சிக்கவும்.</string>
     <string name="pin_length_label">PIN நீளம்</string>
     <string name="pin_digits_option">%d இலக்கங்கள்</string>
     <string name="enter_current_pin">தற்போதைய PIN உள்ளிடவும்</string>

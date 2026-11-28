@@ -13,6 +13,7 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.BiometricHelper
 import com.nizhal.gallery.core.security.LockTarget
+import com.nizhal.gallery.core.security.LockoutState
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
@@ -20,6 +21,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -56,7 +59,9 @@ data class PrivacyUiState(
     val isDecryptingThumbnails: Boolean = false,
     val decryptingItemIds: Set<Long> = emptySet(),
     val processingMessage: String? = null,
-    val pinError: String? = null
+    val pinError: String? = null,
+    val isLockedOut: Boolean = false,
+    val lockoutRemainingSeconds: Long = 0L
 ) {
     val canRestore: Boolean
         get() = processingMessage == null && !isDecryptingThumbnails && decryptingItemIds.isEmpty()
@@ -95,8 +100,9 @@ class PrivacyViewModel @Inject constructor(
     private val decryptMetaFlow = combine(
         isDecryptingThumbnails,
         decryptingItemIds,
-        previewErrors
-    ) { thumbsBusy, itemIds, errors -> Triple(thumbsBusy, itemIds, errors) }
+        previewErrors,
+        appLockManager.lockoutState
+    ) { thumbsBusy, itemIds, errors, lockout -> Quad(thumbsBusy, itemIds, errors, lockout) }
 
     private val transientState = combine(
         generatedRecoveryCode,
@@ -104,7 +110,7 @@ class PrivacyViewModel @Inject constructor(
         fullPreviewFiles,
         selectedVaultIds,
         combine(processingMessage, pinError, securityRevision, decryptMetaFlow) { msg, err, rev, dec ->
-            TransientMeta(msg, err, rev, dec.first, dec.second, dec.third)
+            TransientMeta(msg, err, rev, dec.first, dec.second, dec.third, dec.fourth)
         }
     ) { rec, thumbs, fulls, selected, meta ->
         TransientPrivacyState(
@@ -117,7 +123,8 @@ class PrivacyViewModel @Inject constructor(
             pinError = meta.err,
             revision = meta.rev,
             isDecryptingThumbnails = meta.thumbsBusy,
-            decryptingItemIds = meta.decryptIds
+            decryptingItemIds = meta.decryptIds,
+            lockoutState = meta.lockoutState
         )
     }
 
@@ -153,21 +160,38 @@ class PrivacyViewModel @Inject constructor(
             isDecryptingThumbnails = transient.isDecryptingThumbnails,
             decryptingItemIds = transient.decryptingItemIds,
             processingMessage = transient.processingMessage,
-            pinError = transient.pinError
+            pinError = transient.pinError,
+            isLockedOut = transient.lockoutState.isLockedOut,
+            lockoutRemainingSeconds = transient.lockoutState.remainingSecondsCeil
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = PrivacyUiState(
-            hasPinConfigured = appLockManager.hasPinConfigured(),
-            configuredPinLength = appLockManager.getConfiguredPinLength(),
-            hasSecurityQuestions = appLockManager.hasSecurityQuestionsConfigured(),
-            securityQuestions = appLockManager.getSecurityQuestions(),
-            isBiometricAvailable = biometricHelper.isBiometricAvailable()
-        )
+        initialValue = run {
+            val initialLockout = appLockManager.refreshLockoutState()
+            PrivacyUiState(
+                hasPinConfigured = appLockManager.hasPinConfigured(),
+                configuredPinLength = appLockManager.getConfiguredPinLength(),
+                hasSecurityQuestions = appLockManager.hasSecurityQuestionsConfigured(),
+                securityQuestions = appLockManager.getSecurityQuestions(),
+                isBiometricAvailable = biometricHelper.isBiometricAvailable(),
+                isLockedOut = initialLockout.isLockedOut,
+                lockoutRemainingSeconds = initialLockout.remainingSecondsCeil
+            )
+        }
     )
 
     init {
+        viewModelScope.launch {
+            appLockManager.lockoutState
+                .map { it.isLockedOut }
+                .distinctUntilChanged()
+                .collectLatest { locked ->
+                    while (locked && appLockManager.getRemainingLockoutMs() > 0L) {
+                        delay(500L)
+                    }
+                }
+        }
         viewModelScope.launch {
             combine(
                 appLockManager.isVaultUnlocked,
@@ -206,19 +230,19 @@ class PrivacyViewModel @Inject constructor(
 
     fun checkCurrentPin(pin: String): Boolean {
         val ok = appLockManager.checkCurrentPin(pin)
-        pinError.value = if (ok) null else "Current PIN is incorrect"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Current PIN is incorrect"
         return ok
     }
 
     fun checkRecoveryCodeOnly(code: String): Boolean {
         val ok = appLockManager.checkRecoveryCode(code)
-        pinError.value = if (ok) null else "Invalid recovery code"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Invalid recovery code"
         return ok
     }
 
     fun checkSecurityAnswersOnly(a1: String, a2: String): Boolean {
         val ok = appLockManager.checkSecurityAnswers(a1, a2)
-        pinError.value = if (ok) null else "One or both security answers do not match"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null else "One or both security answers do not match"
         return ok
     }
 
@@ -310,19 +334,19 @@ class PrivacyViewModel @Inject constructor(
         target: LockTarget = LockTarget.VAULT
     ): Boolean {
         val ok = appLockManager.verifySecurityAnswers(answer1, answer2, target)
-        pinError.value = if (ok) null else "One or both security answers do not match"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null else "One or both security answers do not match"
         return ok
     }
 
     fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val ok = appLockManager.verifyPin(pin, target)
-        pinError.value = if (ok) null else "Incorrect PIN"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Incorrect PIN"
         return ok
     }
 
     fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val ok = appLockManager.verifyRecoveryCode(code, target)
-        pinError.value = if (ok) null else "Invalid recovery code"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Invalid recovery code"
         return ok
     }
 
@@ -552,13 +576,21 @@ class PrivacyViewModel @Inject constructor(
     }
 }
 
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)
+
 private data class TransientMeta(
     val msg: String?,
     val err: String?,
     val rev: Int,
     val thumbsBusy: Boolean,
     val decryptIds: Set<Long>,
-    val previewErrors: Map<Long, String>
+    val previewErrors: Map<Long, String>,
+    val lockoutState: LockoutState
 )
 
 private data class TransientPrivacyState(
@@ -571,5 +603,6 @@ private data class TransientPrivacyState(
     val pinError: String?,
     val revision: Int,
     val isDecryptingThumbnails: Boolean,
-    val decryptingItemIds: Set<Long>
+    val decryptingItemIds: Set<Long>,
+    val lockoutState: LockoutState
 )

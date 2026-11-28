@@ -191,6 +191,10 @@ fun AppLockScreen(
 
     val configuredLen = uiState.configuredPinLength.coerceAtLeast(4)
     val maxPadLen = maxOf(6, configuredLen)
+    val isLockedOut = uiState.isLockedOut
+    val lockoutDisplay = if (isLockedOut) {
+        stringResource(R.string.lockout_wait_message, formatLockoutDuration(uiState.lockoutRemainingSeconds))
+    } else null
     val biometricTitle = stringResource(
         if (lockTarget == LockTarget.VAULT) R.string.unlock_private_vault else R.string.unlock_nizhal_app
     )
@@ -198,6 +202,7 @@ fun AppLockScreen(
     val biometricCancel = stringResource(R.string.cancel)
 
     fun triggerBiometric() {
+        if (isLockedOut) return
         val activity = context as? FragmentActivity ?: return
         biometricHelper.showPrompt(
             activity = activity,
@@ -212,8 +217,8 @@ fun AppLockScreen(
         )
     }
 
-    LaunchedEffect(uiState.preferences.biometricEnabled, uiState.isBiometricAvailable) {
-        if (uiState.preferences.biometricEnabled && uiState.isBiometricAvailable) {
+    LaunchedEffect(uiState.preferences.biometricEnabled, uiState.isBiometricAvailable, isLockedOut) {
+        if (uiState.preferences.biometricEnabled && uiState.isBiometricAvailable && !isLockedOut) {
             triggerBiometric()
         }
     }
@@ -231,23 +236,27 @@ fun AppLockScreen(
                             recoveryInput = it
                             viewModel.clearPinError()
                         },
+                        enabled = !isLockedOut,
                         label = { Text(stringResource(R.string.recovery_code)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    uiState.pinError?.let { err ->
+                    (lockoutDisplay ?: uiState.pinError)?.let { err ->
                         Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (viewModel.verifyRecoveryCode(recoveryInput, lockTarget)) {
-                        recoveryInput = ""
-                        showRecoveryDialog = false
-                        showPostRecoveryResetPin = true
+                TextButton(
+                    enabled = !isLockedOut && recoveryInput.isNotBlank(),
+                    onClick = {
+                        if (viewModel.verifyRecoveryCode(recoveryInput, lockTarget)) {
+                            recoveryInput = ""
+                            showRecoveryDialog = false
+                            showPostRecoveryResetPin = true
+                        }
                     }
-                }) { Text(stringResource(R.string.confirm)) }
+                ) { Text(stringResource(R.string.confirm)) }
             },
             dismissButton = {
                 TextButton(onClick = { showRecoveryDialog = false }) { Text(stringResource(R.string.cancel)) }
@@ -274,6 +283,7 @@ fun AppLockScreen(
                             answer1Input = it
                             viewModel.clearPinError()
                         },
+                        enabled = !isLockedOut,
                         label = { Text(stringResource(R.string.security_answer_1)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -289,18 +299,19 @@ fun AppLockScreen(
                             answer2Input = it
                             viewModel.clearPinError()
                         },
+                        enabled = !isLockedOut,
                         label = { Text(stringResource(R.string.security_answer_2)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    uiState.pinError?.let { err ->
+                    (lockoutDisplay ?: uiState.pinError)?.let { err ->
                         Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = answer1Input.isNotBlank() && answer2Input.isNotBlank(),
+                    enabled = !isLockedOut && answer1Input.isNotBlank() && answer2Input.isNotBlank(),
                     onClick = {
                         if (viewModel.verifySecurityAnswers(answer1Input, answer2Input, lockTarget)) {
                             answer1Input = ""
@@ -395,9 +406,14 @@ fun AppLockScreen(
                 }
             }
 
-            uiState.pinError?.let { err ->
+            (lockoutDisplay ?: uiState.pinError)?.let { err ->
                 Spacer(Modifier.height(8.dp))
-                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = err,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center
+                )
             }
 
             Spacer(Modifier.height(24.dp))
@@ -420,7 +436,7 @@ fun AppLockScreen(
                                     shape = CircleShape,
                                     color = extended.cardSurface,
                                     modifier = Modifier.size(68.dp).clickable(
-                                        enabled = uiState.preferences.biometricEnabled && uiState.isBiometricAvailable
+                                        enabled = !isLockedOut && uiState.preferences.biometricEnabled && uiState.isBiometricAvailable
                                     ) { triggerBiometric() }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -437,7 +453,7 @@ fun AppLockScreen(
                                 Surface(
                                     shape = CircleShape,
                                     color = extended.cardSurface,
-                                    modifier = Modifier.size(68.dp).clickable {
+                                    modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut) {
                                         if (pinInput.isNotEmpty()) {
                                             pinInput = pinInput.dropLast(1)
                                             viewModel.clearPinError()
@@ -452,21 +468,29 @@ fun AppLockScreen(
                             else -> {
                                 Surface(
                                     shape = CircleShape,
-                                    color = extended.cardSurface,
-                                    modifier = Modifier.size(68.dp).clickable {
+                                    color = if (isLockedOut) extended.cardSurface.copy(alpha = 0.5f) else extended.cardSurface,
+                                    modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut) {
                                         if (pinInput.length < maxPadLen) {
                                             pinInput += key
                                             viewModel.clearPinError()
                                             if (pinInput.length == configuredLen) {
                                                 if (viewModel.verifyPin(pinInput, lockTarget)) {
+                                                    pinInput = ""
                                                     onUnlocked()
+                                                } else {
+                                                    pinInput = ""
                                                 }
                                             }
                                         }
                                     }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(key, style = MaterialTheme.typography.headlineSmall)
+                                        Text(
+                                            text = key,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = if (isLockedOut) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
                                 }
                             }
@@ -480,19 +504,31 @@ fun AppLockScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { showRecoveryDialog = true }) {
+                TextButton(
+                    enabled = !isLockedOut,
+                    onClick = { showRecoveryDialog = true }
+                ) {
                     Text(stringResource(R.string.use_recovery_code))
                 }
                 if (uiState.hasSecurityQuestions) {
-                    TextButton(onClick = { showSecurityQuestionsUnlock = true }) {
+                    TextButton(
+                        enabled = !isLockedOut,
+                        onClick = { showSecurityQuestionsUnlock = true }
+                    ) {
                         Text(stringResource(R.string.unlock_with_security_questions))
                     }
                 }
             }
             if (pinInput.length >= 4 && pinInput.length != configuredLen) {
                 Button(
+                    enabled = !isLockedOut,
                     onClick = {
-                        if (viewModel.verifyPin(pinInput, lockTarget)) onUnlocked()
+                        if (viewModel.verifyPin(pinInput, lockTarget)) {
+                            pinInput = ""
+                            onUnlocked()
+                        } else {
+                            pinInput = ""
+                        }
                     }
                 ) {
                     Text(stringResource(R.string.confirm))
@@ -1685,11 +1721,25 @@ private enum class IdentityVerifyMode {
     SECURITY_QUESTIONS
 }
 
+private fun formatLockoutDuration(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(1L)
+    val hours = safe / 3600L
+    val mins = (safe % 3600L) / 60L
+    val secs = safe % 60L
+    return when {
+        hours > 0L -> String.format(Locale.US, "%dh %02dm %02ds", hours, mins, secs)
+        mins > 0L -> String.format(Locale.US, "%dm %02ds", mins, secs)
+        else -> "${secs}s"
+    }
+}
+
 @Composable
 private fun IdentityVerificationBlock(
     promptMessage: String,
     hasSecurityQuestions: Boolean,
     securityQuestions: Pair<String, String>?,
+    isLockedOut: Boolean = false,
+    lockoutRemainingSeconds: Long = 0L,
     onVerified: () -> Unit,
     onCheckPin: (String) -> Boolean,
     onCheckRecoveryCode: (String) -> Boolean,
@@ -1704,6 +1754,12 @@ private fun IdentityVerificationBlock(
     var answer1 by remember { mutableStateOf("") }
     var answer2 by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val lockoutDisplay = if (isLockedOut) {
+        stringResource(R.string.lockout_wait_message, formatLockoutDuration(lockoutRemainingSeconds))
+    } else null
+    LaunchedEffect(isLockedOut) {
+        if (!isLockedOut) errorMsg = null
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(text = promptMessage, style = MaterialTheme.typography.bodySmall)
@@ -1739,6 +1795,7 @@ private fun IdentityVerificationBlock(
                         currentPin = it.filter(Char::isDigit).take(8)
                         errorMsg = null
                     },
+                    enabled = !isLockedOut,
                     label = { Text(stringResource(R.string.enter_current_pin)) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -1753,6 +1810,7 @@ private fun IdentityVerificationBlock(
                         recoveryCode = it
                         errorMsg = null
                     },
+                    enabled = !isLockedOut,
                     label = { Text(stringResource(R.string.recovery_code)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1767,6 +1825,7 @@ private fun IdentityVerificationBlock(
                 OutlinedTextField(
                     value = answer1,
                     onValueChange = { answer1 = it; errorMsg = null },
+                    enabled = !isLockedOut,
                     label = { Text(stringResource(R.string.security_answer_1)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1779,6 +1838,7 @@ private fun IdentityVerificationBlock(
                 OutlinedTextField(
                     value = answer2,
                     onValueChange = { answer2 = it; errorMsg = null },
+                    enabled = !isLockedOut,
                     label = { Text(stringResource(R.string.security_answer_2)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1786,11 +1846,11 @@ private fun IdentityVerificationBlock(
             }
         }
 
-        errorMsg?.let { err ->
+        (lockoutDisplay ?: errorMsg)?.let { err ->
             Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
 
-        val inputReady = when (mode) {
+        val inputReady = !isLockedOut && when (mode) {
             IdentityVerifyMode.PIN -> currentPin.length >= 4
             IdentityVerifyMode.RECOVERY_CODE -> recoveryCode.isNotBlank()
             IdentityVerifyMode.SECURITY_QUESTIONS -> answer1.isNotBlank() && answer2.isNotBlank()
@@ -1838,6 +1898,8 @@ private fun PinSetupDialog(
     requireCurrentPin: Boolean,
     hasSecurityQuestions: Boolean = false,
     securityQuestions: Pair<String, String>? = null,
+    isLockedOut: Boolean = false,
+    lockoutRemainingSeconds: Long = 0L,
     onCheckCurrentPin: (String) -> Boolean,
     onCheckRecoveryCode: (String) -> Boolean = { false },
     onCheckSecurityAnswers: (String, String) -> Boolean = { _, _ -> false },
@@ -1865,6 +1927,8 @@ private fun PinSetupDialog(
                         promptMessage = subtitle ?: stringResource(R.string.verify_current_pin_to_change),
                         hasSecurityQuestions = hasSecurityQuestions,
                         securityQuestions = securityQuestions,
+                        isLockedOut = isLockedOut,
+                        lockoutRemainingSeconds = lockoutRemainingSeconds,
                         onVerified = { currentPinVerified = true },
                         onCheckPin = onCheckCurrentPin,
                         onCheckRecoveryCode = onCheckRecoveryCode,
@@ -1971,6 +2035,8 @@ fun PrivacySecuritySettingsCard(
             requireCurrentPin = uiState.hasPinConfigured,
             hasSecurityQuestions = uiState.hasSecurityQuestions,
             securityQuestions = uiState.securityQuestions,
+            isLockedOut = uiState.isLockedOut,
+            lockoutRemainingSeconds = uiState.lockoutRemainingSeconds,
             onCheckCurrentPin = viewModel::checkCurrentPin,
             onCheckRecoveryCode = viewModel::checkRecoveryCodeOnly,
             onCheckSecurityAnswers = viewModel::checkSecurityAnswersOnly,
@@ -1995,6 +2061,8 @@ fun PrivacySecuritySettingsCard(
                     promptMessage = stringResource(R.string.verify_current_pin_to_disable),
                     hasSecurityQuestions = uiState.hasSecurityQuestions,
                     securityQuestions = uiState.securityQuestions,
+                    isLockedOut = uiState.isLockedOut,
+                    lockoutRemainingSeconds = uiState.lockoutRemainingSeconds,
                     onVerified = {
                         viewModel.disableAllLocks(
                             currentPin = verifiedPin,
@@ -2044,6 +2112,8 @@ fun PrivacySecuritySettingsCard(
                             promptMessage = stringResource(R.string.verify_current_pin_to_change),
                             hasSecurityQuestions = uiState.hasSecurityQuestions,
                             securityQuestions = uiState.securityQuestions,
+                            isLockedOut = uiState.isLockedOut,
+                            lockoutRemainingSeconds = uiState.lockoutRemainingSeconds,
                             onVerified = {
                                 sqPinVerified = true
                                 uiState.securityQuestions?.let {

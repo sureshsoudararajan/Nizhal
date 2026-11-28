@@ -2,6 +2,8 @@ package com.nizhal.gallery.core.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Base64
 import androidx.annotation.VisibleForTesting
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -22,13 +24,39 @@ enum class LockTarget {
     VAULT
 }
 
+data class LockoutState(
+    val failedAttempts: Int = 0,
+    val remainingLockoutMs: Long = 0L
+) {
+    val isLockedOut: Boolean get() = remainingLockoutMs > 0L
+    val remainingSecondsCeil: Long get() = if (remainingLockoutMs <= 0L) 0L else (remainingLockoutMs + 999L) / 1000L
+}
+
 @Singleton
 class AppLockManager @VisibleForTesting internal constructor(
     private val context: Context,
-    private val overridePrefs: SharedPreferences?
+    private val overridePrefs: SharedPreferences?,
+    private val elapsedRealtimeProvider: () -> Long,
+    private val bootCountProvider: () -> Int
 ) {
+    @VisibleForTesting
+    internal constructor(
+        context: Context,
+        overridePrefs: SharedPreferences?
+    ) : this(
+        context = context,
+        overridePrefs = overridePrefs,
+        elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
+        bootCountProvider = { readDeviceBootCount(context) }
+    )
+
     @Inject
-    constructor(@ApplicationContext context: Context) : this(context, null)
+    constructor(@ApplicationContext context: Context) : this(
+        context = context,
+        overridePrefs = null,
+        elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
+        bootCountProvider = { readDeviceBootCount(context) }
+    )
 
     @Suppress("DEPRECATION")
     private val prefs: SharedPreferences by lazy {
@@ -51,6 +79,15 @@ class AppLockManager @VisibleForTesting internal constructor(
 
     private val _isVaultUnlocked = MutableStateFlow(false)
     val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked.asStateFlow()
+
+    private val _lockoutState: MutableStateFlow<LockoutState> by lazy {
+        MutableStateFlow(computeAndSyncLockoutState())
+    }
+    val lockoutState: StateFlow<LockoutState> get() = _lockoutState.asStateFlow()
+
+    @VisibleForTesting
+    internal var pbkdf2InvocationCount: Int = 0
+        private set
 
     private var lastBackgroundTimestamp: Long = 0L
     private var lastVaultExitTimestamp: Long = 0L
@@ -81,6 +118,16 @@ class AppLockManager @VisibleForTesting internal constructor(
         return q1 to q2
     }
 
+    fun refreshLockoutState(): LockoutState {
+        val synced = computeAndSyncLockoutState()
+        _lockoutState.value = synced
+        return synced
+    }
+
+    fun getRemainingLockoutMs(): Long = refreshLockoutState().remainingLockoutMs
+
+    fun isLockedOut(): Boolean = refreshLockoutState().isLockedOut
+
     /**
      * Stores a salted PBKDF2-HMAC-SHA256 hash of a 4- or 6-digit [pin] and returns a freshly
      * generated one-time offline recovery code.
@@ -101,8 +148,14 @@ class AppLockManager @VisibleForTesting internal constructor(
             .putInt(KEY_PIN_LENGTH, pin.length)
             .putString(KEY_RECOVERY_SALT, Base64.encodeToString(recoverySalt, Base64.NO_WRAP))
             .putString(KEY_RECOVERY_HASH, Base64.encodeToString(recoveryHash, Base64.NO_WRAP))
-            .apply()
+            .remove(KEY_FAILED_ATTEMPTS)
+            .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
+            .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
+            .remove(KEY_LOCKOUT_DURATION_MS)
+            .remove(KEY_LOCKOUT_BOOT_COUNT)
+            .commit()
 
+        _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
         // Configuring/updating PIN unlocks the active session safely without cross-unlocking Vault from App lock
         _isAppUnlocked.value = true
         _isVaultUnlocked.value = true
@@ -137,12 +190,19 @@ class AppLockManager @VisibleForTesting internal constructor(
      * Checks [pin] against the stored hash without changing unlock flags.
      */
     fun checkCurrentPin(pin: String): Boolean {
+        if (refreshLockoutState().isLockedOut) return false
         val saltB64 = prefs.getString(KEY_PIN_SALT, null) ?: return false
         val expectedHashB64 = prefs.getString(KEY_PIN_HASH, null) ?: return false
         val salt = Base64.decode(saltB64, Base64.NO_WRAP)
         val expectedHash = Base64.decode(expectedHashB64, Base64.NO_WRAP)
         val actualHash = pbkdf2Hash(pin.toCharArray(), salt)
-        return MessageDigest.isEqual(expectedHash, actualHash)
+        val matches = MessageDigest.isEqual(expectedHash, actualHash)
+        if (matches) {
+            resetLockoutFailures()
+        } else {
+            recordLockoutFailure()
+        }
+        return matches
     }
 
     fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
@@ -157,16 +217,24 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun checkRecoveryCode(code: String): Boolean {
+        if (refreshLockoutState().isLockedOut) return false
         val normalized = code.trim().uppercase()
         val saltB64 = prefs.getString(KEY_RECOVERY_SALT, null) ?: return false
         val expectedHashB64 = prefs.getString(KEY_RECOVERY_HASH, null) ?: return false
         val salt = Base64.decode(saltB64, Base64.NO_WRAP)
         val expectedHash = Base64.decode(expectedHashB64, Base64.NO_WRAP)
         val actualHash = pbkdf2Hash(normalized.toCharArray(), salt)
-        return MessageDigest.isEqual(expectedHash, actualHash)
+        val matches = MessageDigest.isEqual(expectedHash, actualHash)
+        if (matches) {
+            resetLockoutFailures()
+        } else {
+            recordLockoutFailure()
+        }
+        return matches
     }
 
     fun checkSecurityAnswers(a1: String, a2: String): Boolean {
+        if (refreshLockoutState().isLockedOut) return false
         val s1B64 = prefs.getString(KEY_SQ_A1_SALT, null) ?: return false
         val h1B64 = prefs.getString(KEY_SQ_A1_HASH, null) ?: return false
         val s2B64 = prefs.getString(KEY_SQ_A2_SALT, null) ?: return false
@@ -177,7 +245,13 @@ class AppLockManager @VisibleForTesting internal constructor(
         val expected2 = Base64.decode(h2B64, Base64.NO_WRAP)
         val actual2 = pbkdf2Hash(normalizeAnswer(a2).toCharArray(), Base64.decode(s2B64, Base64.NO_WRAP))
 
-        return MessageDigest.isEqual(expected1, actual1) && MessageDigest.isEqual(expected2, actual2)
+        val matches = MessageDigest.isEqual(expected1, actual1) && MessageDigest.isEqual(expected2, actual2)
+        if (matches) {
+            resetLockoutFailures()
+        } else {
+            recordLockoutFailure()
+        }
+        return matches
     }
 
     fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
@@ -209,13 +283,98 @@ class AppLockManager @VisibleForTesting internal constructor(
             .remove(KEY_SQ_Q2)
             .remove(KEY_SQ_A2_SALT)
             .remove(KEY_SQ_A2_HASH)
-            .apply()
+            .remove(KEY_FAILED_ATTEMPTS)
+            .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
+            .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
+            .remove(KEY_LOCKOUT_DURATION_MS)
+            .remove(KEY_LOCKOUT_BOOT_COUNT)
+            .commit()
+        _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
         _isAppUnlocked.value = true
         _isVaultUnlocked.value = false
     }
 
     fun markUnlockedViaBiometric(target: LockTarget = LockTarget.VAULT) {
+        resetLockoutFailures()
         applyUnlock(target)
+    }
+
+    private fun computeAndSyncLockoutState(): LockoutState {
+        val attempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0).coerceAtLeast(0)
+        val lockedUntil = prefs.getLong(KEY_LOCKED_UNTIL_ELAPSED_MS, 0L)
+        val startedAt = prefs.getLong(KEY_LOCKOUT_STARTED_ELAPSED_MS, 0L)
+        val duration = prefs.getLong(KEY_LOCKOUT_DURATION_MS, 0L)
+        val storedBoot = prefs.getInt(KEY_LOCKOUT_BOOT_COUNT, NO_BOOT_COUNT)
+
+        if (lockedUntil <= 0L || duration <= 0L) {
+            return LockoutState(failedAttempts = attempts, remainingLockoutMs = 0L)
+        }
+
+        val nowElapsed = elapsedRealtimeProvider()
+        val currentBoot = bootCountProvider()
+        val bootChanged = storedBoot != NO_BOOT_COUNT &&
+            currentBoot != NO_BOOT_COUNT &&
+            currentBoot != storedBoot
+
+        // On reboot or non-monotonic elapsed clock, re-anchor the lockout window instead of bypassing it
+        if (bootChanged || nowElapsed < startedAt || nowElapsed < 0L) {
+            val rebasedUntil = nowElapsed + duration
+            prefs.edit()
+                .putLong(KEY_LOCKOUT_STARTED_ELAPSED_MS, nowElapsed)
+                .putLong(KEY_LOCKED_UNTIL_ELAPSED_MS, rebasedUntil)
+                .putInt(KEY_LOCKOUT_BOOT_COUNT, currentBoot)
+                .commit()
+            return LockoutState(failedAttempts = attempts, remainingLockoutMs = duration)
+        }
+
+        val remaining = (lockedUntil - nowElapsed).coerceAtLeast(0L)
+        if (remaining == 0L) {
+            // Clear deadline while keeping failedAttempts so subsequent failures escalate until a success occurs
+            prefs.edit()
+                .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
+                .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
+                .remove(KEY_LOCKOUT_DURATION_MS)
+                .remove(KEY_LOCKOUT_BOOT_COUNT)
+                .commit()
+        }
+        return LockoutState(failedAttempts = attempts, remainingLockoutMs = remaining)
+    }
+
+    private fun recordLockoutFailure() {
+        val nextAttempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0).coerceAtLeast(0) + 1
+        val delayMs = lockoutDurationForAttempts(nextAttempts)
+        val editor = prefs.edit().putInt(KEY_FAILED_ATTEMPTS, nextAttempts)
+        if (delayMs > 0L) {
+            val nowElapsed = elapsedRealtimeProvider()
+            val bootCount = bootCountProvider()
+            editor
+                .putLong(KEY_LOCKOUT_STARTED_ELAPSED_MS, nowElapsed)
+                .putLong(KEY_LOCKED_UNTIL_ELAPSED_MS, nowElapsed + delayMs)
+                .putLong(KEY_LOCKOUT_DURATION_MS, delayMs)
+                .putInt(KEY_LOCKOUT_BOOT_COUNT, bootCount)
+        }
+        editor.commit()
+        _lockoutState.value = LockoutState(failedAttempts = nextAttempts, remainingLockoutMs = delayMs)
+    }
+
+    private fun resetLockoutFailures() {
+        prefs.edit()
+            .remove(KEY_FAILED_ATTEMPTS)
+            .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
+            .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
+            .remove(KEY_LOCKOUT_DURATION_MS)
+            .remove(KEY_LOCKOUT_BOOT_COUNT)
+            .commit()
+        _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
+    }
+
+    private fun lockoutDurationForAttempts(attempts: Int): Long = when {
+        attempts < LOCKOUT_THRESHOLD -> 0L
+        attempts == 5 -> 30_000L
+        attempts == 6 -> 60_000L
+        attempts == 7 -> 300_000L
+        attempts == 8 -> 900_000L
+        else -> 3_600_000L
     }
 
     private fun applyUnlock(target: LockTarget) {
@@ -303,6 +462,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     private fun normalizeAnswer(answer: String): String = answer.trim().lowercase()
 
     private fun pbkdf2Hash(chars: CharArray, salt: ByteArray): ByteArray {
+        pbkdf2InvocationCount += 1
         val spec = PBEKeySpec(chars, salt, 65536, 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -325,6 +485,9 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     private companion object {
+        const val LOCKOUT_THRESHOLD = 5
+        const val NO_BOOT_COUNT = -1
+
         const val KEY_PIN_SALT = "pin_salt"
         const val KEY_PIN_HASH = "pin_hash"
         const val KEY_PIN_LENGTH = "pin_length"
@@ -336,5 +499,15 @@ class AppLockManager @VisibleForTesting internal constructor(
         const val KEY_SQ_Q2 = "sq_q2"
         const val KEY_SQ_A2_SALT = "sq_a2_salt"
         const val KEY_SQ_A2_HASH = "sq_a2_hash"
+
+        const val KEY_FAILED_ATTEMPTS = "failed_attempts"
+        const val KEY_LOCKED_UNTIL_ELAPSED_MS = "locked_until_elapsed_ms"
+        const val KEY_LOCKOUT_STARTED_ELAPSED_MS = "lockout_started_elapsed_ms"
+        const val KEY_LOCKOUT_DURATION_MS = "lockout_duration_ms"
+        const val KEY_LOCKOUT_BOOT_COUNT = "lockout_boot_count"
+
+        fun readDeviceBootCount(context: Context): Int = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, NO_BOOT_COUNT)
+        }.getOrDefault(NO_BOOT_COUNT)
     }
 }

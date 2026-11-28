@@ -98,6 +98,110 @@ class AppLockManagerTest {
     }
 
     @Test
+    fun `lockout limits attempts across pin recovery and security answers and survives restart and reboot`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_lockout_prefs", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        var nowMs = 1_000_000L
+        var bootCount = 10
+        val manager = AppLockManager(
+            context = context,
+            overridePrefs = prefs,
+            elapsedRealtimeProvider = { nowMs },
+            bootCountProvider = { bootCount }
+        )
+
+        val recovery = manager.setPin("2580")
+        manager.setSecurityQuestions("First pet?", "NizhalDog", "Birth city?", "Chennai")
+        manager.lockApp()
+
+        // 4 failed attempts across PIN, recovery code, and security answers do not lock yet
+        assertFalse(manager.verifyPin("0000", LockTarget.APP))
+        assertFalse(manager.verifyRecoveryCode("WRONG-CODE-1", LockTarget.APP))
+        assertFalse(manager.verifySecurityAnswers("wrong", "Chennai", LockTarget.APP))
+        assertFalse(manager.checkCurrentPin("1111"))
+        assertEquals(4, manager.lockoutState.value.failedAttempts)
+        assertFalse(manager.isLockedOut())
+
+        // 5th failure triggers 30s lockout
+        assertFalse(manager.verifyPin("2222", LockTarget.APP))
+        assertTrue(manager.isLockedOut())
+        assertEquals(30_000L, manager.getRemainingLockoutMs())
+
+        // 6th attempt must be rejected even with CORRECT PIN/recovery/answers without invoking PBKDF2
+        val pbkdf2Before = manager.pbkdf2InvocationCount
+        assertFalse(manager.verifyPin("2580", LockTarget.APP))
+        assertFalse(manager.checkCurrentPin("2580"))
+        assertFalse(manager.verifyRecoveryCode(recovery, LockTarget.APP))
+        assertFalse(manager.checkRecoveryCode(recovery))
+        assertFalse(manager.verifySecurityAnswers("nizhaldog", "chennai", LockTarget.APP))
+        assertFalse(manager.checkSecurityAnswers("nizhaldog", "chennai"))
+        assertEquals(pbkdf2Before, manager.pbkdf2InvocationCount)
+
+        // Simulate process restart while still locked
+        nowMs += 10_000L
+        val restartedManager = AppLockManager(
+            context = context,
+            overridePrefs = prefs,
+            elapsedRealtimeProvider = { nowMs },
+            bootCountProvider = { bootCount }
+        )
+        assertTrue(restartedManager.isLockedOut())
+        assertEquals(20_000L, restartedManager.getRemainingLockoutMs())
+        assertFalse(restartedManager.verifyPin("2580", LockTarget.APP))
+
+        // Simulate device reboot: elapsedRealtime resets to 0 and bootCount increments; lockout must NOT be bypassed
+        nowMs = 500L
+        bootCount = 11
+        val rebootedManager = AppLockManager(
+            context = context,
+            overridePrefs = prefs,
+            elapsedRealtimeProvider = { nowMs },
+            bootCountProvider = { bootCount }
+        )
+        assertTrue(rebootedManager.isLockedOut())
+        assertEquals(30_000L, rebootedManager.getRemainingLockoutMs())
+        assertFalse(rebootedManager.verifyPin("2580", LockTarget.APP))
+
+        // Advance past 30s lockout: 6th wrong attempt escalates to 60s
+        nowMs += 30_000L
+        assertFalse(rebootedManager.isLockedOut())
+        assertFalse(rebootedManager.verifyRecoveryCode("STILL-WRONG", LockTarget.APP))
+        assertTrue(rebootedManager.isLockedOut())
+        assertEquals(60_000L, rebootedManager.getRemainingLockoutMs())
+
+        // Advance past 60s, wrong 7th -> 5m, wrong 8th -> 15m, wrong 9th -> 1h cap, wrong 10th -> 1h cap
+        nowMs += 60_000L
+        assertFalse(rebootedManager.verifyPin("9999", LockTarget.APP))
+        assertEquals(300_000L, rebootedManager.getRemainingLockoutMs())
+
+        nowMs += 300_000L
+        assertFalse(rebootedManager.verifySecurityAnswers("bad", "bad", LockTarget.APP))
+        assertEquals(900_000L, rebootedManager.getRemainingLockoutMs())
+
+        nowMs += 900_000L
+        assertFalse(rebootedManager.checkCurrentPin("9999"))
+        assertEquals(3_600_000L, rebootedManager.getRemainingLockoutMs())
+
+        nowMs += 3_600_000L
+        assertFalse(rebootedManager.checkRecoveryCode("BAD"))
+        assertEquals(3_600_000L, rebootedManager.getRemainingLockoutMs())
+
+        // Advance past 1h cap and succeed -> resets failure counter back to 0
+        nowMs += 3_600_000L
+        assertTrue(rebootedManager.verifyPin("2580", LockTarget.APP))
+        assertTrue(rebootedManager.isAppUnlocked.value)
+        assertEquals(0, rebootedManager.lockoutState.value.failedAttempts)
+        assertEquals(0L, rebootedManager.getRemainingLockoutMs())
+
+        // After reset, 4 more failures should not trigger lockout again
+        repeat(4) { assertFalse(rebootedManager.checkCurrentPin("0000")) }
+        assertFalse(rebootedManager.isLockedOut())
+        assertTrue(rebootedManager.checkCurrentPin("2580"))
+    }
+
+    @Test
     fun `vault manager encrypts with AES-GCM and decrypts identically`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = MutableStateFlow<List<VaultMediaEntity>>(emptyList())

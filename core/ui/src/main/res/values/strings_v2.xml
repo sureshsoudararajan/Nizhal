@@ -12,6 +12,7 @@
 
     <!-- Security & Lock -->
     <string name="pin_rule_4_or_6">PIN must be 4 or 6 digits</string>
+    <string name="lockout_wait_message">Too many failed attempts. Try again in %1$s.</string>
     <string name="pin_length_label">PIN length</string>
     <string name="pin_digits_option">%d digits</string>
     <string name="enter_current_pin">Enter current PIN</string>
