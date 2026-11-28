@@ -16,6 +16,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
 import com.nizhal.gallery.core.common.IoDispatcher
+import com.nizhal.gallery.core.common.suspendRunCatching
 import com.nizhal.gallery.core.database.dao.FavoriteDao
 import com.nizhal.gallery.core.database.dao.HiddenMediaDao
 import com.nizhal.gallery.core.media.model.Album
@@ -131,7 +132,7 @@ class MediaUtilitiesManager @Inject constructor(
 
     suspend fun createPhotoCollage(items: List<MediaItem>, targetColumns: Int = 2): Result<Uri> =
         withContext(ioDispatcher) {
-            runCatching {
+            suspendRunCatching {
                 val images = items.filter { it.isImage }.take(9)
                 require(images.size >= 2) { "Select 2 to 9 images for collage" }
                 val cols = if (images.size <= 4) 2 else 3
@@ -213,7 +214,7 @@ class MediaUtilitiesManager @Inject constructor(
         targetWidth: Int? = null,
         targetHeight: Int? = null
     ): Result<Uri> = withContext(ioDispatcher) {
-        runCatching {
+        suspendRunCatching {
             require(item.isImage) { "Only image items can be converted or compressed" }
             val original = decodeSampledBitmap(item.uri, maxDim = 4096)
                 ?: error("Unable to decode image")
@@ -236,7 +237,7 @@ class MediaUtilitiesManager @Inject constructor(
 
     suspend fun extractVideoThumbnail(item: MediaItem, timeUs: Long = 1_000_000L): Result<Uri> =
         withContext(ioDispatcher) {
-            runCatching {
+            suspendRunCatching {
                 require(item.isVideo) { "Selected item is not a video" }
                 val retriever = MediaMetadataRetriever()
                 val frame: Bitmap = try {
@@ -258,7 +259,7 @@ class MediaUtilitiesManager @Inject constructor(
 
     suspend fun exportImagesToPdf(items: List<MediaItem>, pdfFileName: String): Result<Uri> =
         withContext(ioDispatcher) {
-            runCatching {
+            suspendRunCatching {
                 val images = items.filter { it.isImage }
                 require(images.isNotEmpty()) { "Select at least one image" }
                 val pdfDoc = PdfDocument()

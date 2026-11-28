@@ -14,16 +14,21 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import androidx.annotation.VisibleForTesting
+import com.nizhal.gallery.core.common.AppLogger
 import com.nizhal.gallery.core.common.resolveSafeChildFile
 import com.nizhal.gallery.core.common.sanitizeFileExtension
 import com.nizhal.gallery.core.common.sanitizeFileName
+import com.nizhal.gallery.core.common.suspendRunCatching
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
@@ -279,6 +284,9 @@ class VaultManager internal constructor(
     @VisibleForTesting
     internal var postWriteTestHook: ((File) -> Unit)? = null
 
+    @VisibleForTesting
+    internal var midEncryptTestHook: (() -> Unit)? = null
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
@@ -390,7 +398,7 @@ class VaultManager internal constructor(
         sizeBytes: Long,
         isVideo: Boolean
     ): Result<VaultMediaEntity> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             val requiredSpace = estimateRequiredVaultBytes(sizeBytes, isVideo)
             val availableSpace = availableStorageBytesProvider()
             check(availableSpace >= requiredSpace) {
@@ -417,12 +425,15 @@ class VaultManager internal constructor(
                 dateAdded = now
             )
             try {
+                currentCoroutineContext().ensureActive()
                 val shaDigest = MessageDigest.getInstance("SHA-256")
                 writtenSpec = context.contentResolver.openInputStream(sourceUri)?.use { rawIn ->
                     DigestInputStream(BufferedInputStream(rawIn, SOFTWARE_BUFFER_SIZE), shaDigest).use { digestIn ->
                         encryptNzl4ToFile(digestIn, tmpFile, initialMetadata)
                     }
                 } ?: error("Cannot read source media URI")
+                midEncryptTestHook?.invoke()
+                currentCoroutineContext().ensureActive()
                 sourceDigest = shaDigest.digest()
 
                 if (!tmpFile.renameTo(destFile)) {
@@ -430,6 +441,7 @@ class VaultManager internal constructor(
                     tmpFile.delete()
                 }
                 postWriteTestHook?.invoke(destFile)
+                currentCoroutineContext().ensureActive()
                 verifyWrittenArchive(
                     encryptedFile = destFile,
                     expectedFileLength = writtenSpec.expectedFileLength,
@@ -438,16 +450,34 @@ class VaultManager internal constructor(
                 )
 
                 // Pre-extract small 360px JPEG thumbnail from original URI AFTER verifying archive integrity
-                thumbBytes = runCatching { extractThumbnailJpegBytesFromUri(sourceUri, isVideo) }.getOrNull()
+                thumbBytes = try {
+                    extractThumbnailJpegBytesFromUri(sourceUri, isVideo)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    AppLogger.w("VaultManager", "Thumbnail pre-extraction failed", t)
+                    null
+                }
                 if (thumbBytes != null && thumbBytes.isNotEmpty()) {
-                    runCatching { encryptBytesToFile(thumbBytes, encThumbFile) }
+                    try {
+                        encryptBytesToFile(thumbBytes, encThumbFile)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        AppLogger.w("VaultManager", "Encrypted thumbnail sidecar write failed", t)
+                    }
                 }
 
                 val finalMetadata = initialMetadata.copy(sizeBytes = writtenSpec.plainBytes)
-                runCatching {
+                try {
                     encryptBytesToFile(encodeVaultMetadata(finalMetadata), encMetaFile)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    AppLogger.w("VaultManager", "Encrypted metadata sidecar write failed", t)
                 }
 
+                currentCoroutineContext().ensureActive()
                 val entity = VaultMediaEntity(
                     originalMediaId = originalMediaId,
                     originalPath = originalPath,
@@ -465,6 +495,9 @@ class VaultManager internal constructor(
                 destFile.delete()
                 encThumbFile.delete()
                 encMetaFile.delete()
+                if (t !is CancellationException) {
+                    AppLogger.w("VaultManager", "encryptAndStore aborted", t)
+                }
                 throw t
             }
         }
@@ -542,12 +575,17 @@ class VaultManager internal constructor(
         val lock = thumbMutexes.computeIfAbsent(item.id) { Mutex() }
         lock.lock()
         try {
-            runCatching {
+            suspendRunCatching {
                 val encThumb = thumbArchiveFile(item.encryptedFileName)
                 if (encThumb.exists() && encThumb.length() > 16L) {
-                    val decryptedThumb = runCatching { decryptFileToBytes(encThumb) }.getOrNull()
+                    val decryptedThumb = try {
+                        decryptFileToBytes(encThumb)
+                    } catch (t: Throwable) {
+                        AppLogger.w("VaultManager", "Existing thumbnail sidecar decrypt failed; regenerating", t)
+                        null
+                    }
                     if (decryptedThumb != null && decryptedThumb.isNotEmpty()) {
-                        return@runCatching decryptedThumb
+                        return@suspendRunCatching decryptedThumb
                     }
                 }
 
@@ -556,8 +594,12 @@ class VaultManager internal constructor(
                 if (existingPreview.exists() && existingPreview.length() > 0L) {
                     val jpegBytes = extractThumbnailJpegBytesFromFile(existingPreview, item.isVideo)
                         ?: if (!item.isVideo) existingPreview.readBytes() else error("Unable to extract video thumbnail")
-                    runCatching { encryptBytesToFile(jpegBytes, encThumb) }
-                    return@runCatching jpegBytes
+                    try {
+                        encryptBytesToFile(jpegBytes, encThumb)
+                    } catch (t: Throwable) {
+                        AppLogger.w("VaultManager", "Failed to save regenerated thumbnail sidecar", t)
+                    }
+                    return@suspendRunCatching jpegBytes
                 }
 
                 // Legacy item fallback: decrypt to a short-lived temp file, extract JPEG, save .thumb, then delete temp.
@@ -570,7 +612,11 @@ class VaultManager internal constructor(
                     }
                     val jpegBytes = extractThumbnailJpegBytesFromFile(tempPlain, item.isVideo)
                         ?: if (!item.isVideo) tempPlain.readBytes() else error("Unable to extract video thumbnail")
-                    runCatching { encryptBytesToFile(jpegBytes, encThumb) }
+                    try {
+                        encryptBytesToFile(jpegBytes, encThumb)
+                    } catch (t: Throwable) {
+                        AppLogger.w("VaultManager", "Failed to persist legacy thumbnail sidecar", t)
+                    }
                     jpegBytes
                 } finally {
                     tempPlain.delete()
@@ -1067,11 +1113,11 @@ class VaultManager internal constructor(
         val lock = previewMutexes.computeIfAbsent(item.id) { Mutex() }
         lock.lock()
         try {
-            runCatching {
+            suspendRunCatching {
                 val encryptedFile = File(vaultDir, item.encryptedFileName)
                 require(encryptedFile.exists()) { "Encrypted vault file missing" }
                 val outFile = previewFileFor(item)
-                if (outFile.exists() && outFile.length() > 0L) return@runCatching outFile
+                if (outFile.exists() && outFile.length() > 0L) return@suspendRunCatching outFile
 
                 val tmpOut = File(previewCacheDir, "${item.id}_${UUID.randomUUID()}.tmp")
                 val wasLegacy: Boolean
@@ -1085,6 +1131,9 @@ class VaultManager internal constructor(
                 } catch (t: Throwable) {
                     tmpOut.delete()
                     outFile.delete()
+                    if (t !is CancellationException) {
+                        AppLogger.w("VaultManager", "decryptToPreviewFile failed", t)
+                    }
                     throw t
                 } finally {
                     tmpOut.delete()
@@ -1162,7 +1211,8 @@ class VaultManager internal constructor(
                 throw swapError
             }
             bakFile.delete()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AppLogger.w("VaultManager", "Legacy archive atomic upgrade skipped; original retained", t)
             // Keep original archive byte-identical if encryption, verification, or atomic move fails
             if (!legacyArchive.exists() && bakFile.exists()) {
                 runCatching { moveAtomically(bakFile, legacyArchive) }
@@ -1477,7 +1527,7 @@ class VaultManager internal constructor(
     }
 
     suspend fun exportBackToGallery(item: VaultMediaEntity): Result<Uri> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             val encryptedFile = File(vaultDir, item.encryptedFileName)
             require(encryptedFile.exists()) { "Encrypted vault file missing" }
 
@@ -1643,7 +1693,7 @@ class VaultManager internal constructor(
      * self-describing metadata sidecars (and fallback archive inspection for legacy files).
      */
     suspend fun rebuildVaultIndex(): Result<VaultRebuildSummary> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             val existingNames = vaultMediaDao.getAllVaultMedia().first()
                 .mapTo(HashSet()) { it.encryptedFileName }
             val archives = vaultDir.listFiles()

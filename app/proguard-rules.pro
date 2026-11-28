@@ -19,3 +19,9 @@
 # Keep data classes
 -keep class com.nizhal.gallery.core.media.model.** { *; }
 -keep class com.nizhal.gallery.core.database.entity.** { *; }
+
+# Strip debug-only AppLogger calls in release builds
+-assumenosideeffects class com.nizhal.gallery.core.common.AppLogger {
+    public void d(...);
+    public void w(...);
+}

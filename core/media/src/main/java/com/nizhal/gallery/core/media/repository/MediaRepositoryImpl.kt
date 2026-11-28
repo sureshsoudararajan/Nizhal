@@ -20,6 +20,7 @@ import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.nizhal.gallery.core.common.AlbumSortOrder
+import com.nizhal.gallery.core.common.AppLogger
 import com.nizhal.gallery.core.common.IoDispatcher
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.ShareFileHelper
@@ -27,6 +28,7 @@ import com.nizhal.gallery.core.common.aspectRatioLabel
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.common.resolveSafeChildFile
 import com.nizhal.gallery.core.common.sanitizeFileName
+import com.nizhal.gallery.core.common.suspendRunCatching
 import com.nizhal.gallery.core.database.dao.AlbumDao
 import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
 import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
@@ -51,6 +53,7 @@ import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -770,7 +773,10 @@ class MediaRepositoryImpl @Inject constructor(
             } else {
                 RenameOutcome.Failed(se.message ?: "Permission required to rename")
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
+            AppLogger.w("MediaRepo", "renameMediaItem failed", e)
             RenameOutcome.Failed(e.message ?: "Rename failed")
         }
     }
@@ -801,8 +807,9 @@ class MediaRepositoryImpl @Inject constructor(
 
                 // Step 1: Retain encrypted local backup copies safely before removing public MediaStore copies
                 val backedUpItems = mutableListOf<MediaItem>()
+                var lastBackupError: Throwable? = null
                 items.forEach { item ->
-                    val backedUp = runCatching {
+                    val backedUp = suspendRunCatching {
                         val encName = "${UUID.randomUUID()}.nzlt"
                         val trashFile = File(trashDir, encName)
                         val tmpFile = File(trashDir, "$encName.tmp")
@@ -832,14 +839,18 @@ class MediaRepositoryImpl @Inject constructor(
                             TrashCryptoEnvelope.secureDeleteFile(tmpFile)
                             false
                         }
+                    }.onFailure { err ->
+                        lastBackupError = err
+                        AppLogger.w("MediaRepo", "Trash encryption backup failed", err)
                     }.getOrDefault(false)
                     if (backedUp) {
                         backedUpItems.add(item)
                     }
                 }
                 if (backedUpItems.isEmpty()) {
+                    val detail = lastBackupError?.message?.let { ": $it" }.orEmpty()
                     return@withContext DeleteRequestOutcome.Failed(
-                        "Could not encrypt selected media into Recycle Bin; originals kept."
+                        "Could not encrypt selected media into Recycle Bin$detail; originals kept."
                     )
                 }
                 deleteCandidates = backedUpItems
@@ -859,19 +870,30 @@ class MediaRepositoryImpl @Inject constructor(
                 DeleteRequestOutcome.RequiresConfirmation(pi.intentSender)
             } else {
                 var deletedCount = directDeleted
+                var lastDeleteError: Throwable? = null
                 remaining.forEach { item ->
-                    val rows = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
-                    if (rows > 0) deletedCount++
+                    try {
+                        val rows = context.contentResolver.delete(item.uri, null, null)
+                        if (rows > 0) deletedCount++
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        lastDeleteError = t
+                        AppLogger.w("MediaRepo", "Fallback media delete failed", t)
+                    }
                 }
                 refreshMedia()
                 if (deletedCount > 0) DeleteRequestOutcome.Completed(deletedCount)
-                else DeleteRequestOutcome.Failed("Could not delete selected media")
+                else DeleteRequestOutcome.Failed(
+                    lastDeleteError?.let { "Could not delete selected media (${it.javaClass.simpleName})" }
+                        ?: "Could not delete selected media"
+                )
             }
         }
 
     override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> =
         withContext(ioDispatcher) {
-            runCatching {
+            suspendRunCatching {
                 val file = File(entity.trashFilePath)
                 require(file.exists()) { "Retained backup file not found" }
 
@@ -963,7 +985,7 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri> = withContext(ioDispatcher) {
-        runCatching {
+        suspendRunCatching {
             require(item.isImage) { "GPS stripping applies to image files" }
             val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -997,7 +1019,7 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun createShareableUri(item: MediaItem, stripGps: Boolean): Result<Uri> = withContext(ioDispatcher) {
-        runCatching {
+        suspendRunCatching {
             ShareFileHelper.prepareShareUri(
                 context = context,
                 sourceUri = item.uri,
