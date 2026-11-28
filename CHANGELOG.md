@@ -1,0 +1,40 @@
+# Changelog
+
+All notable changes to **Nizhal** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [1.0.0] - 2026-11-28
+
+Initial stable open-source release of **Nizhal** (`com.nizhal.gallery`).
+
+### Added
+- **Completely Offline Gallery Architecture (Zero `INTERNET` Permission):**
+  - 17-module Jetpack Compose + Material 3 Clean Architecture (`app`, 6 `core` modules, 10 `feature` modules).
+  - Full MediaStore photo & video indexing with fast timeline views (Day, Month, Year grouping), customizable grid columns (2–6), thumbnail sizes, date/time formatters (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, Favorites filter, and multi-select batch actions (Move to Vault, Favorite, Share, Move to Trash, Permanent Delete).
+- **Media Viewer, Slideshow & Video Player:**
+  - `HorizontalPager` full-screen viewer with up to 5x pinch-to-zoom, double-tap zoom, temporary rotation preview, configurable slideshow timer/loop, full EXIF metadata screen, and Home/Lock/Both wallpaper setter.
+  - AndroidX Media3 ExoPlayer video player with swipe brightness/volume gestures, Picture-in-Picture (PiP), playback position resume, and start-muted preference.
+- **Albums & Non-Destructive Image Editor:**
+  - Auto-detected device folders alongside Room-backed custom albums, custom album cover selection, hidden albums view, and `.nomedia` visibility management.
+  - On-device editor supporting crop, aspect ratios, rotate, flip, brightness/contrast/saturation/warmth adjustments, presets, and drawing annotations.
+- **File Manager & Cleanup Utilities:**
+  - Internal device storage overview with separate Photos and Videos storage metrics.
+  - External storage browsing via Android **Storage Access Framework (SAF)** for SD cards and USB OTG drives.
+  - Offline cleanup utilities: duplicate hash finder, large media locator, blur detector, screenshot manager, and recoverable in-app Recycle Bin (Trash).
+- **Private Vault & Local Security:**
+  - **Hybrid AES-256-GCM Encryption (`NZL2` & `NZL3`):** Per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key`).
+  - **Instant Multi-GB Video Streaming (`NZL3`):** 1 MiB chunked authenticated encryption with `VaultRandomAccessReader` + `VaultStreamDataSource` (`vault://stream/`) enabling instant ExoPlayer playback and scrubbing in ~1 MiB RAM without creating plaintext temp files.
+  - **Swipeable Encrypted Vault Pager Viewer:** Horizontal swipe navigation across Vault photos & videos with pinch-to-zoom, auto-pausing off-page videos, automatic on-swipe preview decryption, and strict Restore blocking while decryption is in progress.
+  - **Local Lock & Recovery:** PBKDF2-HMAC-SHA256 (65,536 iterations) 4–8 digit PIN, Biometric unlock, App Lock, 2 custom Security Questions, and a 12-character Recovery Code with a dedicated **Screenshot Recovery Code** save button.
+  - **Stealth & Data Safety Controls:** Show/Hide Vault toggle in the bottom navigation bar, customizable navigation tab order, configurable auto-lock delay, and an explicit App Storage warning banner explaining Vault storage accounting and Clear Data behavior.
+- **Personalization & Bilingual Support:**
+  - `SYSTEM`, `LIGHT`, `DARK`, OLED `AMOLED`, and `CUSTOM` theme modes, **18 color presets** (17 curated palettes + Android 12+ Material You Dynamic Color), custom HSV accent color wheel, live font scale slider, and Reduced Animations accessibility toggle.
+  - Full **English** and **Tamil (தமிழ்)** localizations (`values/strings_v2.xml` & `values-ta/strings_v2.xml`).
+  - **Support the Developer Section:** Built-in developer support card in Settings and About (`sureshsoundararajan18@ptyes` UPI copy and quick pay action).
+  - Offline Hardware & Device Info inspector.
+- **CI/CD & Signed Release Artifacts:**
+  - GitHub Actions CI ([android-ci.yml](.github/workflows/android-ci.yml)) running unit tests, debug build, and Lint.
+  - Signed Release workflow ([release.yml](.github/workflows/release.yml)) outputting signed architecture-specific APKs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), signed `universal` APK, standalone `debug` APK, `SHA256SUMS.txt`, and source archives.

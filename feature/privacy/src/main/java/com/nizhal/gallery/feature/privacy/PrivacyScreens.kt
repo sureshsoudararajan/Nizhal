@@ -1,0 +1,2268 @@
+package com.nizhal.gallery.feature.privacy
+
+import android.app.Activity
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.fragment.app.FragmentActivity
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.nizhal.gallery.core.common.formatDuration
+import com.nizhal.gallery.core.common.formatFileSize
+import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import com.nizhal.gallery.core.media.model.MediaFilter
+import com.nizhal.gallery.core.security.BiometricHelper
+import com.nizhal.gallery.core.security.LockTarget
+import com.nizhal.gallery.core.security.VaultRandomAccessReader
+import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.components.EmptyState
+import com.nizhal.gallery.core.ui.components.NizhalTopBar
+import com.nizhal.gallery.core.ui.components.VaultStorageWarningBanner
+import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import com.nizhal.gallery.feature.viewer.VideoPlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SecureScreenEffect(allowScreenshot: Boolean = false) {
+    val context = LocalContext.current
+    DisposableEffect(allowScreenshot) {
+        val window = (context as? Activity)?.window
+        if (allowScreenshot) {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+}
+
+@Composable
+fun AppLockScreen(
+    onUnlocked: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    lockTarget: LockTarget = LockTarget.VAULT,
+    viewModel: PrivacyViewModel = hiltViewModel()
+) {
+    SecureScreenEffect()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val extended = LocalNizhalColors.current
+    val biometricHelper = remember(context) { BiometricHelper(context.applicationContext) }
+
+    var pinInput by remember { mutableStateOf("") }
+    var showRecoveryDialog by remember { mutableStateOf(false) }
+    var recoveryInput by remember { mutableStateOf("") }
+    var showSecurityQuestionsUnlock by remember { mutableStateOf(false) }
+    var answer1Input by remember { mutableStateOf("") }
+    var answer2Input by remember { mutableStateOf("") }
+    var showPostRecoveryResetPin by remember { mutableStateOf(false) }
+
+    val configuredLen = uiState.configuredPinLength.coerceAtLeast(4)
+    val maxPadLen = maxOf(6, configuredLen)
+    val biometricTitle = stringResource(
+        if (lockTarget == LockTarget.VAULT) R.string.unlock_private_vault else R.string.unlock_nizhal_app
+    )
+    val biometricSubtitle = stringResource(R.string.biometric_auth)
+    val biometricCancel = stringResource(R.string.cancel)
+
+    fun triggerBiometric() {
+        val activity = context as? FragmentActivity ?: return
+        biometricHelper.showPrompt(
+            activity = activity,
+            title = biometricTitle,
+            subtitle = biometricSubtitle,
+            negativeButtonText = biometricCancel,
+            onSuccess = {
+                viewModel.onBiometricSuccess(lockTarget)
+                onUnlocked()
+            },
+            onError = {}
+        )
+    }
+
+    LaunchedEffect(uiState.preferences.biometricEnabled, uiState.isBiometricAvailable) {
+        if (uiState.preferences.biometricEnabled && uiState.isBiometricAvailable) {
+            triggerBiometric()
+        }
+    }
+
+    if (showRecoveryDialog) {
+        AlertDialog(
+            onDismissRequest = { showRecoveryDialog = false },
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.use_recovery_code)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = recoveryInput,
+                        onValueChange = {
+                            recoveryInput = it
+                            viewModel.clearPinError()
+                        },
+                        label = { Text(stringResource(R.string.recovery_code)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    uiState.pinError?.let { err ->
+                        Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (viewModel.verifyRecoveryCode(recoveryInput, lockTarget)) {
+                        recoveryInput = ""
+                        showRecoveryDialog = false
+                        showPostRecoveryResetPin = true
+                    }
+                }) { Text(stringResource(R.string.confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRecoveryDialog = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+
+    if (showSecurityQuestionsUnlock) {
+        val questions = uiState.securityQuestions
+        AlertDialog(
+            onDismissRequest = { showSecurityQuestionsUnlock = false },
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.unlock_with_security_questions)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = questions?.first ?: stringResource(R.string.security_question_1),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = answer1Input,
+                        onValueChange = {
+                            answer1Input = it
+                            viewModel.clearPinError()
+                        },
+                        label = { Text(stringResource(R.string.security_answer_1)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = questions?.second ?: stringResource(R.string.security_question_2),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = answer2Input,
+                        onValueChange = {
+                            answer2Input = it
+                            viewModel.clearPinError()
+                        },
+                        label = { Text(stringResource(R.string.security_answer_2)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    uiState.pinError?.let { err ->
+                        Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = answer1Input.isNotBlank() && answer2Input.isNotBlank(),
+                    onClick = {
+                        if (viewModel.verifySecurityAnswers(answer1Input, answer2Input, lockTarget)) {
+                            answer1Input = ""
+                            answer2Input = ""
+                            showSecurityQuestionsUnlock = false
+                            showPostRecoveryResetPin = true
+                        }
+                    }
+                ) { Text(stringResource(R.string.confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSecurityQuestionsUnlock = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    if (showPostRecoveryResetPin) {
+        PinSetupDialog(
+            title = stringResource(R.string.change_pin),
+            subtitle = stringResource(R.string.reset_pin_after_recovery),
+            requireCurrentPin = false,
+            onCheckCurrentPin = { true },
+            onPinConfirmed = { newPin ->
+                viewModel.setPin(newPin, enableAppLock = uiState.preferences.appLockEnabled)
+                showPostRecoveryResetPin = false
+                onUnlocked()
+            },
+            onDismiss = {
+                showPostRecoveryResetPin = false
+                onUnlocked()
+            }
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            if (onBack != null) {
+                NizhalTopBar(
+                    title = stringResource(
+                        if (lockTarget == LockTarget.VAULT) R.string.private_vault else R.string.app_lock
+                    ),
+                    onNavigateBack = onBack
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(
+                    if (lockTarget == LockTarget.VAULT) R.string.unlock_private_vault else R.string.unlock_nizhal_app
+                ),
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.pin_digits_option, configuredLen),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(16.dp))
+
+            // PIN dots dynamically match configured length (4, 5 legacy, or 6)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val dotCount = maxOf(configuredLen, pinInput.length)
+                repeat(dotCount) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (idx < pinInput.length) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                    )
+                }
+            }
+
+            uiState.pinError?.let { err ->
+                Spacer(Modifier.height(8.dp))
+                Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            val rows = listOf(
+                listOf("1", "2", "3"),
+                listOf("4", "5", "6"),
+                listOf("7", "8", "9"),
+                listOf("BIO", "0", "DEL")
+            )
+            rows.forEach { row ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier.padding(vertical = 6.dp)
+                ) {
+                    row.forEach { key ->
+                        when (key) {
+                            "BIO" -> {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = extended.cardSurface,
+                                    modifier = Modifier.size(68.dp).clickable(
+                                        enabled = uiState.preferences.biometricEnabled && uiState.isBiometricAvailable
+                                    ) { triggerBiometric() }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (uiState.preferences.biometricEnabled && uiState.isBiometricAvailable) {
+                                            Icon(
+                                                Icons.Filled.Fingerprint,
+                                                contentDescription = stringResource(R.string.biometric_auth)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            "DEL" -> {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = extended.cardSurface,
+                                    modifier = Modifier.size(68.dp).clickable {
+                                        if (pinInput.isNotEmpty()) {
+                                            pinInput = pinInput.dropLast(1)
+                                            viewModel.clearPinError()
+                                        }
+                                    }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = stringResource(R.string.delete))
+                                    }
+                                }
+                            }
+                            else -> {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = extended.cardSurface,
+                                    modifier = Modifier.size(68.dp).clickable {
+                                        if (pinInput.length < maxPadLen) {
+                                            pinInput += key
+                                            viewModel.clearPinError()
+                                            if (pinInput.length == configuredLen) {
+                                                if (viewModel.verifyPin(pinInput, lockTarget)) {
+                                                    onUnlocked()
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(key, style = MaterialTheme.typography.headlineSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { showRecoveryDialog = true }) {
+                    Text(stringResource(R.string.use_recovery_code))
+                }
+                if (uiState.hasSecurityQuestions) {
+                    TextButton(onClick = { showSecurityQuestionsUnlock = true }) {
+                        Text(stringResource(R.string.unlock_with_security_questions))
+                    }
+                }
+            }
+            if (pinInput.length >= 4 && pinInput.length != configuredLen) {
+                Button(
+                    onClick = {
+                        if (viewModel.verifyPin(pinInput, lockTarget)) onUnlocked()
+                    }
+                ) {
+                    Text(stringResource(R.string.confirm))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun VaultScreen(
+    onBack: () -> Unit,
+    showNavigateBack: Boolean = true,
+    viewModel: PrivacyViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Allow screenshots temporarily while generated recovery code dialog is shown
+    SecureScreenEffect(allowScreenshot = uiState.generatedRecoveryCode != null)
+
+    LaunchedEffect(Unit) {
+        viewModel.onVaultScreenEntered()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.onVaultScreenLeft()
+        }
+    }
+
+    val extended = LocalNizhalColors.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var showSetupPinDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var selectedToImport by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var previewItem by remember { mutableStateOf<VaultMediaEntity?>(null) }
+    var pendingPermanentDeleteSingle by remember { mutableStateOf<VaultMediaEntity?>(null) }
+    var showBatchPermanentDeleteConfirm by remember { mutableStateOf(false) }
+
+    val deleteConfirmLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) {}
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collectLatest { event ->
+            when (event) {
+                is PrivacyEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is PrivacyEvent.LaunchIntentSender -> deleteConfirmLauncher.launch(
+                    IntentSenderRequest.Builder(event.intentSender).build()
+                )
+            }
+        }
+    }
+
+    if (!uiState.hasPinConfigured) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                NizhalTopBar(
+                    title = stringResource(R.string.private_vault),
+                    onNavigateBack = if (showNavigateBack) onBack else null
+                )
+            }
+        ) { innerPadding ->
+            EmptyState(
+                title = stringResource(R.string.set_pin),
+                subtitle = stringResource(R.string.vault_recovery_notice),
+                icon = Icons.Outlined.Lock,
+                actionLabel = stringResource(R.string.set_pin),
+                onAction = { showSetupPinDialog = true },
+                modifier = Modifier.padding(innerPadding)
+            )
+        }
+    } else if (!uiState.isVaultUnlocked) {
+        AppLockScreen(
+            onUnlocked = {},
+            onBack = if (showNavigateBack) onBack else null,
+            lockTarget = LockTarget.VAULT,
+            viewModel = viewModel
+        )
+        return
+    }
+
+    if (showSetupPinDialog) {
+        PinSetupDialog(
+            title = stringResource(R.string.set_pin),
+            subtitle = stringResource(R.string.pin_rule_4_or_6),
+            requireCurrentPin = false,
+            onCheckCurrentPin = { true },
+            onPinConfirmed = { newPin ->
+                viewModel.setPin(newPin, enableAppLock = false)
+                showSetupPinDialog = false
+            },
+            onDismiss = { showSetupPinDialog = false }
+        )
+    }
+
+    uiState.generatedRecoveryCode?.let { code ->
+        RecoveryCodeDialog(
+            code = code,
+            onDone = viewModel::clearRecoveryBanner
+        )
+    }
+
+    // Full-screen Public Media Import Picker
+    if (showImportDialog) {
+        FullScreenVaultImportDialog(
+            publicMedia = uiState.publicMedia,
+            selectedIds = selectedToImport,
+            onToggleId = { id ->
+                selectedToImport = if (id in selectedToImport) selectedToImport - id else selectedToImport + id
+            },
+            onSelectAll = { items ->
+                selectedToImport = items.map { it.id }.toSet()
+            },
+            onClearSelection = { selectedToImport = emptySet() },
+            onImport = {
+                val chosen = uiState.publicMedia.filter { it.id in selectedToImport }
+                viewModel.importMediaToVault(chosen)
+                selectedToImport = emptySet()
+                showImportDialog = false
+            },
+            onDismiss = {
+                selectedToImport = emptySet()
+                showImportDialog = false
+            }
+        )
+    }
+
+    // Full-screen Swipeable Decrypted Image & Direct-Streaming Video Pager Viewer
+    previewItem?.let { initialItem ->
+        VaultPagerViewerDialog(
+            items = uiState.vaultItems,
+            initialItem = initialItem,
+            fullPreviewFiles = uiState.fullPreviewFiles,
+            previewFiles = uiState.previewFiles,
+            previewErrors = uiState.previewErrors,
+            decryptingItemIds = uiState.decryptingItemIds,
+            globalProcessingMessage = uiState.processingMessage,
+            canStreamDirectly = viewModel::isDirectStreamSupported,
+            onOpenStreamReader = viewModel::openVaultVideoReader,
+            onRequestDecrypt = { target, force -> viewModel.decryptFullPreview(target, forceRetry = force) },
+            onRestore = { target ->
+                viewModel.restoreFromVault(target)
+                if (uiState.vaultItems.size <= 1) {
+                    previewItem = null
+                }
+            },
+            onRequestDelete = { target ->
+                pendingPermanentDeleteSingle = target
+            },
+            onDismiss = { previewItem = null }
+        )
+    }
+
+    pendingPermanentDeleteSingle?.let { item ->
+        VaultPermanentDeleteDialog(
+            count = 1,
+            onConfirm = {
+                viewModel.deleteFromVault(item)
+                pendingPermanentDeleteSingle = null
+                if (uiState.vaultItems.size <= 1) {
+                    previewItem = null
+                }
+            },
+            onDismiss = { pendingPermanentDeleteSingle = null }
+        )
+    }
+
+    if (showBatchPermanentDeleteConfirm) {
+        VaultPermanentDeleteDialog(
+            count = uiState.selectedVaultIds.size,
+            onConfirm = {
+                viewModel.deleteSelectedFromVault()
+                showBatchPermanentDeleteConfirm = false
+            },
+            onDismiss = { showBatchPermanentDeleteConfirm = false }
+        )
+    }
+
+    if (uiState.hasPinConfigured && uiState.isVaultUnlocked) {
+        val inSelection = uiState.selectedVaultIds.isNotEmpty()
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                NizhalTopBar(
+                    title = if (inSelection) {
+                        "${uiState.selectedVaultIds.size} selected"
+                    } else {
+                        stringResource(R.string.private_vault)
+                    },
+                    onNavigateBack = when {
+                        inSelection -> ({ viewModel.clearVaultSelection() })
+                        showNavigateBack -> onBack
+                        else -> null
+                    },
+                    actions = {
+                        if (inSelection) {
+                            IconButton(onClick = viewModel::selectAllVault) {
+                                Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+                            }
+                            IconButton(
+                                onClick = viewModel::restoreSelectedFromVault,
+                                enabled = uiState.canRestore
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = stringResource(R.string.export_from_vault))
+                            }
+                            IconButton(
+                                onClick = { showBatchPermanentDeleteConfirm = true },
+                                enabled = uiState.processingMessage == null
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = stringResource(R.string.delete_permanently),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        } else {
+                            if (uiState.vaultItems.isNotEmpty()) {
+                                IconButton(onClick = viewModel::selectAllVault) {
+                                    Icon(Icons.Filled.SelectAll, contentDescription = "Select")
+                                }
+                            }
+                            IconButton(onClick = {
+                                viewModel.lockVaultNow()
+                                if (showNavigateBack) onBack()
+                            }) {
+                                Icon(Icons.Filled.LockOpen, contentDescription = stringResource(R.string.vault_auto_lock))
+                            }
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (inSelection) {
+                    Surface(
+                        color = extended.cardSurface,
+                        tonalElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = viewModel::restoreSelectedFromVault,
+                                enabled = uiState.canRestore,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.restore_selected, uiState.selectedVaultIds.size))
+                            }
+                            Button(
+                                onClick = { showBatchPermanentDeleteConfirm = true },
+                                enabled = uiState.processingMessage == null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.delete_selected, uiState.selectedVaultIds.size))
+                            }
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                if (!inSelection) {
+                    FloatingActionButton(
+                        onClick = { showImportDialog = true },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_to_vault))
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                val bannerText = uiState.processingMessage ?: if (uiState.isDecryptingThumbnails) {
+                    stringResource(R.string.decrypting_thumbnails_wait)
+                } else null
+                bannerText?.let { status ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                if (uiState.vaultItems.isEmpty()) {
+                    EmptyState(
+                        title = stringResource(R.string.vault_empty),
+                        subtitle = stringResource(R.string.vault_empty_subtitle),
+                        icon = Icons.Filled.Security,
+                        actionLabel = stringResource(R.string.add_to_vault),
+                        onAction = { showImportDialog = true }
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        contentPadding = PaddingValues(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(uiState.vaultItems, key = { it.id }) { item ->
+                            val file = uiState.previewFiles[item.id]
+                            val isSelected = item.id in uiState.selectedVaultIds
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(
+                                                2.dp,
+                                                MaterialTheme.colorScheme.primary,
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                        } else Modifier
+                                    )
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (inSelection) {
+                                                viewModel.toggleVaultSelection(item.id)
+                                            } else {
+                                                previewItem = item
+                                            }
+                                        },
+                                        onLongClick = { viewModel.toggleVaultSelection(item.id) }
+                                    )
+                            ) {
+                                Box(Modifier.fillMaxSize()) {
+                                    if (file != null) {
+                                        AsyncImage(
+                                            model = file,
+                                            contentDescription = item.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center,
+                                            modifier = Modifier.fillMaxSize().padding(8.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Lock, contentDescription = null)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                item.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+
+                                    if (item.isVideo) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.55f),
+                                            shape = CircleShape,
+                                            modifier = Modifier.align(Alignment.Center).size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenVaultImportDialog(
+    publicMedia: List<com.nizhal.gallery.core.media.model.MediaItem>,
+    selectedIds: Set<Long>,
+    onToggleId: (Long) -> Unit,
+    onSelectAll: (List<com.nizhal.gallery.core.media.model.MediaItem>) -> Unit,
+    onClearSelection: () -> Unit,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var filter by remember { mutableStateOf(MediaFilter.ALL) }
+    val filtered = remember(publicMedia, filter) {
+        when (filter) {
+            MediaFilter.ALL -> publicMedia
+            MediaFilter.PHOTOS -> publicMedia.filter { !it.isVideo }
+            MediaFilter.VIDEOS -> publicMedia.filter { it.isVideo }
+            else -> publicMedia
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Scaffold(
+                topBar = {
+                    NizhalTopBar(
+                        title = if (selectedIds.isEmpty()) {
+                            stringResource(R.string.select_files_to_hide)
+                        } else {
+                            "${selectedIds.size} selected"
+                        },
+                        onNavigateBack = onDismiss,
+                        actions = {
+                            if (selectedIds.isNotEmpty()) {
+                                TextButton(onClick = onClearSelection) {
+                                    Text(stringResource(R.string.cancel))
+                                }
+                            } else if (filtered.isNotEmpty()) {
+                                IconButton(onClick = { onSelectAll(filtered) }) {
+                                    Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+                                }
+                            }
+                        }
+                    )
+                },
+                bottomBar = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        tonalElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                    ) {
+                        Button(
+                            onClick = onImport,
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("${stringResource(R.string.add_to_vault)} (${selectedIds.size})")
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        FilterChip(
+                            selected = filter == MediaFilter.ALL,
+                            onClick = { filter = MediaFilter.ALL },
+                            label = { Text("All (${publicMedia.size})") }
+                        )
+                        FilterChip(
+                            selected = filter == MediaFilter.PHOTOS,
+                            onClick = { filter = MediaFilter.PHOTOS },
+                            label = { Text(stringResource(R.string.all_photos)) }
+                        )
+                        FilterChip(
+                            selected = filter == MediaFilter.VIDEOS,
+                            onClick = { filter = MediaFilter.VIDEOS },
+                            label = { Text(stringResource(R.string.all_videos)) }
+                        )
+                    }
+
+                    if (filtered.isEmpty()) {
+                        EmptyState(
+                            title = stringResource(R.string.no_media_title),
+                            subtitle = stringResource(R.string.no_media_subtitle)
+                        )
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            contentPadding = PaddingValues(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(filtered, key = { it.id }) { item ->
+                                val isSel = item.id in selectedIds
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .then(
+                                            if (isSel) {
+                                                Modifier.border(
+                                                    2.dp,
+                                                    MaterialTheme.colorScheme.primary,
+                                                    RoundedCornerShape(8.dp)
+                                                )
+                                            } else Modifier
+                                        )
+                                        .clickable { onToggleId(item.id) }
+                                ) {
+                                    AsyncImage(
+                                        model = item.uri,
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (item.isVideo) {
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(4.dp)
+                                        ) {
+                                            Text(
+                                                text = item.duration.formatDuration(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    if (isSel) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VaultPagerViewerDialog(
+    items: List<VaultMediaEntity>,
+    initialItem: VaultMediaEntity,
+    fullPreviewFiles: Map<Long, File>,
+    previewFiles: Map<Long, File>,
+    previewErrors: Map<Long, String>,
+    decryptingItemIds: Set<Long>,
+    globalProcessingMessage: String?,
+    canStreamDirectly: (VaultMediaEntity) -> Boolean,
+    onOpenStreamReader: (VaultMediaEntity) -> VaultRandomAccessReader?,
+    onRequestDecrypt: (VaultMediaEntity, Boolean) -> Unit,
+    onRestore: (VaultMediaEntity) -> Unit,
+    onRequestDelete: (VaultMediaEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (items.isEmpty()) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+
+    val initialIndex = remember(initialItem.id) {
+        items.indexOfFirst { it.id == initialItem.id }
+            .coerceAtLeast(0)
+            .coerceAtMost(items.lastIndex)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex,
+        pageCount = { items.size }
+    )
+    var isCurrentZoomed by remember { mutableStateOf(false) }
+    var chromeVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(pagerState.currentPage, items.size) {
+        isCurrentZoomed = false
+        if (items.isNotEmpty() && pagerState.currentPage >= items.size) {
+            pagerState.scrollToPage(items.lastIndex)
+        }
+    }
+
+    val safeIndex = pagerState.currentPage.coerceIn(0, items.lastIndex)
+    val currentItem = items[safeIndex]
+    val canStreamCurrent = remember(currentItem.id, currentItem.encryptedFileName) {
+        canStreamDirectly(currentItem)
+    }
+    LaunchedEffect(currentItem.id, canStreamCurrent) {
+        if (!canStreamCurrent) {
+            onRequestDecrypt(currentItem, false)
+        }
+    }
+
+    val currentDecryptedFile = fullPreviewFiles[currentItem.id]
+    val currentPreviewError = previewErrors[currentItem.id]
+    val isCurrentDecrypting = if (canStreamCurrent) {
+        globalProcessingMessage != null
+    } else {
+        currentPreviewError == null &&
+            (currentDecryptedFile == null ||
+                currentItem.id in decryptingItemIds ||
+                globalProcessingMessage != null)
+    }
+    val showChrome = chromeVisible || isCurrentDecrypting || currentPreviewError != null
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                key = { index -> items[index].id },
+                userScrollEnabled = !isCurrentZoomed,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val pageItem = items.getOrNull(page) ?: return@HorizontalPager
+                val isActivePage = page == pagerState.currentPage
+                val canStreamPage = remember(pageItem.id, pageItem.encryptedFileName) {
+                    canStreamDirectly(pageItem)
+                }
+                val decryptedFile = fullPreviewFiles[pageItem.id]
+                val thumbnailFile = previewFiles[pageItem.id]
+                val previewError = previewErrors[pageItem.id]
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (canStreamPage && pageItem.isVideo) {
+                        VideoPlayerView(
+                            uri = Uri.parse("vault://stream/${pageItem.id}/${Uri.encode(pageItem.displayName)}"),
+                            mediaId = pageItem.id,
+                            isActivePage = isActivePage,
+                            startMuted = false,
+                            resumePositionMs = 0L,
+                            onSavePosition = {},
+                            onOpenExternal = {},
+                            onRequestPip = {},
+                            controlsVisible = chromeVisible,
+                            onToggleControls = { chromeVisible = !chromeVisible },
+                            vaultReaderProvider = { onOpenStreamReader(pageItem) }
+                        )
+                    } else if (decryptedFile != null) {
+                        if (pageItem.isVideo) {
+                            VideoPlayerView(
+                                uri = Uri.fromFile(decryptedFile),
+                                mediaId = pageItem.id,
+                                isActivePage = isActivePage,
+                                startMuted = false,
+                                resumePositionMs = 0L,
+                                onSavePosition = {},
+                                onOpenExternal = {},
+                                onRequestPip = {},
+                                controlsVisible = chromeVisible,
+                                onToggleControls = { chromeVisible = !chromeVisible }
+                            )
+                        } else {
+                            ZoomableVaultImagePage(
+                                file = decryptedFile,
+                                contentDescription = pageItem.displayName,
+                                itemId = pageItem.id,
+                                onZoomChanged = { zoomed ->
+                                    if (isActivePage) isCurrentZoomed = zoomed
+                                },
+                                onSingleTap = { chromeVisible = !chromeVisible }
+                            )
+                        }
+                    } else {
+                        if (thumbnailFile != null && !pageItem.isVideo) {
+                            AsyncImage(
+                                model = thumbnailFile,
+                                contentDescription = pageItem.displayName,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp)
+                        ) {
+                            if (previewError != null) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFFD54F),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = previewError,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textAlign = TextAlign.Center
+                                )
+                                FilledTonalButton(onClick = { onRequestDecrypt(pageItem, true) }) {
+                                    Text(stringResource(R.string.retry))
+                                }
+                            } else {
+                                CircularProgressIndicator(color = Color.White)
+                                Text(
+                                    text = stringResource(R.string.loading),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showChrome) {
+                // Top Bar with position indicator
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.close),
+                            tint = Color.White
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = currentItem.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${safeIndex + 1} / ${items.size} • ${currentItem.sizeBytes.formatFileSize()} • ${currentItem.mimeType}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Bottom Actions (Restore is strictly blocked during active decryption)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isCurrentDecrypting || (!canStreamCurrent && currentDecryptedFile == null)) {
+                        Text(
+                            text = stringResource(R.string.wait_decrypt_before_restore),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFFFD54F),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = { onRestore(currentItem) },
+                            enabled = !isCurrentDecrypting && (canStreamCurrent || currentDecryptedFile != null),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = Color.White,
+                                disabledContentColor = Color.White.copy(alpha = 0.38f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.export_from_vault))
+                        }
+                        Button(
+                            onClick = { onRequestDelete(currentItem) },
+                            enabled = !isCurrentDecrypting,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.delete_permanently))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomableVaultImagePage(
+    file: File,
+    contentDescription: String,
+    itemId: Long,
+    onZoomChanged: (Boolean) -> Unit,
+    onSingleTap: () -> Unit
+) {
+    var scale by remember(itemId) { mutableFloatStateOf(1f) }
+    var offset by remember(itemId) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(scale) {
+        onZoomChanged(scale > 1.05f)
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(itemId) {
+                detectTapGestures(
+                    onTap = { onSingleTap() },
+                    onDoubleTap = {
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                        }
+                    }
+                )
+            }
+            .pointerInput(itemId) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        if (pressedCount > 1 || zoomChange != 1f) {
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            scale = newScale
+                            offset = if (newScale > 1.05f) {
+                                Offset(
+                                    x = (offset.x + panChange.x).coerceIn(-800f * newScale, 800f * newScale),
+                                    y = (offset.y + panChange.y).coerceIn(-800f * newScale, 800f * newScale)
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } else if (scale > 1.05f && panChange != Offset.Zero) {
+                            offset = Offset(
+                                x = (offset.x + panChange.x).coerceIn(-800f * scale, 800f * scale),
+                                y = (offset.y + panChange.y).coerceIn(-800f * scale, 800f * scale)
+                            )
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            }
+    ) {
+        AsyncImage(
+            model = file,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offset.x,
+                    translationY = offset.y
+                )
+        )
+    }
+}
+
+@Composable
+private fun VaultPermanentDeleteDialog(
+    count: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text(stringResource(R.string.permanent_delete_warning_title)) },
+        text = { Text(stringResource(R.string.vault_permanent_delete_warning, count)) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
+            ) {
+                Text(stringResource(R.string.delete_permanently))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun RecoveryCodeDialog(
+    code: String,
+    onDone: () -> Unit
+) {
+    val context = LocalContext.current
+    val extended = LocalNizhalColors.current
+    val scope = rememberCoroutineScope()
+    val captureLayer = rememberGraphicsLayer()
+    var isSavingScreenshot by remember { mutableStateOf(false) }
+    var screenshotStatus by remember { mutableStateOf<String?>(null) }
+
+    // Ensure screenshots remain permitted while viewing this dialog
+    SecureScreenEffect(allowScreenshot = true)
+
+    val savedMsg = stringResource(R.string.recovery_screenshot_saved)
+    val failedMsg = stringResource(R.string.recovery_screenshot_failed)
+
+    AlertDialog(
+        onDismissRequest = onDone,
+        containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(stringResource(R.string.recovery_code)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawWithContent {
+                            captureLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(captureLayer)
+                        }
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Text(
+                            text = "Nizhal • ${stringResource(R.string.recovery_code)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = stringResource(R.string.vault_recovery_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = screenshotStatus ?: stringResource(R.string.recovery_screenshot_allowed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            FilledTonalButton(
+                enabled = !isSavingScreenshot,
+                onClick = {
+                    isSavingScreenshot = true
+                    scope.launch {
+                        val layerBitmap = runCatching { captureLayer.toImageBitmap().asAndroidBitmap() }.getOrNull()
+                        val bitmapToSave = layerBitmap ?: renderFallbackRecoveryBitmap(code)
+                        val saved = saveRecoveryBitmapToPictures(context, bitmapToSave)
+                        if (saved) {
+                            screenshotStatus = savedMsg
+                            Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
+                        } else {
+                            screenshotStatus = failedMsg
+                            Toast.makeText(context, failedMsg, Toast.LENGTH_SHORT).show()
+                        }
+                        isSavingScreenshot = false
+                    }
+                }
+            ) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.save_screenshot))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDone) { Text(stringResource(R.string.done)) }
+        }
+    )
+}
+
+private fun renderFallbackRecoveryBitmap(code: String): Bitmap {
+    val bmp = Bitmap.createBitmap(960, 480, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF333333.toInt()
+        textSize = 36f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF6750A4.toInt()
+        textSize = 56f
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.MONOSPACE
+    }
+    val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF555555.toInt()
+        textSize = 26f
+        textAlign = Paint.Align.CENTER
+    }
+    canvas.drawText("Nizhal Private Vault Recovery Code", 480f, 120f, titlePaint)
+    canvas.drawText(code, 480f, 240f, codePaint)
+    canvas.drawText("Keep this code offline in a safe place.", 480f, 340f, notePaint)
+    return bmp
+}
+
+private suspend fun saveRecoveryBitmapToPictures(
+    context: android.content.Context,
+    bitmap: Bitmap
+): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "nizhal_recovery_$stamp.png"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Nizhal")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: error("MediaStore insert failed")
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("Bitmap compression failed")
+            } ?: error("Unable to open MediaStore output stream")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Nizhal")
+            dir.mkdirs()
+            val target = File(dir, fileName)
+            FileOutputStream(target).use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("Bitmap compression failed")
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf("image/png"), null)
+        }
+        true
+    }.getOrDefault(false)
+}
+
+private enum class IdentityVerifyMode {
+    PIN,
+    RECOVERY_CODE,
+    SECURITY_QUESTIONS
+}
+
+@Composable
+private fun IdentityVerificationBlock(
+    promptMessage: String,
+    hasSecurityQuestions: Boolean,
+    securityQuestions: Pair<String, String>?,
+    onVerified: () -> Unit,
+    onCheckPin: (String) -> Boolean,
+    onCheckRecoveryCode: (String) -> Boolean,
+    onCheckSecurityAnswers: (String, String) -> Boolean,
+    confirmLabel: String,
+    isDestructiveConfirm: Boolean = false,
+    onDismiss: () -> Unit
+) {
+    var mode by remember { mutableStateOf(IdentityVerifyMode.PIN) }
+    var currentPin by remember { mutableStateOf("") }
+    var recoveryCode by remember { mutableStateOf("") }
+    var answer1 by remember { mutableStateOf("") }
+    var answer2 by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(text = promptMessage, style = MaterialTheme.typography.bodySmall)
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.horizontalScroll(rememberScrollState())
+        ) {
+            FilterChip(
+                selected = mode == IdentityVerifyMode.PIN,
+                onClick = { mode = IdentityVerifyMode.PIN; errorMsg = null },
+                label = { Text(stringResource(R.string.verify_with_pin)) }
+            )
+            FilterChip(
+                selected = mode == IdentityVerifyMode.RECOVERY_CODE,
+                onClick = { mode = IdentityVerifyMode.RECOVERY_CODE; errorMsg = null },
+                label = { Text(stringResource(R.string.verify_with_recovery)) }
+            )
+            if (hasSecurityQuestions && securityQuestions != null) {
+                FilterChip(
+                    selected = mode == IdentityVerifyMode.SECURITY_QUESTIONS,
+                    onClick = { mode = IdentityVerifyMode.SECURITY_QUESTIONS; errorMsg = null },
+                    label = { Text(stringResource(R.string.verify_with_questions)) }
+                )
+            }
+        }
+
+        when (mode) {
+            IdentityVerifyMode.PIN -> {
+                OutlinedTextField(
+                    value = currentPin,
+                    onValueChange = {
+                        currentPin = it.filter(Char::isDigit).take(8)
+                        errorMsg = null
+                    },
+                    label = { Text(stringResource(R.string.enter_current_pin)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            IdentityVerifyMode.RECOVERY_CODE -> {
+                OutlinedTextField(
+                    value = recoveryCode,
+                    onValueChange = {
+                        recoveryCode = it
+                        errorMsg = null
+                    },
+                    label = { Text(stringResource(R.string.recovery_code)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            IdentityVerifyMode.SECURITY_QUESTIONS -> {
+                Text(
+                    text = securityQuestions?.first ?: stringResource(R.string.security_question_1),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = answer1,
+                    onValueChange = { answer1 = it; errorMsg = null },
+                    label = { Text(stringResource(R.string.security_answer_1)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = securityQuestions?.second ?: stringResource(R.string.security_question_2),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = answer2,
+                    onValueChange = { answer2 = it; errorMsg = null },
+                    label = { Text(stringResource(R.string.security_answer_2)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        errorMsg?.let { err ->
+            Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        val inputReady = when (mode) {
+            IdentityVerifyMode.PIN -> currentPin.length >= 4
+            IdentityVerifyMode.RECOVERY_CODE -> recoveryCode.isNotBlank()
+            IdentityVerifyMode.SECURITY_QUESTIONS -> answer1.isNotBlank() && answer2.isNotBlank()
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.End,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+            TextButton(
+                enabled = inputReady,
+                onClick = {
+                    val ok = when (mode) {
+                        IdentityVerifyMode.PIN -> onCheckPin(currentPin)
+                        IdentityVerifyMode.RECOVERY_CODE -> onCheckRecoveryCode(recoveryCode)
+                        IdentityVerifyMode.SECURITY_QUESTIONS -> onCheckSecurityAnswers(answer1, answer2)
+                    }
+                    if (ok) {
+                        onVerified()
+                    } else {
+                        errorMsg = when (mode) {
+                            IdentityVerifyMode.PIN -> "Current PIN is incorrect"
+                            IdentityVerifyMode.RECOVERY_CODE -> "Invalid recovery code"
+                            IdentityVerifyMode.SECURITY_QUESTIONS -> "Security answers do not match"
+                        }
+                    }
+                }
+            ) {
+                Text(
+                    text = confirmLabel,
+                    color = if (isDestructiveConfirm) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinSetupDialog(
+    title: String,
+    subtitle: String? = null,
+    requireCurrentPin: Boolean,
+    hasSecurityQuestions: Boolean = false,
+    securityQuestions: Pair<String, String>? = null,
+    onCheckCurrentPin: (String) -> Boolean,
+    onCheckRecoveryCode: (String) -> Boolean = { false },
+    onCheckSecurityAnswers: (String, String) -> Boolean = { _, _ -> false },
+    onPinConfirmed: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val extended = LocalNizhalColors.current
+    var currentPinVerified by remember { mutableStateOf(!requireCurrentPin) }
+
+    var pinLengthChoice by remember { mutableIntStateOf(4) }
+    var pin1 by remember { mutableStateOf("") }
+    var pin2 by remember { mutableStateOf("") }
+
+    val exactLenOk = pin1.length == pinLengthChoice && (pin1.length == 4 || pin1.length == 6)
+    val matchOk = pin1 == pin2
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!currentPinVerified) {
+                    IdentityVerificationBlock(
+                        promptMessage = subtitle ?: stringResource(R.string.verify_current_pin_to_change),
+                        hasSecurityQuestions = hasSecurityQuestions,
+                        securityQuestions = securityQuestions,
+                        onVerified = { currentPinVerified = true },
+                        onCheckPin = onCheckCurrentPin,
+                        onCheckRecoveryCode = onCheckRecoveryCode,
+                        onCheckSecurityAnswers = onCheckSecurityAnswers,
+                        confirmLabel = stringResource(R.string.confirm),
+                        onDismiss = onDismiss
+                    )
+                } else {
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        text = stringResource(R.string.pin_length_label),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(4, 6).forEach { len ->
+                            FilterChip(
+                                selected = pinLengthChoice == len,
+                                onClick = {
+                                    pinLengthChoice = len
+                                    pin1 = pin1.take(len)
+                                    pin2 = pin2.take(len)
+                                },
+                                label = { Text(stringResource(R.string.pin_digits_option, len)) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = pin1,
+                        onValueChange = { pin1 = it.filter(Char::isDigit).take(pinLengthChoice) },
+                        label = { Text(stringResource(R.string.enter_pin)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pin2,
+                        onValueChange = { pin2 = it.filter(Char::isDigit).take(pinLengthChoice) },
+                        label = { Text(stringResource(R.string.confirm_pin)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val helperMsg = when {
+                        pin1.isNotEmpty() && !exactLenOk -> stringResource(R.string.pin_rule_4_or_6) + " ($pinLengthChoice)"
+                        pin2.isNotEmpty() && !matchOk -> stringResource(R.string.pin_mismatch)
+                        else -> stringResource(R.string.pin_rule_4_or_6)
+                    }
+                    Text(
+                        text = helperMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if ((pin1.isNotEmpty() && !exactLenOk) || (pin2.isNotEmpty() && !matchOk)) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (currentPinVerified) {
+                TextButton(
+                    enabled = exactLenOk && matchOk,
+                    onClick = { onPinConfirmed(pin1) }
+                ) { Text(stringResource(R.string.save)) }
+            }
+        },
+        dismissButton = {
+            if (currentPinVerified) {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            }
+        }
+    )
+}
+
+@Composable
+fun PrivacySecuritySettingsCard(
+    onOpenVault: () -> Unit,
+    viewModel: PrivacyViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val extended = LocalNizhalColors.current
+    var showPinDialog by remember { mutableStateOf(false) }
+    var showDisableConfirmDialog by remember { mutableStateOf(false) }
+
+    var showSecurityQuestionsDialog by remember { mutableStateOf(false) }
+    var sqPinVerified by remember { mutableStateOf(false) }
+    var q1Input by remember { mutableStateOf("What is your first pet's name?") }
+    var a1Input by remember { mutableStateOf("") }
+    var q2Input by remember { mutableStateOf("What city were you born in?") }
+    var a2Input by remember { mutableStateOf("") }
+
+    uiState.generatedRecoveryCode?.let { code ->
+        RecoveryCodeDialog(code = code, onDone = viewModel::clearRecoveryBanner)
+    }
+
+    if (showPinDialog) {
+        PinSetupDialog(
+            title = stringResource(if (uiState.hasPinConfigured) R.string.change_pin else R.string.set_pin),
+            requireCurrentPin = uiState.hasPinConfigured,
+            hasSecurityQuestions = uiState.hasSecurityQuestions,
+            securityQuestions = uiState.securityQuestions,
+            onCheckCurrentPin = viewModel::checkCurrentPin,
+            onCheckRecoveryCode = viewModel::checkRecoveryCodeOnly,
+            onCheckSecurityAnswers = viewModel::checkSecurityAnswersOnly,
+            onPinConfirmed = { newPin ->
+                viewModel.setPin(newPin, enableAppLock = uiState.preferences.appLockEnabled)
+                showPinDialog = false
+            },
+            onDismiss = { showPinDialog = false }
+        )
+    }
+
+    if (showDisableConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisableConfirmDialog = false },
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.disable_pin)) },
+            text = {
+                var verifiedPin by remember { mutableStateOf<String?>(null) }
+                var verifiedCode by remember { mutableStateOf<String?>(null) }
+                var verifiedAnswers by remember { mutableStateOf<Pair<String, String>?>(null) }
+                IdentityVerificationBlock(
+                    promptMessage = stringResource(R.string.verify_current_pin_to_disable),
+                    hasSecurityQuestions = uiState.hasSecurityQuestions,
+                    securityQuestions = uiState.securityQuestions,
+                    onVerified = {
+                        viewModel.disableAllLocks(
+                            currentPin = verifiedPin,
+                            recoveryCode = verifiedCode,
+                            securityAnswers = verifiedAnswers
+                        )
+                        showDisableConfirmDialog = false
+                    },
+                    onCheckPin = { pin ->
+                        verifiedPin = pin
+                        verifiedCode = null
+                        verifiedAnswers = null
+                        viewModel.checkCurrentPin(pin)
+                    },
+                    onCheckRecoveryCode = { code ->
+                        verifiedCode = code
+                        verifiedPin = null
+                        verifiedAnswers = null
+                        viewModel.checkRecoveryCodeOnly(code)
+                    },
+                    onCheckSecurityAnswers = { a1, a2 ->
+                        verifiedAnswers = a1 to a2
+                        verifiedPin = null
+                        verifiedCode = null
+                        viewModel.checkSecurityAnswersOnly(a1, a2)
+                    },
+                    confirmLabel = stringResource(R.string.disable_pin),
+                    isDestructiveConfirm = true,
+                    onDismiss = { showDisableConfirmDialog = false }
+                )
+            },
+            confirmButton = {},
+            dismissButton = {}
+        )
+    }
+
+    if (showSecurityQuestionsDialog) {
+        val needVerify = uiState.hasPinConfigured && !sqPinVerified
+        AlertDialog(
+            onDismissRequest = { showSecurityQuestionsDialog = false },
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.security_questions)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (needVerify) {
+                        IdentityVerificationBlock(
+                            promptMessage = stringResource(R.string.verify_current_pin_to_change),
+                            hasSecurityQuestions = uiState.hasSecurityQuestions,
+                            securityQuestions = uiState.securityQuestions,
+                            onVerified = {
+                                sqPinVerified = true
+                                uiState.securityQuestions?.let {
+                                    q1Input = it.first
+                                    q2Input = it.second
+                                }
+                            },
+                            onCheckPin = viewModel::checkCurrentPin,
+                            onCheckRecoveryCode = viewModel::checkRecoveryCodeOnly,
+                            onCheckSecurityAnswers = viewModel::checkSecurityAnswersOnly,
+                            confirmLabel = stringResource(R.string.confirm),
+                            onDismiss = { showSecurityQuestionsDialog = false }
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = q1Input,
+                            onValueChange = { q1Input = it },
+                            label = { Text(stringResource(R.string.security_question_1)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = a1Input,
+                            onValueChange = { a1Input = it },
+                            label = { Text(stringResource(R.string.security_answer_1)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = q2Input,
+                            onValueChange = { q2Input = it },
+                            label = { Text(stringResource(R.string.security_question_2)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = a2Input,
+                            onValueChange = { a2Input = it },
+                            label = { Text(stringResource(R.string.security_answer_2)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (!needVerify) {
+                    TextButton(
+                        enabled = q1Input.isNotBlank() && a1Input.isNotBlank() && q2Input.isNotBlank() && a2Input.isNotBlank(),
+                        onClick = {
+                            if (viewModel.saveSecurityQuestions(q1Input, a1Input, q2Input, a2Input)) {
+                                a1Input = ""
+                                a2Input = ""
+                                showSecurityQuestionsDialog = false
+                            }
+                        }
+                    ) { Text(stringResource(R.string.save)) }
+                }
+            },
+            dismissButton = {
+                if (!needVerify) {
+                    TextButton(onClick = { showSecurityQuestionsDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            }
+        )
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = stringResource(R.string.privacy_and_security),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            // Private Folder PIN management
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.private_folder_lock), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = if (uiState.hasPinConfigured) {
+                            "${stringResource(R.string.pin_digits_option, uiState.configuredPinLength)} configured"
+                        } else {
+                            stringResource(R.string.private_folder_lock_subtitle)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(onClick = { showPinDialog = true }) {
+                    Text(stringResource(if (uiState.hasPinConfigured) R.string.change_pin else R.string.set_pin))
+                }
+                if (uiState.hasPinConfigured) {
+                    TextButton(onClick = {
+                        showDisableConfirmDialog = true
+                    }) {
+                        Text(stringResource(R.string.disable_pin), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            // Optional Whole-App Lock toggle (disabled by default so Private Folder stays independently protected)
+            if (uiState.hasPinConfigured) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.lock_entire_app), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(R.string.lock_entire_app_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uiState.preferences.appLockEnabled,
+                        onCheckedChange = viewModel::toggleAppLock
+                    )
+                }
+
+                // Private Folder Auto-Lock interval selector
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.vault_auto_lock_title),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        val options = listOf(
+                            0 to stringResource(R.string.immediately),
+                            15 to stringResource(R.string.after_seconds, 15),
+                            30 to stringResource(R.string.after_seconds, 30),
+                            60 to stringResource(R.string.after_minute),
+                            300 to stringResource(R.string.after_minutes, 5)
+                        )
+                        options.forEach { (secs, label) ->
+                            FilterChip(
+                                selected = uiState.preferences.vaultAutoLockSeconds == secs,
+                                onClick = { viewModel.setVaultAutoLockSeconds(secs) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+
+                // Backup Security Questions
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.security_questions), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = if (uiState.hasSecurityQuestions) {
+                                stringResource(R.string.security_questions_saved)
+                            } else {
+                                stringResource(R.string.security_questions_subtitle)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = {
+                        sqPinVerified = !uiState.hasPinConfigured
+                        uiState.securityQuestions?.let {
+                            q1Input = it.first
+                            q2Input = it.second
+                        }
+                        showSecurityQuestionsDialog = true
+                    }) {
+                        Text(if (uiState.hasSecurityQuestions) "Update" else "Set")
+                    }
+                }
+            }
+
+            if (uiState.isBiometricAvailable && uiState.hasPinConfigured) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.biometric_auth), modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = uiState.preferences.biometricEnabled,
+                        onCheckedChange = viewModel::toggleBiometric
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.remove_exif_gps), modifier = Modifier.weight(1f))
+                Switch(
+                    checked = uiState.preferences.removeExifGpsByDefault,
+                    onCheckedChange = viewModel::toggleStripGpsByDefault
+                )
+            }
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val context = LocalContext.current
+                val allFilesGranted = remember(uiState) {
+                    runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.all_files_permission_title), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = if (allFilesGranted) {
+                                stringResource(R.string.all_files_access_granted)
+                            } else {
+                                stringResource(R.string.all_files_permission_message)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!allFilesGranted) {
+                        TextButton(
+                            onClick = {
+                                val intent = android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(intent) }.onFailure {
+                                    context.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(stringResource(R.string.grant_access))
+                        }
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.show_vault_tab), modifier = Modifier.weight(1f))
+                Switch(
+                    checked = uiState.preferences.showVaultTab,
+                    onCheckedChange = viewModel::toggleShowVaultInNav
+                )
+            }
+
+            FilledTonalButton(onClick = onOpenVault, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Security, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.private_vault))
+            }
+
+            VaultStorageWarningBanner()
+
+            Text(
+                text = stringResource(R.string.hide_vs_encrypt_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = stringResource(R.string.vault_recovery_notice),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

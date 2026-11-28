@@ -1,0 +1,322 @@
+package com.nizhal.gallery.feature.albums
+
+import android.content.IntentSender
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nizhal.gallery.core.common.AlbumSortOrder
+import com.nizhal.gallery.core.database.entity.ExcludedFolderEntity
+import com.nizhal.gallery.core.datastore.UserPreferences
+import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.model.Album
+import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
+import com.nizhal.gallery.core.media.repository.HIDDEN_FILES_ALBUM_ID
+import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.media.repository.MoveOutcome
+import com.nizhal.gallery.core.security.VaultManager
+import com.nizhal.gallery.core.security.VaultSourceDescriptor
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class AlbumsUiState(
+    val isLoading: Boolean = true,
+    val albums: List<Album> = emptyList(),
+    val hiddenFilesAlbum: Album? = null,
+    val excludedFolders: List<ExcludedFolderEntity> = emptyList(),
+    val searchQuery: String = "",
+    val preferences: UserPreferences = UserPreferences(),
+    val processingMessage: String? = null
+)
+
+sealed interface AlbumsEvent {
+    data class ShowMessage(val message: String) : AlbumsEvent
+    data class LaunchIntentSender(val intentSender: IntentSender) : AlbumsEvent
+}
+
+@HiltViewModel
+class AlbumsViewModel @Inject constructor(
+    private val mediaRepository: MediaRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val vaultManager: VaultManager
+) : ViewModel() {
+
+    private val searchQuery = MutableStateFlow("")
+    private val processingMessage = MutableStateFlow<String?>(null)
+    private val _events = MutableSharedFlow<AlbumsEvent>()
+    val events = _events.asSharedFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val albumsFlow = preferencesRepository.userPreferences.flatMapLatest { prefs ->
+        mediaRepository.getAlbums(
+            sortOrder = prefs.albumSortOrder,
+            includeHidden = prefs.showHiddenAlbums
+        )
+    }
+
+    private val hiddenMediaFlow = mediaRepository.getMediaByAlbum(
+        albumId = HIDDEN_FILES_ALBUM_ID,
+        includeHidden = true
+    )
+
+    val uiState: StateFlow<AlbumsUiState> = combine(
+        albumsFlow,
+        hiddenMediaFlow,
+        mediaRepository.getExcludedFolders(),
+        preferencesRepository.userPreferences,
+        combine(searchQuery, processingMessage) { q, msg -> q to msg }
+    ) { albums, hiddenItems, excluded, prefs, queryPair ->
+        val query = queryPair.first
+        val procMsg = queryPair.second
+        val q = query.trim().lowercase()
+        val filtered = if (q.isEmpty()) albums else albums.filter {
+            it.name.lowercase().contains(q)
+        }
+        val hiddenAlbum = if (hiddenItems.isNotEmpty() && (q.isEmpty() || "hidden files".contains(q))) {
+            Album(
+                id = HIDDEN_FILES_ALBUM_ID,
+                name = "Hidden Files",
+                coverUri = hiddenItems.firstOrNull()?.uri,
+                mediaCount = hiddenItems.size,
+                photoCount = hiddenItems.count { it.isImage },
+                videoCount = hiddenItems.count { it.isVideo },
+                totalSizeBytes = hiddenItems.sumOf { it.size },
+                lastModified = hiddenItems.maxOfOrNull { it.effectiveTimestampMillis } ?: 0L,
+                isHidden = true
+            )
+        } else {
+            null
+        }
+        AlbumsUiState(
+            isLoading = false,
+            albums = filtered,
+            hiddenFilesAlbum = hiddenAlbum,
+            excludedFolders = excluded,
+            searchQuery = query,
+            preferences = prefs,
+            processingMessage = procMsg
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AlbumsUiState()
+    )
+
+    fun observeAlbumMedia(albumId: String): Flow<List<MediaItem>> =
+        mediaRepository.getMediaByAlbum(albumId = albumId, includeHidden = true)
+
+    fun observeAlbum(albumId: String): Flow<Album?> =
+        mediaRepository.getAlbumById(albumId)
+
+    fun updateSearchQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun setAlbumSortOrder(order: AlbumSortOrder) {
+        viewModelScope.launch {
+            preferencesRepository.updateAlbumSortOrder(order)
+        }
+    }
+
+    fun toggleShowHiddenAlbums() {
+        viewModelScope.launch {
+            preferencesRepository.updateShowHiddenAlbums(!uiState.value.preferences.showHiddenAlbums)
+        }
+    }
+
+    fun createCustomAlbum(name: String, parentAlbumId: Long? = null) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            mediaRepository.createCustomAlbum(name, parentAlbumId)
+            _events.emit(AlbumsEvent.ShowMessage("Album \"$name\" created"))
+        }
+    }
+
+    fun renameCustomAlbum(album: Album, newName: String) {
+        val id = album.customAlbumId ?: return
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            mediaRepository.renameCustomAlbum(id, newName)
+        }
+    }
+
+    fun deleteCustomAlbum(album: Album) {
+        val id = album.customAlbumId ?: return
+        viewModelScope.launch {
+            mediaRepository.deleteCustomAlbum(id)
+        }
+    }
+
+    fun togglePinAlbum(album: Album) {
+        viewModelScope.launch {
+            mediaRepository.setAlbumPinned(album, !album.isPinned)
+        }
+    }
+
+    fun toggleHideAlbum(album: Album) {
+        viewModelScope.launch {
+            mediaRepository.setAlbumHidden(album, !album.isHidden)
+        }
+    }
+
+    fun setAlbumCover(album: Album, coverUri: String?) {
+        viewModelScope.launch {
+            mediaRepository.setAlbumCover(album, coverUri)
+        }
+    }
+
+    fun excludeFolder(album: Album) {
+        if (album.folderPath.isBlank()) return
+        viewModelScope.launch {
+            mediaRepository.excludeFolder(album.folderPath, album.bucketId)
+        }
+    }
+
+    fun restoreExcludedFolder(path: String) {
+        viewModelScope.launch {
+            mediaRepository.includeFolder(path)
+        }
+    }
+
+    fun addMediaToCustomAlbum(customAlbumId: Long, items: List<MediaItem>) {
+        viewModelScope.launch {
+            mediaRepository.addMediaToCustomAlbum(customAlbumId, items)
+            _events.emit(AlbumsEvent.ShowMessage("Added ${items.size} item(s) to album"))
+        }
+    }
+
+    fun copyMediaToFolder(items: List<MediaItem>, folderName: String) {
+        viewModelScope.launch {
+            val res = mediaRepository.copyMediaToFolder(items, folderName)
+            res.onSuccess { count ->
+                _events.emit(AlbumsEvent.ShowMessage("Copied $count item(s) to $folderName"))
+            }.onFailure { err ->
+                _events.emit(AlbumsEvent.ShowMessage(err.message ?: "Copy failed"))
+            }
+        }
+    }
+
+    fun moveMediaToFolder(items: List<MediaItem>, folderName: String) {
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.moveMediaToFolder(items, folderName)) {
+                is MoveOutcome.Completed -> {
+                    _events.emit(AlbumsEvent.ShowMessage("Moved ${outcome.movedCount} item(s)"))
+                }
+                is MoveOutcome.CopiedPendingSourceDelete -> {
+                    val sender = outcome.deleteIntentSender
+                    if (sender != null) {
+                        _events.emit(AlbumsEvent.LaunchIntentSender(sender))
+                    } else {
+                        _events.emit(AlbumsEvent.ShowMessage("Copied ${outcome.copiedCount} item(s)"))
+                    }
+                }
+                is MoveOutcome.Failed -> {
+                    _events.emit(AlbumsEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
+
+    fun deleteMediaFromAlbum(items: List<MediaItem>, moveToTrash: Boolean = true) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            when (
+                val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(
+                    items = items,
+                    moveToTrash = moveToTrash
+                )
+            ) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(AlbumsEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    val msg = if (moveToTrash) {
+                        "Moved ${outcome.deletedCount} item(s) to Recycle Bin"
+                    } else {
+                        "Permanently deleted ${outcome.deletedCount} item(s)"
+                    }
+                    _events.emit(AlbumsEvent.ShowMessage(msg))
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(AlbumsEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
+
+    fun unhideMedia(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            mediaRepository.setMediaHidden(items, false)
+            _events.emit(AlbumsEvent.ShowMessage("Unhid ${items.size} item(s)"))
+        }
+    }
+
+    fun moveMediaToVault(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            processingMessage.value = "Encrypting ${items.size} file(s), please wait…"
+            val descriptors = items.map { item ->
+                VaultSourceDescriptor(
+                    sourceUri = item.uri,
+                    originalMediaId = item.id,
+                    originalPath = item.path,
+                    displayName = item.name,
+                    mimeType = item.mimeType,
+                    sizeBytes = item.size,
+                    isVideo = item.isVideo
+                )
+            }
+            val succeededIds = vaultManager.encryptBatch(descriptors, maxConcurrency = 2).toSet()
+            val encryptedItems = items.filter { it.id in succeededIds }
+            processingMessage.value = null
+
+            if (encryptedItems.isEmpty()) {
+                _events.emit(AlbumsEvent.ShowMessage("Failed to encrypt selected file(s)"))
+                return@launch
+            }
+
+            when (
+                val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(
+                    items = encryptedItems,
+                    moveToTrash = false
+                )
+            ) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(
+                        AlbumsEvent.ShowMessage("Encrypted ${encryptedItems.size} item(s). Confirm removing public copy.")
+                    )
+                    _events.emit(AlbumsEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    mediaRepository.refreshMedia()
+                    _events.emit(AlbumsEvent.ShowMessage("Moved ${encryptedItems.size} item(s) to Private Vault"))
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(AlbumsEvent.ShowMessage("Encrypted in Vault (public copies kept)"))
+                }
+            }
+        }
+    }
+
+    fun removeFromCustomAlbum(albumId: String, items: List<MediaItem>) {
+        val customId = albumId.removePrefix("custom_").toLongOrNull() ?: return
+        viewModelScope.launch {
+            items.forEach { mediaRepository.removeMediaFromCustomAlbum(customId, it.id) }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { mediaRepository.refreshMedia() }
+    }
+}

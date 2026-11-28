@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">நிழல்</string>
+    <string name="app_tagline">அழகான ஊடகம். முழு கட்டுப்பாடு. முழுமையான தனியுரிமை.</string>
+
+    <!-- Navigation -->
+    <string name="nav_photos">புகைப்படங்கள்</string>
+    <string name="nav_albums">ஆல்பங்கள்</string>
+    <string name="nav_search">தேடு</string>
+    <string name="nav_settings">அமைப்புகள்</string>
+
+    <!-- Home -->
+    <string name="all_photos">அனைத்து புகைப்படங்கள்</string>
+    <string name="all_videos">அனைத்து காணொளிகள்</string>
+    <string name="all_media">அனைத்து ஊடகங்கள்</string>
+    <string name="favorites">பிடித்தவை</string>
+    <string name="recently_added">சமீபத்தில் சேர்க்கப்பட்டவை</string>
+    <string name="recently_viewed">பார்த்தவை</string>
+    <string name="select_all">அனைத்தையும் தேர்ந்தெடு</string>
+    <string name="deselect_all">தேர்வை நீக்கு</string>
+    <string name="items_selected">%d தேர்ந்தெடுக்கப்பட்டன</string>
+
+    <!-- Albums -->
+    <string name="albums">ஆல்பங்கள்</string>
+    <string name="create_album">ஆல்பம் உருவாக்கு</string>
+    <string name="rename_album">ஆல்பம் மறுபெயரிடு</string>
+    <string name="delete_album">ஆல்பம் நீக்கு</string>
+    <string name="album_name">ஆல்பம் பெயர்</string>
+    <string name="hidden_albums">மறைக்கப்பட்ட ஆல்பங்கள்</string>
+    <string name="no_albums">ஆல்பங்கள் இல்லை</string>
+    <string name="album_cover">ஆல்பம் அட்டைப்படம்</string>
+    <string name="pin_album">ஆல்பத்தை பின் செய்</string>
+    <string name="exclude_folder">கோப்புறையை விலக்கு</string>
+
+    <!-- Media Viewer -->
+    <string name="share">பகிர்</string>
+    <string name="delete">நீக்கு</string>
+    <string name="edit">திருத்து</string>
+    <string name="info">தகவல்</string>
+    <string name="set_as_wallpaper">வால்பேப்பராக அமை</string>
+    <string name="open_with">இதனுடன் திற…</string>
+    <string name="add_to_favorites">பிடித்தவையில் சேர்</string>
+    <string name="remove_from_favorites">பிடித்தவையிலிருந்து நீக்கு</string>
+    <string name="rotate">சுழற்று</string>
+    <string name="copy_to">நகலெடு…</string>
+    <string name="move_to">நகர்த்து…</string>
+
+    <!-- Editor -->
+    <string name="crop">வெட்டு</string>
+    <string name="resize">அளவு மாற்று</string>
+    <string name="flip">திருப்பு</string>
+    <string name="brightness">பிரகாசம்</string>
+    <string name="contrast">மாறுபாடு</string>
+    <string name="saturation">செறிவு</string>
+    <string name="temperature">வெப்பநிலை</string>
+    <string name="filters">வடிகட்டிகள்</string>
+    <string name="draw">வரை</string>
+    <string name="text">உரை</string>
+    <string name="watermark">நீர்க்குறி</string>
+    <string name="save_copy">நகலாக சேமி</string>
+    <string name="undo">செயல்தவிர்</string>
+    <string name="redo">மீண்டும் செய்</string>
+    <string name="discard_changes">மாற்றங்களை கைவிடவா?</string>
+    <string name="unsaved_changes_message">சேமிக்காத மாற்றங்கள் உள்ளன. அவற்றை கைவிடவா?</string>
+    <string name="discard">கைவிடு</string>
+    <string name="keep_editing">தொடர்ந்து திருத்து</string>
+
+    <!-- File Manager -->
+    <string name="file_manager">கோப்பு மேலாளர்</string>
+    <string name="internal_storage">உள் சேமிப்பு</string>
+    <string name="external_storage">வெளிப்புற சேமிப்பு</string>
+    <string name="sd_card">SD அட்டை</string>
+    <string name="usb_storage">USB சேமிப்பு</string>
+    <string name="copy">நகலெடு</string>
+    <string name="move">நகர்த்து</string>
+    <string name="rename">மறுபெயரிடு</string>
+    <string name="sort_by">வரிசைப்படுத்து</string>
+    <string name="sort_name">பெயர்</string>
+    <string name="sort_size">அளவு</string>
+    <string name="sort_date">தேதி</string>
+    <string name="sort_type">வகை</string>
+    <string name="storage_usage">சேமிப்பு பயன்பாடு</string>
+    <string name="recently_deleted">சமீபத்தில் நீக்கப்பட்டவை</string>
+    <string name="restore">மீட்டமை</string>
+
+    <!-- Privacy -->
+    <string name="app_lock">செயலி பூட்டு</string>
+    <string name="set_pin">PIN அமை</string>
+    <string name="enter_pin">PIN உள்ளிடவும்</string>
+    <string name="confirm_pin">PIN உறுதிப்படுத்து</string>
+    <string name="biometric_auth">உயிரியளவியல் அங்கீகாரம்</string>
+    <string name="private_vault">தனிப்பட்ட பெட்டகம்</string>
+    <string name="hide_media">ஊடகத்தை மறை</string>
+    <string name="unhide_media">ஊடகத்தைக் காட்டு</string>
+    <string name="vault_locked">பெட்டகம் பூட்டப்பட்டுள்ளது</string>
+    <string name="vault_unlock">பெட்டகத்தைத் திற</string>
+    <string name="remove_exif_gps">GPS தரவை நீக்கு</string>
+    <string name="privacy_notice">அனைத்து தரவும் உங்கள் சாதனத்திலேயே சேமிக்கப்படுகிறது. நிழல் எந்தத் தகவலையும் சேகரிக்கவோ பகிரவோ இல்லை.</string>
+    <string name="hide_vs_encrypt_notice">ஆல்பத்தை மறைப்பது முதன்மை பார்வையிலிருந்து நீக்கும். வலுவான பாதுகாப்பிற்கு மறையாக்கப்பட்ட தனிப்பட்ட பெட்டகத்தைப் பயன்படுத்தவும்.</string>
+
+    <!-- Media Info -->
+    <string name="media_information">ஊடக தகவல்</string>
+    <string name="file_details">கோப்பு விவரங்கள்</string>
+    <string name="camera_details">கேமரா விவரங்கள்</string>
+    <string name="location_details">இருப்பிடம்</string>
+    <string name="video_details">காணொளி விவரங்கள்</string>
+    <string name="audio_details">ஒலி விவரங்கள்</string>
+    <string name="copy_value">நகலெடு</string>
+    <string name="copied_to_clipboard">கிளிப்போர்டுக்கு நகலெடுக்கப்பட்டது</string>
+
+    <!-- Settings -->
+    <string name="settings">அமைப்புகள்</string>
+    <string name="appearance">தோற்றம்</string>
+    <string name="theme">கருப்பொருள்</string>
+    <string name="system_default">கணினி இயல்பு</string>
+    <string name="light_theme">ஒளி</string>
+    <string name="dark_theme">இருள்</string>
+    <string name="amoled_black">AMOLED கருப்பு</string>
+    <string name="custom_theme">தனிப்பயன்</string>
+    <string name="color_preset">நிறத் தொகுப்பு</string>
+    <string name="material_purple">மெட்டீரியல் ஊதா</string>
+    <string name="ocean_blue">கடல் நீலம்</string>
+    <string name="emerald_green">மரகத பச்சை</string>
+    <string name="sunset_orange">அந்தி ஆரஞ்சு</string>
+    <string name="rose_pink">ரோஜா இளஞ்சிவப்பு</string>
+    <string name="monochrome">ஒற்றை நிறம்</string>
+    <string name="dynamic_color">டைனமிக் நிறம் (Material You)</string>
+    <string name="custom_accent">தனிப்பயன் முதன்மை நிறம்</string>
+    <string name="grid_columns">நிரல்கள்</string>
+    <string name="thumbnail_size">சிறுபட அளவு</string>
+    <string name="layout">அமைப்பு</string>
+    <string name="grid_layout">கட்டம்</string>
+    <string name="list_layout">பட்டியல்</string>
+    <string name="general">பொது</string>
+    <string name="privacy_and_security">தனியுரிமை மற்றும் பாதுகாப்பு</string>
+    <string name="storage">சேமிப்பு</string>
+    <string name="about">பற்றி</string>
+    <string name="cache_management">தற்காலிக சேமிப்பு மேலாண்மை</string>
+    <string name="clear_cache">தற்காலிக சேமிப்பை அழி</string>
+    <string name="cache_cleared">தற்காலிக சேமிப்பு அழிக்கப்பட்டது</string>
+    <string name="animation_settings">அசைவூட்டங்கள்</string>
+    <string name="reduce_animations">அசைவூட்டங்களைக் குறை</string>
+    <string name="date_format">தேதி வடிவம்</string>
+    <string name="time_format">நேர வடிவம்</string>
+
+    <!-- About -->
+    <string name="version">பதிப்பு</string>
+    <string name="build_type">கட்டமைப்பு வகை</string>
+    <string name="package_name_label">தொகுப்பு பெயர்</string>
+    <string name="developer">உருவாக்குநர்</string>
+    <string name="source_code">மூலக் குறியீடு</string>
+    <string name="license">உரிமம்</string>
+    <string name="open_source_licenses">திறந்த மூல உரிமங்கள்</string>
+    <string name="privacy_policy">தனியுரிமைக் கொள்கை</string>
+    <string name="changelog">மாற்றப் பதிவு</string>
+    <string name="report_bug">பிழையைப் புகாரளி</string>
+    <string name="feature_request">வசதியைக் கோரு</string>
+    <string name="contribute">பங்களிக்க</string>
+    <string name="device_information">சாதன தகவல்</string>
+    <string name="acknowledgements">நன்றிகள்</string>
+
+    <!-- Device Info -->
+    <string name="device_overview">சாதன மேலோட்டம்</string>
+    <string name="android_info">ஆண்ட்ராய்டு தகவல்</string>
+    <string name="processor_info">செயலி தகவல்</string>
+    <string name="memory_info">நினைவக தகவல்</string>
+    <string name="storage_info">சேமிப்பு தகவல்</string>
+    <string name="display_info">திரை தகவல்</string>
+    <string name="battery_info">மின்கல தகவல்</string>
+    <string name="network_info">பிணைய தகவல்</string>
+    <string name="sensors_info">உணரிகள்</string>
+    <string name="camera_info">கேமரா தகவல்</string>
+    <string name="graphics_info">வரைகலை தகவல்</string>
+    <string name="app_info">செயலி தகவல்</string>
+    <string name="copy_report">அறிக்கையை நகலெடு</string>
+    <string name="refresh">புதுப்பி</string>
+    <string name="device_info_privacy_notice">அனைத்து தகவல்களும் ஆண்ட்ராய்டு பொது API வழியாக உள்ளூரில் படிக்கப்படுகின்றன. எதுவும் தொலைவில் அனுப்பப்படுவதில்லை.</string>
+
+    <!-- Common -->
+    <string name="ok">சரி</string>
+    <string name="cancel">ரத்து</string>
+    <string name="confirm">உறுதிப்படுத்து</string>
+    <string name="save">சேமி</string>
+    <string name="apply">பயன்படுத்து</string>
+    <string name="close">மூடு</string>
+    <string name="back">பின்னால்</string>
+    <string name="done">முடிந்தது</string>
+    <string name="error">பிழை</string>
+    <string name="loading">ஏற்றுகிறது…</string>
+    <string name="empty">உருப்படிகள் இல்லை</string>
+    <string name="retry">மீண்டும் முயற்சி</string>
+    <string name="permission_required">அனுமதி தேவை</string>
+    <string name="grant_permission">அனுமதி வழங்கு</string>
+    <string name="permission_denied_message">உங்கள் புகைப்படங்கள் மற்றும் காணொளிகளைக் காட்ட நிழலுக்கு ஊடக அணுகல் தேவை.</string>
+    <string name="no_media_found">ஊடகங்கள் இல்லை</string>
+    <string name="search_hint">புகைப்படங்கள் மற்றும் காணொளிகளைத் தேடுங்கள்</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_photo_thumbnail">புகைப்பட சிறுபடம்</string>
+    <string name="cd_video_thumbnail">காணொளி சிறுபடம்</string>
+    <string name="cd_play_video">காணொளியை இயக்கு</string>
+    <string name="cd_pause_video">காணொளியை இடைநிறுத்து</string>
+    <string name="cd_favorite">பிடித்தவை</string>
+    <string name="cd_share">பகிர்</string>
+    <string name="cd_delete">நீக்கு</string>
+    <string name="cd_edit">திருத்து</string>
+    <string name="cd_info">தகவல்</string>
+    <string name="cd_back">பின்செல்</string>
+    <string name="cd_settings">அமைப்புகள்</string>
+    <string name="cd_search">தேடு</string>
+    <string name="cd_more_options">மேலும் விருப்பங்கள்</string>
+    <string name="cd_select">உருப்படியைத் தேர்ந்தெடு</string>
+    <string name="cd_app_logo">நிழல் சின்னம்</string>
+</resources>

@@ -1,0 +1,619 @@
+package com.nizhal.gallery.feature.home
+
+import android.app.Activity
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.nizhal.gallery.core.common.LayoutType
+import com.nizhal.gallery.core.common.TimelineGrouping
+import com.nizhal.gallery.core.common.formatFileSize
+import com.nizhal.gallery.core.common.formatTimestamp
+import com.nizhal.gallery.core.media.model.MediaFilter
+import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.components.ConfirmDialog
+import com.nizhal.gallery.core.ui.components.EmptyState
+import com.nizhal.gallery.core.ui.components.LoadingState
+import com.nizhal.gallery.core.ui.components.MediaThumbnail
+import com.nizhal.gallery.core.ui.components.NizhalTopBar
+import com.nizhal.gallery.core.ui.components.PermissionRequestView
+import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import kotlinx.coroutines.flow.collectLatest
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeScreen(
+    hasStoragePermission: Boolean,
+    isLimitedMediaAccess: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenMedia: (Long) -> Unit,
+    viewModel: HomeViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val extended = LocalNizhalColors.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val deleteConfirmLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.onDeleteConfirmedBySystem()
+        }
+    }
+
+    LaunchedEffect(hasStoragePermission) {
+        if (hasStoragePermission) viewModel.refresh()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collectLatest { event ->
+            when (event) {
+                is HomeEvent.LaunchIntentSender -> {
+                    deleteConfirmLauncher.launch(
+                        IntentSenderRequest.Builder(event.intentSender).build()
+                    )
+                }
+                is HomeEvent.ShareUris -> {
+                    val shareIntent = if (event.uris.size == 1) {
+                        Intent(Intent.ACTION_SEND).apply {
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_STREAM, event.uris.first())
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    } else {
+                        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                            type = "*/*"
+                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(event.uris))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, null))
+                }
+                is HomeEvent.ShowMessage -> {
+                    snackbarHostState.showSnackbar(event.message)
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        com.nizhal.gallery.core.ui.components.DeleteChoiceDialog(
+            itemCount = uiState.selectedIds.size,
+            onMoveToRecycleBin = {
+                showDeleteConfirm = false
+                viewModel.deleteSelected(moveToTrash = true)
+            },
+            onDeletePermanently = {
+                showDeleteConfirm = false
+                viewModel.deleteSelected(moveToTrash = false)
+            },
+            onDismiss = { showDeleteConfirm = false }
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            NizhalTopBar(
+                title = "Nizhal",
+                selectionCount = uiState.selectedIds.size,
+                onClearSelection = viewModel::clearSelection,
+                actions = {
+                    if (uiState.inSelectionMode) {
+                        IconButton(onClick = viewModel::selectAll) {
+                            Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
+                        }
+                        IconButton(
+                            onClick = viewModel::moveSelectedToVault,
+                            enabled = uiState.processingMessage == null
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.move_to_vault))
+                        }
+                        IconButton(onClick = viewModel::shareSelected) {
+                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share))
+                        }
+                        IconButton(onClick = { showDeleteConfirm = true }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+                        }
+                    } else {
+                        IconButton(onClick = { viewModel.toggleSearch(!uiState.isSearchActive) }) {
+                            Icon(
+                                imageVector = if (uiState.isSearchActive) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = stringResource(R.string.search_media)
+                            )
+                        }
+                        IconButton(onClick = viewModel::cycleTimelineGrouping) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarToday,
+                                contentDescription = when (uiState.preferences.timelineGrouping) {
+                                    TimelineGrouping.DAY -> stringResource(R.string.timeline_day)
+                                    TimelineGrouping.MONTH -> stringResource(R.string.timeline_month)
+                                    TimelineGrouping.YEAR -> stringResource(R.string.timeline_year)
+                                }
+                            )
+                        }
+                        IconButton(onClick = viewModel::toggleLayoutType) {
+                            Icon(
+                                imageVector = if (uiState.preferences.layoutType == LayoutType.GRID) {
+                                    Icons.AutoMirrored.Filled.ViewList
+                                } else {
+                                    Icons.Filled.GridView
+                                },
+                                contentDescription = if (uiState.preferences.layoutType == LayoutType.GRID) {
+                                    stringResource(R.string.layout_list)
+                                } else {
+                                    stringResource(R.string.layout_grid)
+                                }
+                            )
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            if (uiState.inSelectionMode) {
+                Surface(
+                    color = extended.cardSurface,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = viewModel::moveSelectedToVault,
+                            enabled = uiState.processingMessage == null
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.move_to_vault))
+                        }
+                        FilledTonalButton(onClick = viewModel::toggleFavoriteSelected) {
+                            Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.favorite))
+                        }
+                        FilledTonalButton(onClick = viewModel::togglePinSelected) {
+                            Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.pin))
+                        }
+                        FilledTonalButton(onClick = viewModel::hideSelected) {
+                            Icon(Icons.Filled.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.hide_album))
+                        }
+                        FilledTonalButton(onClick = viewModel::shareSelected) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.share))
+                        }
+                        FilledTonalButton(onClick = { showDeleteConfirm = true }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        if (!hasStoragePermission) {
+            PermissionRequestView(
+                onGrantPermission = onRequestPermission,
+                modifier = Modifier.padding(innerPadding)
+            )
+            return@Scaffold
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            uiState.processingMessage?.let { status ->
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            if (isLimitedMediaAccess) {
+                Surface(
+                    color = extended.cardSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.limited_access_banner),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onRequestPermission) {
+                            Text(stringResource(R.string.manage_limited_access))
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = uiState.isSearchActive) {
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = viewModel::updateSearchQuery,
+                    placeholder = { Text(stringResource(R.string.search_hint)) },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            // Filter Chips Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val filterChips = listOf(
+                    MediaFilter.ALL to stringResource(R.string.all_media),
+                    MediaFilter.PHOTOS to stringResource(R.string.all_photos),
+                    MediaFilter.VIDEOS to stringResource(R.string.all_videos),
+                    MediaFilter.FAVORITES to stringResource(R.string.favorites),
+                    MediaFilter.PINNED to stringResource(R.string.pinned),
+                    MediaFilter.RECENTLY_ADDED to stringResource(R.string.recently_added),
+                    MediaFilter.RECENTLY_VIEWED to stringResource(R.string.recently_viewed)
+                )
+                filterChips.forEach { (filter, label) ->
+                    FilterChip(
+                        selected = uiState.activeFilter == filter,
+                        onClick = { viewModel.setFilter(filter) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            when {
+                uiState.isLoading -> LoadingState()
+                uiState.allItems.isEmpty() -> {
+                    EmptyState(
+                        title = if (uiState.searchQuery.isNotBlank()) {
+                            stringResource(R.string.no_search_results)
+                        } else {
+                            stringResource(R.string.no_media_title)
+                        },
+                        subtitle = stringResource(R.string.no_media_subtitle),
+                        icon = Icons.Outlined.PhotoLibrary
+                    )
+                }
+                else -> {
+                    PullToRefreshBox(
+                        isRefreshing = false,
+                        onRefresh = viewModel::refresh,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (uiState.preferences.layoutType == LayoutType.GRID) {
+                            MediaGridContent(
+                                uiState = uiState,
+                                onOpenMedia = onOpenMedia,
+                                onToggleSelect = viewModel::toggleSelect
+                            )
+                        } else {
+                            MediaListContent(
+                                uiState = uiState,
+                                onOpenMedia = onOpenMedia,
+                                onToggleSelect = viewModel::toggleSelect
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaGridContent(
+    uiState: HomeUiState,
+    onOpenMedia: (Long) -> Unit,
+    onToggleSelect: (Long) -> Unit
+) {
+    val gridState = rememberLazyGridState()
+    val baseColumns = uiState.preferences.gridColumns.coerceIn(2, 6)
+    val (columns, thumbSpacing, decodePx) = when (uiState.preferences.thumbnailSize.dpSize) {
+        88 -> Triple((baseColumns + 2).coerceIn(3, 6), 2.dp, 256)
+        160 -> Triple((baseColumns - 1).coerceIn(1, 4), 6.dp, 512)
+        else -> Triple(baseColumns, 4.dp, 384)
+    }
+
+    // Track current visible date group for floating fast-scroll date indicator
+    val visibleDateLabel by remember(uiState.groups) {
+        derivedStateOf {
+            val firstIdx = gridState.firstVisibleItemIndex
+            var running = 0
+            for (group in uiState.groups) {
+                running += 1 + group.items.size
+                if (firstIdx < running) {
+                    return@derivedStateOf group.dateLabel
+                }
+            }
+            uiState.groups.firstOrNull()?.dateLabel.orEmpty()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(thumbSpacing),
+            verticalArrangement = Arrangement.spacedBy(thumbSpacing),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            uiState.groups.forEach { group ->
+                item(
+                    key = group.key,
+                    span = { GridItemSpan(maxLineSpan) }
+                ) {
+                    Text(
+                        text = group.dateLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                    )
+                }
+                items(
+                    items = group.items,
+                    key = { it.id }
+                ) { item ->
+                    val isSelected = item.id in uiState.selectedIds
+                    MediaThumbnail(
+                        uri = item.uri,
+                        contentDescription = item.name,
+                        isVideo = item.isVideo,
+                        durationMs = item.duration,
+                        isFavorite = item.isFavorite,
+                        isPinned = item.isPinned,
+                        isSelected = isSelected,
+                        inSelectionMode = uiState.inSelectionMode,
+                        showOverlayInfo = uiState.preferences.showMediaOverlayInfo,
+                        decodeSizePx = decodePx,
+                        onClick = {
+                            if (uiState.inSelectionMode) onToggleSelect(item.id)
+                            else onOpenMedia(item.id)
+                        },
+                        onLongClick = { onToggleSelect(item.id) }
+                    )
+                }
+            }
+        }
+
+        if (gridState.isScrollInProgress && visibleDateLabel.isNotBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(16.dp),
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = visibleDateLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaListContent(
+    uiState: HomeUiState,
+    onOpenMedia: (Long) -> Unit,
+    onToggleSelect: (Long) -> Unit
+) {
+    val context = LocalContext.current
+    val extended = LocalNizhalColors.current
+    val listThumbSize = when (uiState.preferences.thumbnailSize.dpSize) {
+        88 -> 44.dp
+        160 -> 80.dp
+        else -> 56.dp
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(vertical = 8.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        uiState.groups.forEach { group ->
+            item(key = group.key) {
+                Text(
+                    text = group.dateLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+            items(group.items, key = { "list_${it.id}" }) { item: MediaItem ->
+                val selected = item.id in uiState.selectedIds
+                ListItem(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = {
+                                if (uiState.inSelectionMode) onToggleSelect(item.id)
+                                else onOpenMedia(item.id)
+                            },
+                            onLongClick = { onToggleSelect(item.id) }
+                        ),
+                    colors = ListItemDefaults.colors(
+                        containerColor = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        } else if (extended.isAmoled) {
+                            MaterialTheme.colorScheme.background
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    leadingContent = {
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(listThumbSize)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(extended.cardSurface)
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            text = item.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = "${item.size.formatFileSize()} • ${
+                                item.effectiveTimestampMillis.formatTimestamp(
+                                    context,
+                                    uiState.preferences.dateFormat,
+                                    uiState.preferences.timeFormat
+                                )
+                            }",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    trailingContent = {
+                        if (item.isFavorite) {
+                            Icon(
+                                imageVector = Icons.Filled.Favorite,
+                                contentDescription = stringResource(R.string.cd_favorite_badge),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,1181 @@
+package com.nizhal.gallery.core.media.repository
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.graphics.BitmapFactory
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
+import com.nizhal.gallery.core.common.AlbumSortOrder
+import com.nizhal.gallery.core.common.IoDispatcher
+import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.aspectRatioLabel
+import com.nizhal.gallery.core.common.getFileExtension
+import com.nizhal.gallery.core.database.dao.AlbumDao
+import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
+import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
+import com.nizhal.gallery.core.database.dao.FavoriteDao
+import com.nizhal.gallery.core.database.dao.FolderAlbumPrefDao
+import com.nizhal.gallery.core.database.dao.HiddenMediaDao
+import com.nizhal.gallery.core.database.dao.PinnedMediaDao
+import com.nizhal.gallery.core.database.dao.RecentlyDeletedDao
+import com.nizhal.gallery.core.database.dao.RecentlyViewedDao
+import com.nizhal.gallery.core.database.entity.AlbumEntity
+import com.nizhal.gallery.core.database.entity.CustomAlbumMediaEntity
+import com.nizhal.gallery.core.database.entity.ExcludedFolderEntity
+import com.nizhal.gallery.core.database.entity.FavoriteEntity
+import com.nizhal.gallery.core.database.entity.FolderAlbumPrefEntity
+import com.nizhal.gallery.core.database.entity.HiddenMediaEntity
+import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
+import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
+import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
+import com.nizhal.gallery.core.media.model.Album
+import com.nizhal.gallery.core.media.model.FileHashInfo
+import com.nizhal.gallery.core.media.model.MediaFilter
+import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.media.model.MediaMetadataInfo
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class MediaRepositoryImpl @Inject constructor(
+    @ApplicationContext private val context: Context,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val favoriteDao: FavoriteDao,
+    private val pinnedMediaDao: PinnedMediaDao,
+    private val hiddenMediaDao: HiddenMediaDao,
+    private val albumDao: AlbumDao,
+    private val customAlbumMediaDao: CustomAlbumMediaDao,
+    private val folderAlbumPrefDao: FolderAlbumPrefDao,
+    private val excludedFolderDao: ExcludedFolderDao,
+    private val recentlyViewedDao: RecentlyViewedDao,
+    private val recentlyDeletedDao: RecentlyDeletedDao,
+) : MediaRepository {
+
+    private val repoScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val rawMediaFlow = MutableStateFlow<List<MediaItem>>(emptyList())
+
+    private val trashDir: File by lazy {
+        File(context.filesDir, "nizhal_trash").apply { mkdirs() }
+    }
+
+    private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            repoScope.launch { refreshMedia() }
+        }
+    }
+
+    init {
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                true,
+                contentObserver
+            )
+            context.contentResolver.registerContentObserver(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                true,
+                contentObserver
+            )
+        }
+        repoScope.launch { refreshMedia() }
+    }
+
+    private fun hasMediaPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val img = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED
+            val vid = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ==
+                PackageManager.PERMISSION_GRANTED
+            val partial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+                    PackageManager.PERMISSION_GRANTED
+            } else false
+            img || vid || partial
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    override suspend fun refreshMedia() = withContext(ioDispatcher) {
+        if (!hasMediaPermission()) {
+            rawMediaFlow.value = emptyList()
+            return@withContext
+        }
+        rawMediaFlow.value = queryMediaStore()
+    }
+
+    private fun queryMediaStore(): List<MediaItem> {
+        val items = mutableListOf<MediaItem>()
+        val filesUri = MediaStore.Files.getContentUri("external")
+
+        val projection = buildList {
+            add(MediaStore.Files.FileColumns._ID)
+            add(MediaStore.Files.FileColumns.DISPLAY_NAME)
+            add(MediaStore.Files.FileColumns.MIME_TYPE)
+            add(MediaStore.Files.FileColumns.DATE_ADDED)
+            add(MediaStore.Files.FileColumns.DATE_MODIFIED)
+            add(MediaStore.MediaColumns.DATE_TAKEN)
+            add(MediaStore.Files.FileColumns.SIZE)
+            add(MediaStore.MediaColumns.WIDTH)
+            add(MediaStore.MediaColumns.HEIGHT)
+            add(MediaStore.Video.VideoColumns.DURATION)
+            add(MediaStore.MediaColumns.BUCKET_ID)
+            add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+            add(MediaStore.MediaColumns.ORIENTATION)
+            add(MediaStore.MediaColumns.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.MediaColumns.RELATIVE_PATH)
+            }
+            add(MediaStore.Files.FileColumns.MEDIA_TYPE)
+        }.toTypedArray()
+
+        val selection = buildString {
+            append("(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?)")
+            append(" AND ${MediaStore.Files.FileColumns.SIZE} > 0")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                append(" AND ${MediaStore.MediaColumns.IS_PENDING} = 0")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                append(" AND ${MediaStore.MediaColumns.IS_TRASHED} = 0")
+            }
+        }
+        val selectionArgs = arrayOf(
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+        )
+        val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+
+        runCatching {
+            context.contentResolver.query(
+                filesUri,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
+                val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
+                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                val takenCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
+                val widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val durCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
+                val bucketIdCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                val bucketNameCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                val orientCol = cursor.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else -1
+                val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val mediaType = cursor.getInt(mediaTypeCol)
+                    val isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    val baseUri = if (isVideo) {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    } else {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    val contentUri = ContentUris.withAppendedId(baseUri, id)
+                    val name = cursor.getString(nameCol) ?: "media_$id"
+                    val mimeType = cursor.getString(mimeCol) ?: if (isVideo) "video/*" else "image/*"
+                    val dateAdded = cursor.getLong(addedCol)
+                    val dateModified = cursor.getLong(modCol)
+                    val dateTaken = if (takenCol >= 0) cursor.getLong(takenCol) else 0L
+                    val size = cursor.getLong(sizeCol)
+                    val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
+                    val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
+                    val duration = if (durCol >= 0 && isVideo) cursor.getLong(durCol) else 0L
+                    val bucketId = if (bucketIdCol >= 0) cursor.getLong(bucketIdCol) else 0L
+                    val bucketName = (if (bucketNameCol >= 0) cursor.getString(bucketNameCol) else null) ?: "Internal"
+                    val orientation = if (orientCol >= 0) cursor.getInt(orientCol) else 0
+                    val path = (if (dataCol >= 0) cursor.getString(dataCol) else null).orEmpty()
+                    val relativePath = (if (relPathCol >= 0) cursor.getString(relPathCol) else null).orEmpty()
+
+                    items.add(
+                        MediaItem(
+                            id = id,
+                            uri = contentUri,
+                            name = name,
+                            path = path,
+                            relativePath = relativePath,
+                            mimeType = mimeType,
+                            dateAdded = dateAdded,
+                            dateModified = dateModified,
+                            dateTaken = dateTaken,
+                            size = size,
+                            width = width,
+                            height = height,
+                            duration = duration,
+                            bucketId = bucketId,
+                            bucketName = bucketName,
+                            orientation = orientation,
+                        )
+                    )
+                }
+            }
+        }
+        return items
+    }
+
+    private fun enrichedMediaFlow(includeHidden: Boolean): Flow<List<MediaItem>> {
+        return combine(
+            rawMediaFlow,
+            favoriteDao.getFavoriteIds(),
+            pinnedMediaDao.getPinnedIds(),
+            hiddenMediaDao.getHiddenIds(),
+            excludedFolderDao.getExcludedPaths(),
+        ) { raw, favIds, pinIds, hiddenIds, excludedPaths ->
+            val favSet = favIds.toHashSet()
+            val pinSet = pinIds.toHashSet()
+            val hiddenSet = hiddenIds.toHashSet()
+            val excludedSet = excludedPaths.toHashSet()
+
+            raw.mapNotNull { item ->
+                val folderPath = item.path.substringBeforeLast('/', "")
+                val isExcluded = folderPath in excludedSet || item.relativePath in excludedSet
+                if (isExcluded) return@mapNotNull null
+
+                val isHidden = item.id in hiddenSet
+                if (isHidden && !includeHidden) return@mapNotNull null
+
+                item.copy(
+                    isFavorite = item.id in favSet,
+                    isPinned = item.id in pinSet,
+                    isHidden = isHidden
+                )
+            }
+        }.flowOn(ioDispatcher)
+    }
+
+    override fun getMedia(
+        filter: MediaFilter,
+        sortOrder: MediaSortOrder,
+        includeHidden: Boolean
+    ): Flow<List<MediaItem>> {
+        return combine(
+            enrichedMediaFlow(includeHidden),
+            recentlyViewedDao.getRecent(100),
+            folderAlbumPrefDao.getAllPrefs()
+        ) { items, recentList, folderPrefs ->
+            val hiddenBuckets = if (!includeHidden) {
+                folderPrefs.filter { it.isHidden }.map { it.bucketId }.toHashSet()
+            } else {
+                emptySet()
+            }
+            val visibleItems = if (hiddenBuckets.isEmpty()) items else items.filterNot { it.bucketId in hiddenBuckets }
+
+            val recentOrderMap = recentList.mapIndexed { idx, rec -> rec.mediaId to idx }.toMap()
+            val recentThresholdMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(14)
+
+            val filtered = when (filter) {
+                MediaFilter.ALL -> visibleItems
+                MediaFilter.PHOTOS -> visibleItems.filter { it.isImage }
+                MediaFilter.VIDEOS -> visibleItems.filter { it.isVideo }
+                MediaFilter.FAVORITES -> visibleItems.filter { it.isFavorite }
+                MediaFilter.PINNED -> visibleItems.filter { it.isPinned }
+                MediaFilter.RECENTLY_ADDED -> visibleItems.filter { it.effectiveTimestampMillis >= recentThresholdMillis }
+                MediaFilter.RECENTLY_VIEWED -> visibleItems
+                    .filter { it.id in recentOrderMap }
+                    .sortedBy { recentOrderMap[it.id] ?: Int.MAX_VALUE }
+            }
+
+            if (filter == MediaFilter.RECENTLY_VIEWED) {
+                filtered
+            } else {
+                sortMediaList(filtered, sortOrder)
+            }
+        }.flowOn(ioDispatcher)
+    }
+
+    private fun sortMediaList(items: List<MediaItem>, sortOrder: MediaSortOrder): List<MediaItem> {
+        val sorted = when (sortOrder) {
+            MediaSortOrder.DATE_DESC -> items.sortedByDescending { it.effectiveTimestampMillis }
+            MediaSortOrder.DATE_ASC -> items.sortedBy { it.effectiveTimestampMillis }
+            MediaSortOrder.NAME_ASC -> items.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            MediaSortOrder.NAME_DESC -> items.sortedByDescending { it.name.lowercase(Locale.getDefault()) }
+            MediaSortOrder.SIZE_DESC -> items.sortedByDescending { it.size }
+            MediaSortOrder.SIZE_ASC -> items.sortedBy { it.size }
+        }
+        // Pinned items float gracefully when browsing normally
+        return sorted.sortedByDescending { it.isPinned }
+    }
+
+    override fun getMediaById(id: Long): Flow<MediaItem?> {
+        return enrichedMediaFlow(includeHidden = true).map { list ->
+            list.firstOrNull { it.id == id }
+        }
+    }
+
+    override fun getMediaByAlbum(
+        albumId: String,
+        sortOrder: MediaSortOrder,
+        includeHidden: Boolean
+    ): Flow<List<MediaItem>> {
+        if (albumId == HIDDEN_FILES_ALBUM_ID) {
+            return enrichedMediaFlow(includeHidden = true).map { list ->
+                sortMediaList(list.filter { it.isHidden }, sortOrder)
+            }.flowOn(ioDispatcher)
+        }
+        if (albumId.startsWith("custom_")) {
+            val customId = albumId.removePrefix("custom_").toLongOrNull() ?: -1L
+            return combine(
+                enrichedMediaFlow(includeHidden),
+                customAlbumMediaDao.getMediaForAlbum(customId)
+            ) { allItems, refs ->
+                val refIds = refs.map { it.mediaId }.toHashSet()
+                sortMediaList(allItems.filter { it.id in refIds }, sortOrder)
+            }.flowOn(ioDispatcher)
+        }
+        val bucketId = albumId.removePrefix("bucket_").toLongOrNull() ?: albumId.toLongOrNull() ?: 0L
+        return enrichedMediaFlow(includeHidden).map { list ->
+            sortMediaList(list.filter { it.bucketId == bucketId }, sortOrder)
+        }.flowOn(ioDispatcher)
+    }
+
+    override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> {
+        val q = query.trim().lowercase(Locale.getDefault())
+        return enrichedMediaFlow(includeHidden).map { list ->
+            if (q.isEmpty()) emptyList()
+            else list.filter {
+                it.name.lowercase(Locale.getDefault()).contains(q) ||
+                    it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
+                    it.mimeType.lowercase(Locale.getDefault()).contains(q)
+            }
+        }.flowOn(ioDispatcher)
+    }
+
+    override fun getAlbums(sortOrder: AlbumSortOrder, includeHidden: Boolean): Flow<List<Album>> {
+        return combine(
+            enrichedMediaFlow(includeHidden),
+            albumDao.getAllAlbums(),
+            folderAlbumPrefDao.getAllPrefs()
+        ) { mediaItems, customAlbums, folderPrefs ->
+            val prefByBucket = folderPrefs.associateBy { it.bucketId }
+            val mediaById = mediaItems.associateBy { it.id }
+
+            val folderAlbums = mediaItems.groupBy { it.bucketId }.mapNotNull { (bucketId, items) ->
+                val pref = prefByBucket[bucketId]
+                val isHidden = pref?.isHidden ?: false
+                if (isHidden && !includeHidden) return@mapNotNull null
+
+                val first = items.maxByOrNull { it.effectiveTimestampMillis } ?: items.first()
+                val coverUri = pref?.customCoverUri?.let { Uri.parse(it) } ?: first.uri
+                Album(
+                    id = "bucket_$bucketId",
+                    bucketId = bucketId,
+                    name = first.bucketName.ifBlank { "Folder $bucketId" },
+                    folderPath = first.path.substringBeforeLast('/', first.relativePath),
+                    coverUri = coverUri,
+                    mediaCount = items.size,
+                    photoCount = items.count { it.isImage },
+                    videoCount = items.count { it.isVideo },
+                    totalSizeBytes = items.sumOf { it.size },
+                    lastModified = items.maxOfOrNull { it.effectiveTimestampMillis } ?: 0L,
+                    isPinned = pref?.isPinned ?: false,
+                    isHidden = isHidden,
+                    isCustom = false
+                )
+            }
+
+            val customAlbumModels = customAlbums.mapNotNull { entity ->
+                if (entity.isHidden && !includeHidden) return@mapNotNull null
+                val count = customAlbumMediaDao.getCountForAlbum(entity.id)
+                val cover = entity.coverUri?.let { Uri.parse(it) }
+                Album(
+                    id = "custom_${entity.id}",
+                    customAlbumId = entity.id,
+                    parentAlbumId = entity.parentAlbumId,
+                    name = entity.name,
+                    coverUri = cover,
+                    mediaCount = count,
+                    photoCount = count,
+                    videoCount = 0,
+                    totalSizeBytes = 0L,
+                    lastModified = entity.dateCreated,
+                    isPinned = entity.isPinned,
+                    isHidden = entity.isHidden,
+                    isCustom = true
+                )
+            }
+
+            val combined = folderAlbums + customAlbumModels
+            val sorted = when (sortOrder) {
+                AlbumSortOrder.NAME_ASC -> combined.sortedBy { it.name.lowercase(Locale.getDefault()) }
+                AlbumSortOrder.NAME_DESC -> combined.sortedByDescending { it.name.lowercase(Locale.getDefault()) }
+                AlbumSortOrder.COUNT_DESC -> combined.sortedByDescending { it.mediaCount }
+                AlbumSortOrder.DATE_DESC -> combined.sortedByDescending { it.lastModified }
+            }
+            sorted.sortedByDescending { it.isPinned }
+        }.flowOn(ioDispatcher)
+    }
+
+    override fun getAlbumById(albumId: String): Flow<Album?> {
+        return getAlbums(includeHidden = true).map { albums ->
+            albums.firstOrNull { it.id == albumId }
+        }
+    }
+
+    override fun getExcludedFolders(): Flow<List<ExcludedFolderEntity>> = excludedFolderDao.getAllExcluded()
+
+    override fun getRecentlyDeleted(): Flow<List<RecentlyDeletedEntity>> = recentlyDeletedDao.getAllTrashed()
+
+    override suspend fun recordViewed(item: MediaItem) = withContext(ioDispatcher) {
+        recentlyViewedDao.upsert(
+            RecentlyViewedEntity(
+                mediaId = item.id,
+                uri = item.uri.toString(),
+                lastViewed = System.currentTimeMillis()
+            )
+        )
+        recentlyViewedDao.pruneOld(100)
+    }
+
+    override suspend fun toggleFavorite(item: MediaItem) = withContext(ioDispatcher) {
+        if (item.isFavorite) {
+            favoriteDao.deleteById(item.id)
+        } else {
+            favoriteDao.insert(
+                FavoriteEntity(
+                    mediaId = item.id,
+                    uri = item.uri.toString(),
+                    dateAdded = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    override suspend fun togglePinned(item: MediaItem) = withContext(ioDispatcher) {
+        if (item.isPinned) {
+            pinnedMediaDao.deleteById(item.id)
+        } else {
+            pinnedMediaDao.insert(
+                PinnedMediaEntity(
+                    mediaId = item.id,
+                    uri = item.uri.toString(),
+                    pinnedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    override suspend fun setMediaHidden(items: List<MediaItem>, hidden: Boolean) = withContext(ioDispatcher) {
+        items.forEach { item ->
+            if (hidden) {
+                hiddenMediaDao.insert(
+                    HiddenMediaEntity(
+                        mediaId = item.id,
+                        originalPath = item.path,
+                        uri = item.uri.toString(),
+                        hiddenDate = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                hiddenMediaDao.deleteById(item.id)
+            }
+        }
+    }
+
+    override suspend fun createCustomAlbum(name: String, parentAlbumId: Long?): Long = withContext(ioDispatcher) {
+        albumDao.insertAlbum(
+            AlbumEntity(
+                name = name.trim(),
+                parentAlbumId = parentAlbumId,
+                dateCreated = System.currentTimeMillis()
+            )
+        )
+    }
+
+    override suspend fun renameCustomAlbum(albumId: Long, newName: String) = withContext(ioDispatcher) {
+        albumDao.renameAlbum(albumId, newName.trim())
+    }
+
+    override suspend fun deleteCustomAlbum(albumId: Long) = withContext(ioDispatcher) {
+        customAlbumMediaDao.clearAlbum(albumId)
+        albumDao.deleteAlbum(albumId)
+    }
+
+    override suspend fun addMediaToCustomAlbum(albumId: Long, items: List<MediaItem>) = withContext(ioDispatcher) {
+        val entities = items.map {
+            CustomAlbumMediaEntity(
+                albumId = albumId,
+                mediaId = it.id,
+                uri = it.uri.toString()
+            )
+        }
+        customAlbumMediaDao.insertAll(entities)
+        val existing = albumDao.getAlbumByIdOnce(albumId)
+        if (existing != null && existing.coverUri == null && items.isNotEmpty()) {
+            albumDao.setCoverUri(albumId, items.first().uri.toString())
+        }
+    }
+
+    override suspend fun removeMediaFromCustomAlbum(albumId: Long, mediaId: Long) = withContext(ioDispatcher) {
+        customAlbumMediaDao.removeFromAlbum(albumId, mediaId)
+    }
+
+    override suspend fun setAlbumPinned(album: Album, pinned: Boolean) = withContext(ioDispatcher) {
+        if (album.isCustom && album.customAlbumId != null) {
+            albumDao.setPinned(album.customAlbumId, pinned)
+        } else if (album.bucketId != null) {
+            val current = folderAlbumPrefDao.getPref(album.bucketId)
+                ?: FolderAlbumPrefEntity(bucketId = album.bucketId)
+            folderAlbumPrefDao.upsert(current.copy(isPinned = pinned))
+        }
+    }
+
+    override suspend fun setAlbumHidden(album: Album, hidden: Boolean) = withContext(ioDispatcher) {
+        if (album.isCustom && album.customAlbumId != null) {
+            albumDao.setHidden(album.customAlbumId, hidden)
+        } else if (album.bucketId != null) {
+            val current = folderAlbumPrefDao.getPref(album.bucketId)
+                ?: FolderAlbumPrefEntity(bucketId = album.bucketId)
+            folderAlbumPrefDao.upsert(current.copy(isHidden = hidden))
+        }
+    }
+
+    override suspend fun setAlbumCover(album: Album, coverUri: String?) = withContext(ioDispatcher) {
+        if (album.isCustom && album.customAlbumId != null) {
+            albumDao.setCoverUri(album.customAlbumId, coverUri)
+        } else if (album.bucketId != null) {
+            val current = folderAlbumPrefDao.getPref(album.bucketId)
+                ?: FolderAlbumPrefEntity(bucketId = album.bucketId)
+            folderAlbumPrefDao.upsert(current.copy(customCoverUri = coverUri))
+        }
+    }
+
+    override suspend fun excludeFolder(path: String, bucketId: Long?) = withContext(ioDispatcher) {
+        if (path.isNotBlank()) {
+            excludedFolderDao.insert(ExcludedFolderEntity(path = path, bucketId = bucketId))
+        }
+    }
+
+    override suspend fun includeFolder(path: String) = withContext(ioDispatcher) {
+        excludedFolderDao.deleteByPath(path)
+    }
+
+    override suspend fun copyMediaToFolder(
+        items: List<MediaItem>,
+        targetRelativeFolder: String,
+        stripGps: Boolean
+    ): Result<Int> = withContext(ioDispatcher) {
+        runCatching {
+            val cleanFolder = targetRelativeFolder.trim().trim('/')
+            var copied = 0
+            items.forEach { item ->
+                val baseDir = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                val relPath = if (cleanFolder.isEmpty()) baseDir else "$baseDir/$cleanFolder"
+                val collection = if (item.isVideo) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                }
+                val outUri = context.contentResolver.insert(collection, values)
+                    ?: error("Could not allocate destination MediaStore entry for ${item.name}")
+                context.contentResolver.openInputStream(item.uri)?.use { input ->
+                    context.contentResolver.openOutputStream(outUri)?.use { output ->
+                        input.copyTo(output)
+                    } ?: error("Cannot write destination stream")
+                } ?: error("Cannot read source stream")
+
+                if (stripGps && item.isImage) {
+                    stripGpsAttributes(outUri)
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(outUri, values, null, null)
+                }
+                copied++
+            }
+            refreshMedia()
+            copied
+        }
+    }
+
+    private fun hasAllFilesAccess(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+
+    private fun deleteDirectOrCollectRemaining(items: List<MediaItem>): Pair<Int, List<MediaItem>> {
+        var deleted = 0
+        val remaining = mutableListOf<MediaItem>()
+        items.forEach { item ->
+            var removed = false
+            if (hasAllFilesAccess()) {
+                val fileRemoved = if (item.path.isNotBlank()) {
+                    val f = File(item.path)
+                    !f.exists() || f.delete()
+                } else false
+                val resolverRows = runCatching {
+                    context.contentResolver.delete(item.uri, null, null)
+                }.getOrDefault(0)
+                if (fileRemoved || resolverRows > 0) {
+                    removed = true
+                    deleted++
+                    if (item.path.isNotBlank()) {
+                        runCatching { MediaScannerConnection.scanFile(context, arrayOf(item.path), null, null) }
+                    }
+                }
+            }
+            if (!removed) {
+                remaining.add(item)
+            }
+        }
+        return deleted to remaining
+    }
+
+    override suspend fun moveMediaToFolder(
+        items: List<MediaItem>,
+        targetRelativeFolder: String
+    ): MoveOutcome = withContext(ioDispatcher) {
+        val copyResult = copyMediaToFolder(items, targetRelativeFolder, stripGps = false)
+        if (copyResult.isFailure) {
+            return@withContext MoveOutcome.Failed(
+                copyResult.exceptionOrNull()?.message ?: "Copy step failed; originals untouched"
+            )
+        }
+        val copiedCount = copyResult.getOrDefault(0)
+        val (directDeleted, remaining) = deleteDirectOrCollectRemaining(items)
+        if (remaining.isEmpty()) {
+            refreshMedia()
+            return@withContext MoveOutcome.Completed(directDeleted.coerceAtLeast(copiedCount))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val pendingIntent = MediaStore.createDeleteRequest(
+                context.contentResolver,
+                remaining.map { it.uri }
+            )
+            MoveOutcome.CopiedPendingSourceDelete(copiedCount, pendingIntent.intentSender)
+        } else {
+            var deleted = directDeleted
+            remaining.forEach { item ->
+                val rows = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
+                if (rows > 0) deleted++
+            }
+            refreshMedia()
+            MoveOutcome.Completed(deleted)
+        }
+    }
+
+    override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = withContext(ioDispatcher) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) return@withContext RenameOutcome.Failed("Filename cannot be empty")
+        val ext = item.name.getFileExtension()
+        val finalName = if (cleanName.contains('.') || ext.isBlank()) cleanName else "$cleanName.$ext"
+        return@withContext try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, finalName)
+            }
+            val updated = context.contentResolver.update(item.uri, values, null, null)
+            if (updated > 0) {
+                refreshMedia()
+                RenameOutcome.Success
+            } else if (hasAllFilesAccess() && item.path.isNotBlank()) {
+                val src = File(item.path)
+                val dst = File(src.parentFile, finalName)
+                if (src.exists() && src.renameTo(dst)) {
+                    MediaScannerConnection.scanFile(context, arrayOf(src.absolutePath, dst.absolutePath), null, null)
+                    refreshMedia()
+                    RenameOutcome.Success
+                } else {
+                    RenameOutcome.Failed("MediaStore rejected rename")
+                }
+            } else {
+                RenameOutcome.Failed("MediaStore rejected rename")
+            }
+        } catch (se: SecurityException) {
+            if (hasAllFilesAccess() && item.path.isNotBlank()) {
+                val src = File(item.path)
+                val dst = File(src.parentFile, finalName)
+                if (src.exists() && src.renameTo(dst)) {
+                    MediaScannerConnection.scanFile(context, arrayOf(src.absolutePath, dst.absolutePath), null, null)
+                    refreshMedia()
+                    return@withContext RenameOutcome.Success
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pi = MediaStore.createWriteRequest(context.contentResolver, listOf(item.uri))
+                RenameOutcome.RequiresWritePermission(pi.intentSender)
+            } else {
+                RenameOutcome.Failed(se.message ?: "Permission required to rename")
+            }
+        } catch (e: Exception) {
+            RenameOutcome.Failed(e.message ?: "Rename failed")
+        }
+    }
+
+    override suspend fun backupToLocalTrashAndCreateDeleteIntent(
+        items: List<MediaItem>,
+        moveToTrash: Boolean
+    ): DeleteRequestOutcome =
+        withContext(ioDispatcher) {
+            if (items.isEmpty()) return@withContext DeleteRequestOutcome.Completed(0)
+            if (moveToTrash) {
+                // Step 1: Retain local backup copies safely before removing public MediaStore copies
+                items.forEach { item ->
+                    runCatching {
+                        val trashFile = File(trashDir, "${System.currentTimeMillis()}_${item.id}_${item.name}")
+                        context.contentResolver.openInputStream(item.uri)?.use { rawIn ->
+                            BufferedInputStream(rawIn, 65_536).use { input ->
+                                BufferedOutputStream(FileOutputStream(trashFile), 65_536).use { output ->
+                                    input.copyTo(output, 65_536)
+                                }
+                            }
+                        }
+                        if (trashFile.exists() && trashFile.length() > 0L) {
+                            recentlyDeletedDao.insert(
+                                RecentlyDeletedEntity(
+                                    displayName = item.name,
+                                    originalPath = item.path,
+                                    trashFilePath = trashFile.absolutePath,
+                                    mimeType = item.mimeType,
+                                    sizeBytes = item.size,
+                                    isVideo = item.isVideo
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val (directDeleted, remaining) = deleteDirectOrCollectRemaining(items)
+            if (remaining.isEmpty()) {
+                refreshMedia()
+                return@withContext DeleteRequestOutcome.Completed(directDeleted)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val pi = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    remaining.map { it.uri }
+                )
+                DeleteRequestOutcome.RequiresConfirmation(pi.intentSender)
+            } else {
+                var deletedCount = directDeleted
+                remaining.forEach { item ->
+                    val rows = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
+                    if (rows > 0) deletedCount++
+                }
+                refreshMedia()
+                if (deletedCount > 0) DeleteRequestOutcome.Completed(deletedCount)
+                else DeleteRequestOutcome.Failed("Could not delete selected media")
+            }
+        }
+
+    override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val file = File(entity.trashFilePath)
+                require(file.exists()) { "Retained backup file not found" }
+                val collection = if (entity.isVideo) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, entity.displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, entity.mimeType)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val base = if (entity.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$base/NizhalRestored")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                }
+                val outUri = context.contentResolver.insert(collection, values)
+                    ?: error("Unable to restore into MediaStore")
+                context.contentResolver.openOutputStream(outUri)?.use { out ->
+                    FileInputStream(file).use { input ->
+                        input.copyTo(out)
+                    }
+                } ?: error("Failed writing restored bytes")
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(outUri, values, null, null)
+                }
+                file.delete()
+                recentlyDeletedDao.deleteById(entity.id)
+                refreshMedia()
+                outUri
+            }
+        }
+
+    override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) = withContext(ioDispatcher) {
+        runCatching { File(entity.trashFilePath).delete() }
+        recentlyDeletedDao.deleteById(entity.id)
+    }
+
+    override suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri> = withContext(ioDispatcher) {
+        runCatching {
+            require(item.isImage) { "GPS stripping applies to image files" }
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+
+            val cleanName = "Safe_${item.name}"
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NizhalSafe")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val outUri = context.contentResolver.insert(collection, values)
+                ?: error("Failed to allocate output image")
+            context.contentResolver.openInputStream(item.uri)?.use { input ->
+                context.contentResolver.openOutputStream(outUri)?.use { output ->
+                    input.copyTo(output)
+                }
+            }
+            stripGpsAttributes(outUri)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                context.contentResolver.update(outUri, values, null, null)
+            }
+            refreshMedia()
+            outUri
+        }
+    }
+
+    private fun stripGpsAttributes(uri: Uri) {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                val exif = ExifInterface(pfd.fileDescriptor)
+                val gpsTags = listOf(
+                    ExifInterface.TAG_GPS_LATITUDE,
+                    ExifInterface.TAG_GPS_LATITUDE_REF,
+                    ExifInterface.TAG_GPS_LONGITUDE,
+                    ExifInterface.TAG_GPS_LONGITUDE_REF,
+                    ExifInterface.TAG_GPS_ALTITUDE,
+                    ExifInterface.TAG_GPS_ALTITUDE_REF,
+                    ExifInterface.TAG_GPS_TIMESTAMP,
+                    ExifInterface.TAG_GPS_DATESTAMP,
+                    ExifInterface.TAG_GPS_PROCESSING_METHOD,
+                    ExifInterface.TAG_GPS_AREA_INFORMATION,
+                    ExifInterface.TAG_GPS_SPEED,
+                    ExifInterface.TAG_GPS_DEST_LATITUDE,
+                    ExifInterface.TAG_GPS_DEST_LONGITUDE
+                )
+                gpsTags.forEach { exif.setAttribute(it, null) }
+                exif.saveAttributes()
+            }
+        }
+    }
+
+    override suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo = withContext(ioDispatcher) {
+        val ext = item.name.getFileExtension().uppercase(Locale.US).ifBlank { "—" }
+        val ratio = item.width.aspectRatioLabel(item.height)
+
+        if (item.isVideo) {
+            var videoCodec: String? = null
+            var audioCodec: String? = null
+            var audioChannels: String? = null
+            var audioSampleRate: String? = null
+            var frameRate: String? = null
+            var bitrate: String? = null
+            var videoRotation: String? = null
+            var mediaTitle: String? = null
+            var vRes: String? = if (item.width > 0 && item.height > 0) "${item.width} × ${item.height}" else null
+
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, item.uri)
+                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                if (w != null && h != null && w > 0 && h > 0) {
+                    vRes = "$w × $h"
+                }
+                val br = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()
+                if (br != null && br > 0) {
+                    bitrate = if (br >= 1_000_000L) {
+                        String.format(Locale.US, "%.2f Mbps (%d kbps)", br / 1_000_000.0, br / 1000L)
+                    } else {
+                        "${br / 1000} kbps"
+                    }
+                }
+                val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                if (!rot.isNullOrBlank()) {
+                    videoRotation = "${rot}°"
+                }
+                mediaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.trim()?.takeIf { it.isNotBlank() }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val fps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
+                    if (!fps.isNullOrBlank()) {
+                        frameRate = "$fps fps"
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(context, item.uri, null)
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("video/") && videoCodec == null) {
+                        videoCodec = mime.substringAfter('/')
+                        if (frameRate == null && fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            frameRate = "${fmt.getInteger(MediaFormat.KEY_FRAME_RATE)} fps"
+                        }
+                    } else if (mime.startsWith("audio/") && audioCodec == null) {
+                        audioCodec = mime.substringAfter('/')
+                        if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            val ch = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            audioChannels = when (ch) {
+                                1 -> "Mono (1 ch)"
+                                2 -> "Stereo (2 ch)"
+                                else -> "$ch channels"
+                            }
+                        }
+                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            val hz = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            audioSampleRate = String.format(Locale.US, "%.1f kHz (%d Hz)", hz / 1000.0, hz)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { extractor.release() }
+            }
+
+            return@withContext MediaMetadataInfo(
+                mediaItem = item,
+                fileExtension = ext,
+                aspectRatio = ratio,
+                videoResolution = vRes,
+                videoCodec = videoCodec,
+                frameRate = frameRate,
+                bitrate = bitrate,
+                videoRotation = videoRotation,
+                mediaTitle = mediaTitle,
+                audioCodec = audioCodec,
+                audioChannels = audioChannels,
+                audioSampleRate = audioSampleRate
+            )
+        }
+
+        var make: String? = null
+        var model: String? = null
+        var lens: String? = null
+        var iso: String? = null
+        var exposure: String? = null
+        var aperture: String? = null
+        var focal: String? = null
+        var focal35: String? = null
+        var flashMode: String? = null
+        var whiteBalance: String? = null
+        var meteringMode: String? = null
+        var exposureBias: String? = null
+        var software: String? = null
+        var artist: String? = null
+        var gps: String? = null
+        var gpsAltitude: String? = null
+        var orientLabel: String? = null
+        var colorSpaceName: String? = null
+
+        val readUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            if (hasLoc) MediaStore.setRequireOriginal(item.uri) else item.uri
+        } else item.uri
+
+        runCatching {
+            context.contentResolver.openInputStream(readUri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                make = exif.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotBlank() }
+                model = exif.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotBlank() }
+                val lensMake = exif.getAttribute(ExifInterface.TAG_LENS_MAKE)?.trim()?.takeIf { it.isNotBlank() }
+                val lensModelRaw = exif.getAttribute(ExifInterface.TAG_LENS_MODEL)?.trim()?.takeIf { it.isNotBlank() }
+                lens = listOfNotNull(lensMake, lensModelRaw).distinct().joinToString(" ").takeIf { it.isNotBlank() }
+                iso = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+                    ?.let { "ISO $it" }
+                exposure = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
+                    ?.toDoubleOrNull()
+                    ?.let { sec -> if (sec < 1.0 && sec > 0.0) "1/${(1.0 / sec).toInt()} s" else "${sec} s" }
+                aperture = exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" }
+                focal = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)
+                    ?.let { raw ->
+                        val parts = raw.split("/")
+                        val mm = if (parts.size == 2 && parts[1].toDoubleOrNull() != 0.0) {
+                            (parts[0].toDouble() / parts[1].toDouble())
+                        } else raw.toDoubleOrNull()
+                        if (mm != null) String.format(Locale.US, "%.1f mm", mm) else raw
+                    }
+                focal35 = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "${it} mm (35mm eq.)" }
+                val flashInt = exif.getAttributeInt(ExifInterface.TAG_FLASH, -1)
+                if (flashInt >= 0) {
+                    flashMode = if ((flashInt and 1) != 0) "Fired" else "Did not fire"
+                }
+                val wbInt = exif.getAttributeInt(ExifInterface.TAG_WHITE_BALANCE, -1)
+                if (wbInt >= 0) {
+                    whiteBalance = if (wbInt == ExifInterface.WHITE_BALANCE_MANUAL.toInt()) "Manual" else "Auto"
+                }
+                val meterInt = exif.getAttributeInt(ExifInterface.TAG_METERING_MODE, -1)
+                if (meterInt >= 0) {
+                    meteringMode = when (meterInt) {
+                        1 -> "Average"
+                        2 -> "Center-weighted"
+                        3 -> "Spot"
+                        4 -> "Multi-spot"
+                        5 -> "Pattern / Matrix"
+                        6 -> "Partial"
+                        else -> "Other ($meterInt)"
+                    }
+                }
+                val biasRaw = exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, Double.NaN)
+                if (!biasRaw.isNaN()) {
+                    exposureBias = String.format(Locale.US, "%+.2f EV", biasRaw)
+                }
+                software = exif.getAttribute(ExifInterface.TAG_SOFTWARE)?.trim()?.takeIf { it.isNotBlank() }
+                artist = exif.getAttribute(ExifInterface.TAG_ARTIST)?.trim()?.takeIf { it.isNotBlank() }
+                val latLong = exif.latLong
+                if (latLong != null) {
+                    gps = String.format(Locale.US, "%.6f, %.6f", latLong[0], latLong[1])
+                }
+                val alt = exif.getAltitude(Double.NaN)
+                if (!alt.isNaN()) {
+                    gpsAltitude = String.format(Locale.US, "%.1f m", alt)
+                }
+                val orientInt = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                orientLabel = when (orientInt) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> "Rotated 90°"
+                    ExifInterface.ORIENTATION_ROTATE_180 -> "Rotated 180°"
+                    ExifInterface.ORIENTATION_ROTATE_270 -> "Rotated 270°"
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> "Flipped Horizontal"
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> "Flipped Vertical"
+                    else -> "Normal (0°)"
+                }
+            }
+        }
+
+        runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+            colorSpaceName = opts.outColorSpace?.name
+        }
+
+        MediaMetadataInfo(
+            mediaItem = item,
+            fileExtension = ext,
+            aspectRatio = ratio,
+            cameraMake = make,
+            cameraModel = model,
+            lensModel = lens,
+            iso = iso,
+            exposureTime = exposure,
+            aperture = aperture,
+            focalLength = focal,
+            focalLength35mm = focal35,
+            flashMode = flashMode,
+            whiteBalance = whiteBalance,
+            meteringMode = meteringMode,
+            exposureBias = exposureBias,
+            software = software,
+            artist = artist,
+            gpsCoordinates = gps,
+            gpsAltitude = gpsAltitude,
+            orientationLabel = orientLabel,
+            colorSpace = colorSpaceName
+        )
+    }
+
+    override suspend fun computeFileHashes(uri: Uri): FileHashInfo? = withContext(ioDispatcher) {
+        runCatching {
+            val md5 = MessageDigest.getInstance("MD5")
+            val sha1 = MessageDigest.getInstance("SHA-1")
+            val sha256 = MessageDigest.getInstance("SHA-256")
+            val sha512 = MessageDigest.getInstance("SHA-512")
+            val buffer = ByteArray(65_536)
+            context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                BufferedInputStream(rawIn, 65_536).use { input ->
+                    var read = input.read(buffer)
+                    while (read > 0) {
+                        md5.update(buffer, 0, read)
+                        sha1.update(buffer, 0, read)
+                        sha256.update(buffer, 0, read)
+                        sha512.update(buffer, 0, read)
+                        read = input.read(buffer)
+                    }
+                }
+            } ?: return@withContext null
+
+            FileHashInfo(
+                md5 = md5.digest().toHexString(),
+                sha1 = sha1.digest().toHexString(),
+                sha256 = sha256.digest().toHexString(),
+                sha512 = sha512.digest().toHexString()
+            )
+        }.getOrNull()
+    }
+
+    private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
+}

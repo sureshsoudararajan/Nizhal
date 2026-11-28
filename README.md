@@ -1,0 +1,319 @@
+# Nizhal (நிழல்)
+
+**A completely offline, open-source, Material 3 photo & video gallery for Android — engineered for speed, complete on-device privacy, hardware-backed encryption, and zero network telemetry.**
+
+> **Version `1.0.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
+
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%20(Android%208.0)-3DDC84.svg?logo=android)](app/build.gradle.kts)
+[![Target SDK](https://img.shields.io/badge/Target%20SDK-37-3DDC84.svg?logo=android)](app/build.gradle.kts)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF.svg?logo=kotlin)](gradle/libs.versions.toml)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.11.01-4285F4.svg)](gradle/libs.versions.toml)
+[![Offline](https://img.shields.io/badge/Network-100%25%20Offline%20(Zero%20INTERNET%20Perm)-critical.svg)](app/src/main/AndroidManifest.xml)
+
+---
+
+## Privacy & Offline Guarantee
+
+- **Zero `android.permission.INTERNET`:** Nizhal does **not** declare or request the Internet permission in [AndroidManifest.xml](app/src/main/AndroidManifest.xml). The app is structurally incapable of uploading photos, telemetry, analytics, or crash dumps.
+- **Zero Cloud Sync & Zero AI:** No face clustering, no remote inference, no third-party SDKs, and no advertisements.
+- **Backup Disabled (`android:allowBackup="false"`):** Local Room indexes, preferences, and encrypted vault archives are never backed up to external cloud storage.
+- **Hardware-Backed Private Vault:** Encrypted vault files use per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key`).
+
+---
+
+## Screenshots
+
+| Photos Timeline | Albums & Storage Overview | File Manager & Utilities | Material 3 Settings |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/home-timeline.jpg" alt="Nizhal Photos Timeline" width="210"/> | <img src="docs/screenshots/albums.jpg" alt="Nizhal Albums View" width="210"/> | <img src="docs/screenshots/file-manager.png" alt="Nizhal File Manager" width="210"/> | <img src="docs/screenshots/settings.png" alt="Nizhal Appearance Settings" width="210"/> |
+| Sticky date groups, media filters, video durations, and multi-select batch Vault/Favorite/Delete/Trash actions | Auto-discovered MediaStore buckets + custom albums, item counts, storage totals, and hidden folder toggle | Internal & SAF (SD Card / USB OTG) storage usage, instant search, Trash, and on-device cleanup utilities | Material 3 themes, 18 curated presets + HSV color wheel, layout controls, Vault visibility, and localization |
+
+---
+
+## Core Features
+
+### Media Browsing, Viewer & Playback
+- **Adaptive Timeline & Grid:** Day, month, or year timeline grouping with configurable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, and multi-selection batch actions (move to Vault, favorite, share, move to Trash, delete permanently).
+- **Full-Screen Pager Viewer:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, and wallpaper setter (Home / Lock / Both).
+- **ExoPlayer Media3 Video Player:** Adaptive buffering, Picture-in-Picture (PiP), gesture brightness/volume controls, playback position memory, mute-on-start toggle, and direct `vault://stream/` encrypted streaming.
+- **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, and `.nomedia` toggle support.
+
+### Built-In Non-Destructive Media Editor
+- Crop, freeform/aspect ratio transforms, rotate (90°/180°/270°), flip (horizontal/vertical), brightness/contrast/saturation/warmth sliders, color presets, draw/annotate overlays, and clean export without overwriting originals unless requested.
+
+### File Manager & Cleanup Utilities
+- **Storage Inspector:** Live internal storage bar + separate Photos/Videos breakdown + **Storage Access Framework (SAF)** integration for external SD cards and USB OTG drives.
+- **Cleanup Utilities:** Duplicate file hash finder, large video/file locator, blurry image detector, screenshot manager, and recoverable in-app Recycle Bin (Trash) with restore or permanent purge.
+
+### Private Vault & App Lock
+- **Hybrid AES-256-GCM Vault (`NZL2` & `NZL3`):**
+  - **`NZL3` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index AAD so ExoPlayer seeks and plays multi-GB movies directly via `VaultStreamDataSource` + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext temp files on disk.
+  - **`NZL2` Envelope Format:** High-speed buffered AES-256-GCM encryption for photos and smaller items with encrypted cached thumbnails.
+- **Swipeable Vault Pager Viewer:** Swipe horizontally across decrypted Vault photos and directly-streamed videos with pinch-to-zoom, automatic off-page video pause, and strict **Restore** lock protection until decryption completes cleanly.
+- **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (65,536 iterations) hashed PIN (4–8 digits), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code with a one-tap **Save Recovery Code Screenshot** button.
+- **Stealth & Safety Controls:** Configurable bottom navigation bar **Show/Hide Vault** toggle, configurable auto-lock timeout, and a clear **App Storage Warning** reminding users that clearing Android App Storage permanently deletes private vault archives.
+
+### Personalization, Localization & Inspector
+- **Theming Engine:** `SYSTEM`, `LIGHT`, `DARK`, true-black `AMOLED`, and `CUSTOM` theme modes, **18 presets** (17 curated palettes + Android 12+ Material You Dynamic Color), custom HSV accent color wheel, live font scaling, and Reduced Animations accessibility toggle.
+- **Bilingual UI (English & Tamil / தமிழ்):** Complete English and Tamil translations (`values/strings_v2.xml`, `values-ta/strings_v2.xml`) switchable in-app.
+- **Device & Storage Inspector:** Offline SoC, ABI, display DPI/refresh rate, memory, and sensor hardware diagnostics screen.
+
+---
+
+## Architecture & Cryptographic Diagrams
+
+### 1. Multi-Module Clean Architecture
+
+```mermaid
+flowchart TD
+    App[":app\n(MainActivity, NizhalNavHost, Hilt DI Root)"]
+
+    subgraph Features["Feature Modules (Jetpack Compose + ViewModels)"]
+        FHome[":feature:home"]
+        FAlbums[":feature:albums"]
+        FViewer[":feature:viewer"]
+        FEditor[":feature:editor"]
+        FManager[":feature:manager"]
+        FPrivacy[":feature:privacy"]
+        FMeta[":feature:metadata"]
+        FSet[":feature:settings"]
+        FAbout[":feature:about"]
+        FDev[":feature:deviceinfo"]
+    end
+
+    subgraph Core["Core Domain & Data Modules"]
+        CUI[":core:ui\n(Theme, 18 Presets, Components, EN/TA Strings)"]
+        CMedia[":core:media\n(MediaStore, SAF, Cleanup Scanners, VaultStreamDataSource)"]
+        CSec[":core:security\n(VaultManager, AppLockManager, BiometricHelper)"]
+        CDB[":core:database\n(Room: VaultMedia, CustomAlbums, Favorites, Playback)"]
+        CDS[":core:datastore\n(Preferences DataStore: Theme, Layout, Nav Order)"]
+        CCom[":core:common\n(Formatters, Sort Enums, ProjectMetadata)"]
+    end
+
+    App --> Features
+    Features --> CUI
+    Features --> CCom
+    FHome --> CMedia
+    FAlbums --> CMedia
+    FManager --> CMedia
+    FViewer --> CMedia
+    FViewer --> CSec
+    FPrivacy --> CSec
+    FPrivacy --> FViewer
+    FSet --> CDS
+    App --> CDB
+    App --> CDS
+    App --> CSec
+```
+
+### 2. Private Vault Envelope Encryption (`NZL2` & `NZL3`) & Zero-Temp Video Streaming
+
+```mermaid
+flowchart LR
+    Plain["Original Media\n(Photo or 5+ GB Video)"] --> WrapKey["Generate Random 256-bit File Key\nWrap with AndroidKeyStore Master Key\n(AES/GCM/NoPadding)"]
+    WrapKey -->|Photos & Images| NZL2["NZL2 Archive\nHeader + Wrapped Key + AES-256-GCM Payload"]
+    WrapKey -->|Videos & Large Media| NZL3["NZL3 Chunked Archive\n1 MiB Chunks + XOR Chunk Nonce + Chunk Index AAD"]
+
+    NZL2 -->|Vault Image Pager| Preview["Decrypt to App Cache on Demand\n(Cleared on Lock / Exit)"]
+    NZL3 -->|vault://stream/id| Stream["VaultRandomAccessReader + VaultStreamDataSource\nO(1) Chunk Seek in ~1 MiB RAM"]
+    Stream --> Exo["AndroidX Media3 ExoPlayer\n(Zero Plaintext Disk File)"]
+
+    Pin["PIN / Recovery Code / Answers"] -->|PBKDF2WithHmacSHA256\n65,536 iters + 16B Salt| EncPrefs["EncryptedSharedPreferences\n(AES256-SIV Key + AES256-GCM Value)"]
+```
+
+### 3. CI / Signed Release Pipeline
+
+```mermaid
+flowchart LR
+    Tag["Git Push Tag v1.0.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Secrets --> Tests["./gradlew testDebugUnitTest"]
+    Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
+    Release --> Debug["./gradlew :app:assembleDebug"]
+    Debug --> Verify["apksigner verify --print-certs\n(All Release APKs Must Be Signed)"]
+    Verify --> Assets["Package Release Assets\narm64-v8a · armeabi-v7a · x86 · x86_64 · universal · debug\n+ SHA256SUMS.txt + Source Tar/Zip"]
+```
+
+---
+
+## APK Variants & Installation
+
+Download pre-built binaries from the **[GitHub Releases (`v1.0.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.0.0)** page.
+
+### Release Asset Matrix (`v1.0.0`)
+
+| File Name | ABI / Variant | Recommended For | Signing Status |
+| :--- | :--- | :--- | :--- |
+| `nizhal-v1.0.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.0.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.0.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.0.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.0.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.0.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every APK download | Checksum Manifest |
+
+### Verify & Install via ADB
+
+```bash
+# Verify downloaded APK integrity
+sha256sum -c SHA256SUMS.txt
+
+# Install the arm64-v8a release APK onto a connected device
+adb install -r nizhal-v1.0.0-arm64-v8a.apk
+
+# Or install the standalone debug APK side-by-side
+adb install -r nizhal-v1.0.0-debug.apk
+```
+
+> [!CAUTION]
+> All Private Vault files and recovery secrets live strictly inside Nizhal's private app storage and Android Keystore. Clearing Android **App Storage / Data** or uninstalling the app permanently destroys Vault contents that have not been restored first.
+
+---
+
+## Project Structure
+
+Nizhal is organized into **17 Gradle modules** defined in [settings.gradle.kts](settings.gradle.kts):
+
+```text
+Nizhal/
+├── app/                   # Application entry, MainActivity, Navigation graph, ProGuard rules
+├── core/
+│   ├── common/            # Shared formatters, ProjectMetadata, enum options
+│   ├── database/          # Room database, DAOs, Entities (VaultMedia, CustomAlbum, Trash, Favorites)
+│   ├── datastore/         # Typed UserPreferences DataStore & bottom navigation customization
+│   ├── media/             # MediaStore queries, SAF external tree helper, duplicate/blur/large scanners, VaultStreamDataSource
+│   ├── security/          # VaultManager (NZL2/NZL3 AES-GCM), AppLockManager (PBKDF2), BiometricHelper
+│   └── ui/                # Material 3 themes, 18 ColorPresets, custom wheel, shared UI, EN & TA strings
+├── feature/
+│   ├── about/             # Version info, open-source licenses, developer UPI card, GitHub links
+│   ├── albums/            # Auto-detected folders & custom albums management
+│   ├── deviceinfo/        # Offline SoC, display, RAM, ABI, and sensor hardware diagnostics
+│   ├── editor/            # On-device image crop, transform, color adjustments & annotation editor
+│   ├── home/              # Timeline feed, filters, date/layout controls, batch multi-select actions
+│   ├── manager/           # Storage breakdown, SAF browser, Trash & media cleanup utilities
+│   ├── metadata/          # Full EXIF & media metadata viewer
+│   ├── privacy/           # Private Vault UI, swipeable encrypted pager, PIN/Biometric lock & Recovery screens
+│   ├── settings/          # Appearance, layout, vault hiding, lock timings, language & warning controls
+│   └── viewer/            # HorizontalPager photo/video viewer, ExoPlayer VideoPlayerView & PiP
+└── docs/screenshots/      # Device screenshots embedded in documentation
+```
+
+---
+
+## Building From Source
+
+### Prerequisites
+
+| Component | Required Version | Configuration File |
+| :--- | :--- | :--- |
+| **JDK** | Java 21 (Temurin / OpenJDK 21) | [app/build.gradle.kts](app/build.gradle.kts), [android-ci.yml](.github/workflows/android-ci.yml) |
+| **Gradle Wrapper** | `9.6.0` (bundled `./gradlew`) | [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties) |
+| **Android Gradle Plugin** | `9.5.3` | [gradle/libs.versions.toml](gradle/libs.versions.toml) |
+| **Kotlin / KSP** | Kotlin `2.2.10` · KSP `2.3.14` | [gradle/libs.versions.toml](gradle/libs.versions.toml) |
+| **Android SDK** | Compile/Target SDK `37` (`minorApiLevel = 2`) · Min SDK `26` | [app/build.gradle.kts](app/build.gradle.kts) |
+
+### Local Build Commands
+
+```bash
+# Clone the repository
+git clone git@github.com:sureshsoudararajan/Nizhal.git
+cd Nizhal
+
+# Run unit tests (12 Robolectric / JUnit test suites across app, core, and feature modules)
+./gradlew testDebugUnitTest
+
+# Build debug APK (applicationId: com.nizhal.gallery.debug)
+./gradlew :app:assembleDebug
+
+# Run Android Lint on app debug variant
+./gradlew :app:lintDebug
+```
+
+### Signed Release Build Setup
+
+To build locally signed multi-ABI and universal APKs, configure `keystore.properties` (ignored by [.gitignore](.gitignore) — **never commit keystores or passwords**):
+
+```properties
+storeFile=nizhal-release.keystore
+storePassword=YOUR_KEYSTORE_PASSWORD
+keyAlias=YOUR_KEY_ALIAS
+keyPassword=YOUR_KEY_PASSWORD
+```
+
+Then run:
+
+```bash
+./gradlew :app:assembleRelease -PreleaseAbiSplits
+```
+
+Generated APKs are placed under `app/build/outputs/apk/release/` (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`, `universal`).
+
+### GitHub Actions CI & Release Secrets
+
+- **CI ([android-ci.yml](.github/workflows/android-ci.yml)):** Runs `testDebugUnitTest`, `:app:assembleDebug`, and `lint` on every push to `main`/`develop` and pull requests targeting `main`.
+- **Tagged Releases ([release.yml](.github/workflows/release.yml)):** Triggered automatically on `v*` tags (e.g., `v1.0.0`) or manual `workflow_dispatch`. Uses four GitHub Repository Secrets:
+  - `RELEASE_KEYSTORE_BASE64`
+  - `RELEASE_KEYSTORE_PASSWORD`
+  - `RELEASE_KEY_ALIAS`
+  - `RELEASE_KEY_PASSWORD`
+
+---
+
+## Dependencies & Open-Source Licenses
+
+All library coordinates and exact versions below match [gradle/libs.versions.toml](gradle/libs.versions.toml):
+
+| Category | Dependency / Artifact | Version | Purpose | License |
+| :--- | :--- | :---: | :--- | :--- |
+| **Build & Language** | `com.android.application` / `com.android.library` (AGP) | `9.5.3` | Android build system & ABI splits | Apache-2.0 |
+| **Build & Language** | Kotlin & `org.jetbrains.kotlin.plugin.compose` | `2.2.10` | Kotlin compiler & Compose compiler plugin | Apache-2.0 |
+| **Build & Language** | `com.google.devtools.ksp` (KSP) | `2.3.14` | Symbol processing for Room & Hilt | Apache-2.0 |
+| **Build & Language** | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.11.0` | Asynchronous coroutines & Flow | Apache-2.0 |
+| **UI & Compose** | `androidx.compose:compose-bom` (`ui`, `ui-graphics`, `ui-tooling-preview`, `material3`, `material3-window-size-class`, `material-icons-extended`, `animation`, `foundation`, `runtime`) | `2026.11.01` | Declarative Material 3 UI, Pager & animations | Apache-2.0 |
+| **AndroidX Core** | `androidx.core:core-ktx` · `androidx.appcompat:appcompat` | `1.19.1` / `1.8.0` | Compat utilities & in-app per-app locale switching | Apache-2.0 |
+| **AndroidX Core** | `androidx.activity:activity-compose` · `androidx.core:core-splashscreen` | `1.13.0` / `1.2.0` | Edge-to-edge activity & Android 12+ splash screen | Apache-2.0 |
+| **Lifecycle & Nav** | `androidx.lifecycle:lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose` | `2.11.1` | Lifecycle-aware state collection & ViewModels | Apache-2.0 |
+| **Lifecycle & Nav** | `androidx.navigation:navigation-compose` | `2.10.2` | Compose multi-module navigation host | Apache-2.0 |
+| **DI** | `com.google.dagger:hilt-android`, `hilt-compiler` | `2.60.1` | Compile-time dependency injection | Apache-2.0 |
+| **DI** | `androidx.hilt:hilt-navigation-compose` | `1.4.0` | Scoping ViewModels to navigation routes | Apache-2.0 |
+| **Persistence** | `androidx.room:room-runtime`, `room-ktx`, `room-compiler`, `room-testing` | `2.8.5` | Local SQLite DB (Vault, Custom Albums, Trash, Playback) | Apache-2.0 |
+| **Persistence** | `androidx.datastore:datastore-preferences` | `1.3.0` | Typed user preferences & appearance settings | Apache-2.0 |
+| **Media & Storage** | `io.coil-kt:coil-compose`, `coil-video` | `2.7.0` | Offline memory/disk image & video thumbnail decoding | Apache-2.0 |
+| **Media & Storage** | `androidx.media3:media3-exoplayer`, `media3-ui`, `media3-session` | `1.11.1` | Local & encrypted stream video playback + PiP | Apache-2.0 |
+| **Media & Storage** | `androidx.exifinterface:exifinterface` · `androidx.documentfile:documentfile` | `1.4.2` / `1.1.0` | EXIF metadata reading & SAF external SD/USB traversal | Apache-2.0 |
+| **Background** | `androidx.work:work-runtime-ktx` | `2.12.0` | Background indexing & media maintenance jobs | Apache-2.0 |
+| **Security** | `androidx.biometric:biometric` · `androidx.security:security-crypto` | `1.1.0` | Fingerprint/face prompt & encrypted SharedPreferences | Apache-2.0 |
+| **Testing** | `junit:junit` | `4.13.2` | JVM unit test runner | EPL-1.0 |
+| **Testing** | `org.robolectric:robolectric` | `4.18.1` | Android framework & Compose UI Robolectric tests | MIT |
+| **Testing** | `androidx.test:core`, `runner` · `androidx.test.ext:junit` · `androidx.test.espresso:espresso-core` · `kotlinx-coroutines-test` | `1.7.0` / `1.3.0` / `3.6.1` / `1.11.0` | Test harness, Compose test rules & coroutine test dispatchers | Apache-2.0 |
+
+---
+
+## Credits & Acknowledgments
+
+Nizhal is built by **[Suresh Soundararajan](https://github.com/sureshsoudararajan)** using open-source software created by these communities:
+
+- **Google / AndroidX & Jetpack Teams** — Jetpack Compose, Material 3, Media3 ExoPlayer, Room, DataStore, WorkManager, Biometric, Security Crypto, ExifInterface, DocumentFile, and Navigation.
+- **JetBrains & Open-Source Contributors** — Kotlin, Kotlinx Coroutines, and KSP.
+- **Coil Contributors** (`io.coil-kt`) — Fast, lightweight Compose image & video frame loading.
+- **Dagger / Google** — Hilt compile-time dependency injection.
+- **JUnit, Robolectric & Espresso Teams** — Offline unit and Android framework verification tooling.
+
+---
+
+## Support the Developer
+
+Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memories safe and makes your gallery experience better, you can directly support development via UPI (also available inside **Settings** and **About** in the app):
+
+- **Developer:** Suresh Soundararajan
+- **UPI ID:** `sureshsoundararajan18@ptyes`
+
+---
+
+## Contributing, Security & License
+
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
+- **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`.
+- **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.

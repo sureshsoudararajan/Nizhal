@@ -1,0 +1,206 @@
+package com.nizhal.gallery.core.security
+
+import android.content.Context
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import com.nizhal.gallery.core.database.dao.VaultMediaDao
+import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+
+@RunWith(RobolectricTestRunner::class)
+class AppLockManagerTest {
+
+    @Test
+    fun `pin hashing verifies valid pin never stores plaintext and generates working recovery code`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_secure_lock", Context.MODE_PRIVATE)
+        val manager = AppLockManager(context, prefs)
+        manager.clearPin()
+        assertFalse(manager.hasPinConfigured())
+
+        val recovery = manager.setPin("2580")
+        assertTrue(manager.hasPinConfigured())
+        assertEquals(4, manager.getConfiguredPinLength())
+        assertTrue(manager.hasRecoveryCodeConfigured())
+        assertNotEquals("2580", recovery)
+        // Verify raw prefs do NOT store plaintext PIN
+        assertFalse(prefs.all.values.any { it.toString() == "2580" })
+
+        // Strictly enforce 4 or 6 digits
+        var rejectedFiveDigit = false
+        try {
+            manager.setPin("12345")
+        } catch (_: IllegalArgumentException) {
+            rejectedFiveDigit = true
+        }
+        assertTrue(rejectedFiveDigit)
+
+        assertTrue(manager.checkCurrentPin("2580"))
+        assertFalse(manager.checkCurrentPin("9999"))
+
+        manager.lockApp()
+        assertFalse(manager.isAppUnlocked.value)
+        assertFalse(manager.isVaultUnlocked.value)
+
+        assertFalse(manager.verifyPin("1111", LockTarget.APP))
+        assertFalse(manager.isAppUnlocked.value)
+
+        // Unlocking App must NOT automatically unlock Private Vault
+        assertTrue(manager.verifyPin("2580", LockTarget.APP))
+        assertTrue(manager.isAppUnlocked.value)
+        assertFalse(manager.isVaultUnlocked.value)
+
+        // Unlocking Private Vault specifically unlocks Vault
+        assertTrue(manager.verifyPin("2580", LockTarget.VAULT))
+        assertTrue(manager.isVaultUnlocked.value)
+
+        // Immediate auto-lock when autoLockSeconds == 0 vs stays unlocked on timed delay
+        manager.onVaultScreenLeft(autoLockSeconds = 60)
+        assertTrue(manager.isVaultUnlocked.value)
+        manager.onVaultScreenLeft(autoLockSeconds = 0)
+        assertFalse(manager.isVaultUnlocked.value)
+
+        // Credentials check helpers (for Change PIN & Disable Lock)
+        assertTrue(manager.checkRecoveryCode(recovery))
+        assertFalse(manager.checkRecoveryCode("INVALID-CODE"))
+
+        // Security questions unlock Vault cleanly
+        manager.setSecurityQuestions("First pet?", "NizhalDog", "Birth city?", "Chennai")
+        assertTrue(manager.hasSecurityQuestionsConfigured())
+        assertFalse(manager.verifySecurityAnswers("wrong", "Chennai", LockTarget.VAULT))
+        assertTrue(manager.verifySecurityAnswers("nizhaldog", "chennai", LockTarget.VAULT))
+        assertTrue(manager.isVaultUnlocked.value)
+
+        // 6-digit PIN support
+        val recovery6 = manager.setPin("258014")
+        assertEquals(6, manager.getConfiguredPinLength())
+        manager.lockVault()
+        assertFalse(manager.isVaultUnlocked.value)
+        assertTrue(manager.verifyRecoveryCode(recovery6, LockTarget.VAULT))
+        assertTrue(manager.isVaultUnlocked.value)
+
+        manager.clearPin()
+        assertFalse(manager.hasPinConfigured())
+    }
+
+    @Test
+    fun `vault manager encrypts with AES-GCM and decrypts identically`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = MutableStateFlow<List<VaultMediaEntity>>(emptyList())
+        var nextId = 1L
+        val fakeDao = object : VaultMediaDao {
+            override fun getAllVaultMedia(): Flow<List<VaultMediaEntity>> = store
+            override suspend fun getById(id: Long): VaultMediaEntity? = store.value.find { it.id == id }
+            override suspend fun insert(item: VaultMediaEntity): Long {
+                val id = nextId++
+                store.value = store.value + item.copy(id = id)
+                return id
+            }
+            override suspend fun deleteById(id: Long) {
+                store.value = store.value.filterNot { it.id == id }
+            }
+        }
+
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val vault = VaultManager(context, fakeDao, key)
+
+        val plainBytes = ByteArray(150_000) { (it % 251).toByte() }
+        val sourceFile = File(context.cacheDir, "secret_src.jpg").apply { writeBytes(plainBytes) }
+
+        val stored = vault.encryptAndStore(
+            sourceUri = Uri.fromFile(sourceFile),
+            originalMediaId = 55L,
+            originalPath = sourceFile.absolutePath,
+            displayName = "secret_src.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = plainBytes.size.toLong(),
+            isVideo = false
+        ).getOrThrow()
+
+        val vaultFile = File(File(context.filesDir, "nizhal_vault"), stored.encryptedFileName)
+        assertTrue(vaultFile.exists())
+        val rawVaultBytes = vaultFile.readBytes()
+        assertFalse(rawVaultBytes.contentEquals(plainBytes))
+        // Confirm v2 envelope header ('NZL2') is written
+        assertEquals('N'.code.toByte(), rawVaultBytes[0])
+        assertEquals('Z'.code.toByte(), rawVaultBytes[1])
+        assertEquals('L'.code.toByte(), rawVaultBytes[2])
+        assertEquals('2'.code.toByte(), rawVaultBytes[3])
+
+        val decrypted = vault.decryptToPreviewFile(stored).getOrThrow()
+        assertArrayEquals(plainBytes, decrypted.readBytes())
+
+        // Also verify legacy v1 format ([ivLen(12..16)][iv][direct ciphertext]) still decrypts identically
+        val legacyFileName = "legacy_v1_item.nzl"
+        val legacyArchive = File(File(context.filesDir, "nizhal_vault"), legacyFileName)
+        val legacyCipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key)
+        }
+        val legacyIv = legacyCipher.iv
+        val legacyCipherBytes = legacyCipher.doFinal(plainBytes)
+        legacyArchive.outputStream().use { fos ->
+            fos.write(legacyIv.size)
+            fos.write(legacyIv)
+            fos.write(legacyCipherBytes)
+        }
+        val legacyEntity = stored.copy(id = 999L, encryptedFileName = legacyFileName, displayName = "legacy_src.jpg")
+        val legacyDecrypted = vault.decryptToPreviewFile(legacyEntity).getOrThrow()
+        assertArrayEquals(plainBytes, legacyDecrypted.readBytes())
+        // Confirm legacy archive auto-migrated cleanly to NZL2 envelope format and still decrypts identically
+        val upgradedHeader = legacyArchive.readBytes().take(4).toByteArray()
+        assertArrayEquals(byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '2'.code.toByte()), upgradedHeader)
+        val reDecrypted = vault.decryptToPreviewFile(legacyEntity.copy(id = 1000L)).getOrThrow()
+        assertArrayEquals(plainBytes, reDecrypted.readBytes())
+
+        // Verify NZL3 seekable chunked encryption & random-access reads across multiple 1MB chunks for videos
+        val videoPlain = ByteArray(2_400_000) { ((it * 31) % 253).toByte() }
+        val videoFile = File(context.cacheDir, "movie_src.mp4").apply { writeBytes(videoPlain) }
+        val videoStored = vault.encryptAndStore(
+            sourceUri = Uri.fromFile(videoFile),
+            originalMediaId = 77L,
+            originalPath = videoFile.absolutePath,
+            displayName = "movie_src.mp4",
+            mimeType = "video/mp4",
+            sizeBytes = videoPlain.size.toLong(),
+            isVideo = true
+        ).getOrThrow()
+        assertTrue(vault.isSeekableEncrypted(videoStored))
+        vault.openRandomAccessReader(videoStored).getOrThrow().use { reader ->
+            assertEquals(videoPlain.size.toLong(), reader.totalPlainSize)
+            val probePositions = listOf(1_500_000L to 4096, 0L to 128, 1_048_570L to 64, 2_399_900L to 100)
+            probePositions.forEach { (pos, len) ->
+                val slice = ByteArray(len)
+                val readCount = reader.readAt(pos, slice, 0, len)
+                assertTrue(readCount > 0)
+                val expected = videoPlain.copyOfRange(pos.toInt(), pos.toInt() + readCount)
+                assertArrayEquals(expected, slice.copyOf(readCount))
+            }
+        }
+        val fullVideoOut = vault.decryptToPreviewFile(videoStored).getOrThrow()
+        assertArrayEquals(videoPlain, fullVideoOut.readBytes())
+        assertTrue(vault.deleteVaultItem(videoStored.id))
+        videoFile.delete()
+        fullVideoOut.delete()
+
+        assertTrue(vault.deleteVaultItem(stored.id))
+        assertFalse(vaultFile.exists())
+        legacyArchive.delete()
+        legacyDecrypted.delete()
+        reDecrypted.delete()
+        assertTrue(fakeDao.getAllVaultMedia().first().isEmpty())
+    }
+}

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="delete_options_title">ஊடகத்தை நீக்கு</string>
+    <string name="delete_options_message_single">இந்த உருப்படியை மறுசுழற்சி தொட்டிக்கு நகர்த்தவா அல்லது சேமிப்பகத்தில் இருந்து நிரந்தரமாக நீக்கவா என்பதைத் தேர்ந்தெடுக்கவும்.</string>
+    <string name="delete_options_message_multi">தேர்ந்தெடுத்த %d உருப்படிகளை மறுசுழற்சி தொட்டிக்கு நகர்த்தவா அல்லது நிரந்தரமாக நீக்கவா என்பதைத் தேர்ந்தெடுக்கவும்.</string>
+    <string name="move_to_recycle_bin">மறுசுழற்சி தொட்டிக்கு நகர்த்து</string>
+    <string name="delete_permanently">நிரந்தரமாக நீக்கு</string>
+    <string name="permanent_delete_warning_title">நிரந்தரமாக நீக்கவா?</string>
+    <string name="permanent_delete_warning_message">தேர்ந்தெடுத்த ஊடகங்கள் சாதனத்திலிருந்து நிரந்தரமாக அழிக்கப்படும். இதை மீட்க முடியாது.</string>
+    <string name="vault_permanent_delete_warning">தனிப்பட்ட பெட்டகத்திலிருந்து %d கோப்பு(கள்) நிரந்தரமாக நீக்கவா? இவற்றை மீட்க முடியாது.</string>
+
+    <string name="pin_rule_4_or_6">PIN 4 அல்லது 6 இலக்கங்களாக இருக்க வேண்டும்</string>
+    <string name="pin_length_label">PIN நீளம்</string>
+    <string name="pin_digits_option">%d இலக்கங்கள்</string>
+    <string name="enter_current_pin">தற்போதைய PIN உள்ளிடவும்</string>
+    <string name="current_pin_incorrect">தற்போதைய PIN தவறானது</string>
+    <string name="verify_current_pin_to_change">புதிய PIN அமைக்கும் முன் தற்போதைய PIN-ஐ சரிபார்க்கவும்</string>
+    <string name="verify_current_pin_to_disable">பூட்டை முடக்க தற்போதைய PIN-ஐ சரிபார்க்கவும்</string>
+    <string name="private_folder_lock">தனிப்பட்ட கோப்புறை பூட்டு</string>
+    <string name="private_folder_lock_subtitle">தனிப்பட்ட பெட்டகத்தை திறக்க PIN அல்லது பயோமெட்ரிக் தேவை</string>
+    <string name="lock_entire_app">செயலி திறக்கும்போது பூட்டு</string>
+    <string name="lock_entire_app_subtitle">தனிப்பட்ட பெட்டகம் மட்டும் பூட்டப்பட வேண்டுமெனில் இதை அணைத்திருக்கவும்</string>
+    <string name="vault_auto_lock_title">தனிப்பட்ட கோப்புறை தானியங்கி பூட்டு</string>
+    <string name="immediately">உடனடியாக</string>
+    <string name="after_seconds">%d வினாடிகள்</string>
+    <string name="after_minute">1 நிமிடம்</string>
+    <string name="after_minutes">%d நிமிடங்கள்</string>
+    <string name="unlock_private_vault">தனிப்பட்ட பெட்டகத்தைத் திற</string>
+    <string name="unlock_nizhal_app">நிழல் செயலியைத் திற</string>
+
+    <string name="security_questions">பாதுகாப்பு கேள்விகள்</string>
+    <string name="security_questions_subtitle">மீட்புக் குறியீடு தொலைந்தால் PIN-ஐ மீட்டெடுக்க பயன்படும்</string>
+    <string name="security_question_1">பாதுகாப்பு கேள்வி 1</string>
+    <string name="security_question_2">பாதுகாப்பு கேள்வி 2</string>
+    <string name="security_answer_1">பதில் 1</string>
+    <string name="security_answer_2">பதில் 2</string>
+    <string name="security_questions_saved">பாதுகாப்பு கேள்விகள் சேமிக்கப்பட்டன</string>
+    <string name="unlock_with_security_questions">பாதுகாப்பு கேள்விகள்</string>
+    <string name="security_answers_mismatch">பதில்கள் பொருந்தவில்லை</string>
+    <string name="reset_pin_after_recovery">அடையாளம் சரிபார்க்கப்பட்டது. புதிய 4 அல்லது 6 இலக்க PIN அமைக்கவும்.</string>
+    <string name="recovery_screenshot_allowed">இந்தக் குறியீட்டைச் சேமிக்க ஸ்கிரீன்ஷாட் எடுக்க தற்காலிகமாக அனுமதி உள்ளது.</string>
+
+    <string name="encrypting_please_wait">%d கோப்பு(கள்) மறையாக்கப்படுகிறது, காத்திருக்கவும்…</string>
+    <string name="restoring_please_wait">%d கோப்பு(கள்) மீட்டெடுக்கப்படுகிறது, காத்திருக்கவும்…</string>
+    <string name="deleting_please_wait">கோப்பு(கள்) நீக்கப்படுகிறது, காத்திருக்கவும்…</string>
+    <string name="select_files_to_hide">மறைக்க வேண்டிய படங்கள் மற்றும் காணொளிகளைத் தேர்ந்தெடுக்கவும்</string>
+    <string name="restore_selected">மீட்டெடு (%d)</string>
+    <string name="delete_selected">நீக்கு (%d)</string>
+    <string name="vault_empty_subtitle">தனிப்பட்ட சேமிப்பகத்தில் கோப்புகளை மறையாக்க + பொத்தானைத் தட்டவும்</string>
+
+    <string name="all_files_permission_title">கோப்பு மாற்ற அனுமதி வழங்கவும்</string>
+    <string name="all_files_permission_message">ஒவ்வொரு முறையும் கணினி அனுமதி கேட்காமல் நீக்க, பெயர் மாற்ற மற்றும் பெட்டகத்திற்கு நகர்த்த ஒருமுறை அனுமதி வழங்கவும்.</string>
+    <string name="grant_access">அமைப்புகளைத் திற</string>
+    <string name="not_now">இப்போது வேண்டாம்</string>
+    <string name="all_files_access_granted">அனைத்து கோப்பு அனுமதியும் வழங்கப்பட்டது</string>
+
+    <string name="file_checksums">கோப்பு செக்சம் &amp; சரிபார்ப்பு</string>
+    <string name="compute_checksums">செக்சம் கணக்கிடு</string>
+    <string name="computing_hashes">MD5, SHA-1, SHA-256, SHA-512 கணக்கிடப்படுகிறது…</string>
+    <string name="verify_hash_hint">சரிபார்க்க MD5, SHA-1, SHA-256 அல்லது SHA-512 ஹாஷை ஒட்டவும்</string>
+    <string name="hash_match_ok">சரி (OK) — %s உடன் பொருந்துகிறது</string>
+    <string name="hash_mismatch_wrong">தவறு (Wrong) — ஹாஷ் பொருந்தவில்லை</string>
+    <string name="hash_unavailable">ஹாஷ் கணக்கிட கோப்பைப் படிக்க முடியவில்லை</string>
+    <string name="copy_hash">%s நகலெடு</string>
+
+    <string name="hidden_files_album">மறைக்கப்பட்ட கோப்புகள்</string>
+    <string name="hidden_files_subtitle">முதன்மை கேலரியில் இருந்து மறைக்கப்பட்டவை</string>
+    <string name="unhide">வெளிப்படுத்து</string>
+    <string name="utility_strip_gps_title">ஒட்டுமொத்த GPS நீக்கம்</string>
+    <string name="utility_strip_gps_subtitle">தேர்ந்தெடுத்த படங்களிலிருந்து GPS இருப்பிடத்தை நீக்கு</string>
+    <string name="utility_collage_title">படத் தொகுப்பு (Collage) உருவாக்கி</string>
+    <string name="utility_collage_subtitle">2–9 படங்களை ஒன்றாகச் சேர்த்து படத்தொகுப்பு உருவாக்கு</string>
+    <string name="utility_broken_media_title">0-பைட் / பழுதான கோப்பு சோதனை</string>
+    <string name="utility_broken_media_subtitle">காலியான அல்லது பழுதான கோப்புகளைக் கண்டறி</string>
+    <string name="utility_hash_lookup_title">கோப்பு ஹாஷ் சரிபார்ப்பான்</string>
+    <string name="utility_hash_lookup_subtitle">MD5 / SHA-256 ஹாஷ் கணக்கிட்டு சரிபார்</string>
+    <string name="select_media_for_utility">கோப்புகளைத் தேர்ந்தெடு</string>
+    <string name="create_collage">படத்தொகுப்பு உருவாக்கு</string>
+    <string name="strip_gps_action">GPS நீக்கு (%d)</string>
+    <string name="scan_broken_media">பழுதான கோப்புகளைத் தேடு</string>
+    <string name="no_broken_media_found">பழுதான அல்லது காலியான ஊடகக் கோப்புகள் இல்லை</string>
+
+    <string name="effects">விளைவுகள்</string>
+    <string name="frame">சட்டம்</string>
+    <string name="vignette">விக்னெட்</string>
+    <string name="sharpen">கூர்மைப்படுத்து</string>
+    <string name="blur">மங்கலாக்கு</string>
+    <string name="pixelate">பிக்சலேட்</string>
+    <string name="straighten">நேராக்கு</string>
+    <string name="fade">மங்கல்</string>
+    <string name="hue">நிறச்சாயல்</string>
+    <string name="compare_original">அசலுடன் ஒப்பிடு</string>
+    <string name="reset_edits">மாற்றங்களை மீட்டமை</string>
+    <string name="rotate_left">இடதுபுறம் -90°</string>
+    <string name="rotate_180">180°</string>
+
+    <string name="nav_vault">பெட்டகம்</string>
+    <string name="show_vault_tab">தனிப்பட்ட பெட்டகத் தாவலைக் காட்டு</string>
+    <string name="show_bottom_bar">கீழ் வழிசெலுத்தல் பட்டையைக் காட்டு</string>
+    <string name="unhide_bottom_bar">பட்டையைக் காட்டு</string>
+    <string name="verify_with_pin">தற்போதைய PIN</string>
+    <string name="verify_with_recovery">மீட்புக் குறியீடு</string>
+    <string name="verify_with_questions">பாதுகாப்பு கேள்விகள்</string>
+
+    <!-- Extended Palette Presets & Color Wheel -->
+    <string name="crimson_red">கருஞ்சிவப்பு</string>
+    <string name="coral_blossom">பவள ஆரஞ்சு</string>
+    <string name="amber_gold">அம்பர் தங்கம்</string>
+    <string name="lime_moss">எலுமிச்சை பச்சை</string>
+    <string name="teal_cyan">நீலப்பச்சை</string>
+    <string name="sky_azure">வான நீலம்</string>
+    <string name="indigo_night">இண்டிகோ இரவு</string>
+    <string name="lavender_mist">லாவெண்டர் பனி</string>
+    <string name="plum_berry">பிளம் ஊதா</string>
+    <string name="chocolate_espresso">சாக்லேட் பழுப்பு</string>
+    <string name="slate_graphite">சாம்பல் நீலம்</string>
+    <string name="color_wheel_hint">நிறச் சக்கரத்தில் இழுத்துத் தேர்ந்தெடுக்கவும்</string>
+    <string name="brightness_slider">பிரகாசம்</string>
+    <string name="saturation_slider">செறிவு</string>
+    <string name="hex_color_label">ஹெக்ஸ் நிறம் (#RRGGBB)</string>
+
+    <!-- Batch Vault Move, Recovery Screenshot, Decrypt Guard -->
+    <string name="moved_to_vault_count">%d உருப்படி(கள்) தனிப்பட்ட பெட்டகத்திற்கு நகர்த்தப்பட்டன</string>
+    <string name="save_screenshot">ஸ்கிரீன்ஷாட் சேமி</string>
+    <string name="recovery_screenshot_saved">மீட்புக் குறியீடு ஸ்கிரீன்ஷாட் Pictures/Nizhal-இல் சேமிக்கப்பட்டது</string>
+    <string name="recovery_screenshot_failed">மீட்புக் குறியீடு ஸ்கிரீன்ஷாட் சேமிக்க முடியவில்லை</string>
+    <string name="wait_decrypt_before_restore">ஊடகம் மறையவிழ்க்கப்படுகிறது, காத்திருக்கவும்… முடிந்த பிறகே மீட்டெடுக்க முடியும்.</string>
+    <string name="decrypting_thumbnails_wait">பெட்டகச் சிறுபடங்கள் மறையவிழ்க்கப்படுகின்றன, காத்திருக்கவும்… முடிந்த பிறகே மீட்டெடுக்க முடியும்.</string>
+    <string name="vault_storage_warning_title">முக்கிய எச்சரிக்கை: செயலி சேமிப்பு &amp; பெட்டகத் தரவு</string>
+    <string name="vault_storage_warning_body">தனிப்பட்ட பெட்டகத்தில் மறையாக்கப்பட்ட படங்களும் காணொளிகளும் நிழல் செயலியின் உள் சேமிப்பகத்தில் சேமிக்கப்படுகின்றன. இதனால் Android App Info-வில் செயலி அளவு பெரிதாகக் காட்டப்படலாம். பெட்டகக் கோப்புகளை மீட்டெடுக்காமல் Android அமைப்புகளில் "Clear Storage" / "Clear Data" அழுத்தினால் மறையாக்கப்பட்ட அனைத்துக் கோப்புகளும் தரவும் நிரந்தரமாக அழிந்துவிடும் — கவனமாகப் பயன்படுத்தவும்.</string>
+
+    <!-- Support Developer -->
+    <string name="support_developer">உருவாக்குநருக்கு ஆதரவளிக்க</string>
+    <string name="support_developer_subtitle" formatted="false">நிழல் 100% இலவசம், இணையமற்றது மற்றும் விளம்பரமில்லாதது. UPI மூலம் நேரடியாக ஆதரவளிக்கலாம்.</string>
+    <string name="upi_id_label">UPI முகவரி</string>
+    <string name="copy_upi_id">UPI முகவரியை நகலெடு</string>
+    <string name="upi_copied">UPI முகவரி கிளிப்போர்டுக்கு நகலெடுக்கப்பட்டது</string>
+    <string name="pay_via_upi">UPI செயலி மூலம் ஆதரவளி</string>
+    <string name="no_upi_app_found">UPI செயலி கிடைக்கவில்லை — UPI முகவரி நகலெடுக்கப்பட்டது</string>
+</resources>

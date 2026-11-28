@@ -1,0 +1,43 @@
+# Security Policy
+
+Nizhal is designed as a strictly offline local media gallery and encrypted vault. Because user photos and videos never leave the device, privacy and cryptographic hygiene are core engineering priorities.
+
+---
+
+## Cryptographic Design Overview
+
+1. **Network Isolation:**
+   - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) does **not** request `android.permission.INTERNET`.
+   - `android:allowBackup="false"` is enforced on `<application>` to prevent OS/cloud backups of Room databases, preferences, or encrypted files.
+2. **Private Vault Storage (`NZL2` & `NZL3`):**
+   - Master Key: Hardware-backed AES-256-GCM key (`nizhal_vault_aes256_gcm_key`) stored inside `AndroidKeyStore`.
+   - Per-File Envelope Key: Each archived file uses a freshly generated 256-bit `SecretKeySpec` wrapped via the AndroidKeyStore master key and stored in the archive header.
+   - **`NZL3` Seekable Video Format:** Encrypts payload in `1 MiB` (`1,048,576`-byte) AES/GCM/NoPadding chunks, deriving a unique 96-bit IV per chunk (`baseNonce XOR chunkIndex`) and binding the big-endian chunk index as Additional Authenticated Data (AAD). `VaultRandomAccessReader` + `VaultStreamDataSource` decrypts requested byte ranges directly in memory for ExoPlayer with zero plaintext temp files on disk.
+   - **`NZL2` Envelope Format:** Buffered `AES/GCM/NoPadding` encryption for photos and smaller items; temporary decrypted previews live only in private app cache (`previewCacheDir`) and are cleared when locking or exiting.
+3. **Authentication & Recovery Secrets:**
+   - Stored using AndroidX `EncryptedSharedPreferences` (`AES256_SIV` keys + `AES256_GCM` values backed by `MasterKey.KeyScheme.AES256_GCM`).
+   - PINs (4–8 digits), Recovery Codes (12-char alphanumeric), and normalized Security Question answers are hashed with **`PBKDF2WithHmacSHA256`** (`65,536` iterations, `256`-bit derived key, per-secret 16-byte random `SecureRandom` salt) via [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt).
+4. **App Storage Data Notice:**
+   - Encrypted vault media lives inside Nizhal's private app storage (`filesDir/vault`), which Android accounts under Nizhal's app size in System Settings.
+   - Clearing App Storage in Android System Settings or uninstalling Nizhal permanently destroys un-restored Vault archives and keys.
+
+---
+
+## Supported Versions
+
+| Version | Supported | Notes |
+| :---: | :---: | :--- |
+| `1.0.x` | Yes | Active security patches and cryptographic maintenance |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.0.0` or newer |
+
+---
+
+## Reporting a Vulnerability
+
+If you discover a security or cryptographic issue in Nizhal:
+
+1. **Please do NOT open a public GitHub issue** with exploit steps or proof-of-concept payloads.
+2. Report privately via GitHub's **Security Advisories** tab in the [Nizhal repository](https://github.com/sureshsoudararajan/Nizhal/security/advisories) or contact the maintainer (`Suresh Soundararajan`) directly through GitHub.
+3. Include affected module paths (e.g., `core/security/VaultManager.kt`, `AppLockManager.kt`), Android version, and clear reproduction steps.
+
+We aim to acknowledge reports promptly, validate fixes with unit tests in `AppLockManagerTest` / security test suites, and publish advisory details once patched.

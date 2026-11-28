@@ -1,0 +1,43 @@
+# Gradle & Build
+.gradle/
+.kotlin/
+/build/
+/app/build/
+/core/*/build/
+/feature/*/build/
+build/
+bin/
+gen/
+out/
+release/
+
+# Local & IDE configuration
+/local.properties
+local.properties
+*.iml
+/.idea/
+.navigation/
+.cxx/
+.externalNativeBuild/
+/captures/
+.DS_Store
+Thumbs.db
+
+# Android binaries & signing secrets (never commit keystores!)
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+*.p12
+*.pem
+signing.properties
+keystore.properties
+*-base64.txt
+nizhal-release*
+
+# Logs & profiling dumps
+*.log
+*.hprof

@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nizhal</string>
+    <string name="app_tagline">Beautiful Media. Complete Control. Absolute Privacy.</string>
+
+    <!-- Navigation -->
+    <string name="nav_photos">Photos</string>
+    <string name="nav_albums">Albums</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Home -->
+    <string name="all_photos">All Photos</string>
+    <string name="all_videos">All Videos</string>
+    <string name="all_media">All Media</string>
+    <string name="favorites">Favorites</string>
+    <string name="recently_added">Recently Added</string>
+    <string name="recently_viewed">Recently Viewed</string>
+    <string name="select_all">Select All</string>
+    <string name="deselect_all">Deselect All</string>
+    <string name="items_selected">%d selected</string>
+
+    <!-- Albums -->
+    <string name="albums">Albums</string>
+    <string name="create_album">Create Album</string>
+    <string name="rename_album">Rename Album</string>
+    <string name="delete_album">Delete Album</string>
+    <string name="album_name">Album Name</string>
+    <string name="hidden_albums">Hidden Albums</string>
+    <string name="no_albums">No albums found</string>
+    <string name="album_cover">Album Cover</string>
+    <string name="pin_album">Pin Album</string>
+    <string name="exclude_folder">Exclude Folder</string>
+
+    <!-- Media Viewer -->
+    <string name="share">Share</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="info">Info</string>
+    <string name="set_as_wallpaper">Set as Wallpaper</string>
+    <string name="open_with">Open with…</string>
+    <string name="add_to_favorites">Add to Favorites</string>
+    <string name="remove_from_favorites">Remove from Favorites</string>
+    <string name="rotate">Rotate</string>
+    <string name="copy_to">Copy to…</string>
+    <string name="move_to">Move to…</string>
+
+    <!-- Editor -->
+    <string name="crop">Crop</string>
+    <string name="resize">Resize</string>
+    <string name="flip">Flip</string>
+    <string name="brightness">Brightness</string>
+    <string name="contrast">Contrast</string>
+    <string name="saturation">Saturation</string>
+    <string name="temperature">Temperature</string>
+    <string name="filters">Filters</string>
+    <string name="draw">Draw</string>
+    <string name="text">Text</string>
+    <string name="watermark">Watermark</string>
+    <string name="save_copy">Save as Copy</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="discard_changes">Discard Changes?</string>
+    <string name="unsaved_changes_message">You have unsaved changes. Do you want to discard them?</string>
+    <string name="discard">Discard</string>
+    <string name="keep_editing">Keep Editing</string>
+
+    <!-- File Manager -->
+    <string name="file_manager">File Manager</string>
+    <string name="internal_storage">Internal Storage</string>
+    <string name="external_storage">External Storage</string>
+    <string name="sd_card">SD Card</string>
+    <string name="usb_storage">USB Storage</string>
+    <string name="copy">Copy</string>
+    <string name="move">Move</string>
+    <string name="rename">Rename</string>
+    <string name="sort_by">Sort by</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_size">Size</string>
+    <string name="sort_date">Date</string>
+    <string name="sort_type">Type</string>
+    <string name="storage_usage">Storage Usage</string>
+    <string name="recently_deleted">Recently Deleted</string>
+    <string name="restore">Restore</string>
+
+    <!-- Privacy -->
+    <string name="app_lock">App Lock</string>
+    <string name="set_pin">Set PIN</string>
+    <string name="enter_pin">Enter PIN</string>
+    <string name="confirm_pin">Confirm PIN</string>
+    <string name="biometric_auth">Biometric Authentication</string>
+    <string name="private_vault">Private Vault</string>
+    <string name="hide_media">Hide Media</string>
+    <string name="unhide_media">Unhide Media</string>
+    <string name="vault_locked">Vault is locked</string>
+    <string name="vault_unlock">Unlock Vault</string>
+    <string name="remove_exif_gps">Remove GPS Data</string>
+    <string name="privacy_notice">All data is stored locally on your device. Nizhal does not collect, transmit, or share any information.</string>
+    <string name="hide_vs_encrypt_notice">Hiding an album removes it from the main view. For stronger protection, use the encrypted Private Vault.</string>
+
+    <!-- Media Info -->
+    <string name="media_information">Media Information</string>
+    <string name="file_details">File Details</string>
+    <string name="camera_details">Camera Details</string>
+    <string name="location_details">Location</string>
+    <string name="video_details">Video Details</string>
+    <string name="audio_details">Audio Details</string>
+    <string name="copy_value">Copy</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+
+    <!-- Settings -->
+    <string name="settings">Settings</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string name="system_default">System Default</string>
+    <string name="light_theme">Light</string>
+    <string name="dark_theme">Dark</string>
+    <string name="amoled_black">AMOLED Black</string>
+    <string name="custom_theme">Custom</string>
+    <string name="color_preset">Color Preset</string>
+    <string name="material_purple">Material Purple</string>
+    <string name="ocean_blue">Ocean Blue</string>
+    <string name="emerald_green">Emerald Green</string>
+    <string name="sunset_orange">Sunset Orange</string>
+    <string name="rose_pink">Rose Pink</string>
+    <string name="monochrome">Monochrome</string>
+    <string name="dynamic_color">Dynamic Color (Material You)</string>
+    <string name="custom_accent">Custom Accent Color</string>
+    <string name="grid_columns">Grid Columns</string>
+    <string name="thumbnail_size">Thumbnail Size</string>
+    <string name="layout">Layout</string>
+    <string name="grid_layout">Grid</string>
+    <string name="list_layout">List</string>
+    <string name="general">General</string>
+    <string name="privacy_and_security">Privacy &amp; Security</string>
+    <string name="storage">Storage</string>
+    <string name="about">About</string>
+    <string name="cache_management">Cache Management</string>
+    <string name="clear_cache">Clear Cache</string>
+    <string name="cache_cleared">Cache cleared</string>
+    <string name="animation_settings">Animations</string>
+    <string name="reduce_animations">Reduce Animations</string>
+    <string name="date_format">Date Format</string>
+    <string name="time_format">Time Format</string>
+
+    <!-- About -->
+    <string name="version">Version</string>
+    <string name="build_type">Build Type</string>
+    <string name="package_name_label">Package Name</string>
+    <string name="developer">Developer</string>
+    <string name="source_code">Source Code</string>
+    <string name="license">License</string>
+    <string name="open_source_licenses">Open Source Licenses</string>
+    <string name="privacy_policy">Privacy Policy</string>
+    <string name="changelog">Changelog</string>
+    <string name="report_bug">Report a Bug</string>
+    <string name="feature_request">Feature Request</string>
+    <string name="contribute">Contribute</string>
+    <string name="device_information">Device Information</string>
+    <string name="acknowledgements">Acknowledgements</string>
+
+    <!-- Device Info -->
+    <string name="device_overview">Device Overview</string>
+    <string name="android_info">Android Information</string>
+    <string name="processor_info">Processor Information</string>
+    <string name="memory_info">Memory Information</string>
+    <string name="storage_info">Storage Information</string>
+    <string name="display_info">Display Information</string>
+    <string name="battery_info">Battery Information</string>
+    <string name="network_info">Network Information</string>
+    <string name="sensors_info">Sensors</string>
+    <string name="camera_info">Camera Information</string>
+    <string name="graphics_info">Graphics Information</string>
+    <string name="app_info">Application Information</string>
+    <string name="copy_report">Copy Report</string>
+    <string name="refresh">Refresh</string>
+    <string name="device_info_privacy_notice">All information is read locally using Android public APIs. Nothing is transmitted or stored remotely.</string>
+
+    <!-- Common -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="save">Save</string>
+    <string name="apply">Apply</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+    <string name="done">Done</string>
+    <string name="error">Error</string>
+    <string name="loading">Loading…</string>
+    <string name="empty">No items</string>
+    <string name="retry">Retry</string>
+    <string name="permission_required">Permission Required</string>
+    <string name="grant_permission">Grant Permission</string>
+    <string name="permission_denied_message">Nizhal needs access to your media files to display your photos and videos.</string>
+    <string name="no_media_found">No media found</string>
+    <string name="search_hint">Search photos and videos</string>
+
+    <!-- Content Descriptions -->
+    <string name="cd_photo_thumbnail">Photo thumbnail</string>
+    <string name="cd_video_thumbnail">Video thumbnail</string>
+    <string name="cd_play_video">Play video</string>
+    <string name="cd_pause_video">Pause video</string>
+    <string name="cd_favorite">Favorite</string>
+    <string name="cd_share">Share</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_info">Information</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_select">Select item</string>
+    <string name="cd_app_logo">Nizhal logo</string>
+</resources>

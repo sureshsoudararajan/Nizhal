@@ -1,0 +1,47 @@
+package com.nizhal.gallery.core.common
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ExtensionsTest {
+
+    @Test
+    fun `formatFileSize formats bytes KB MB GB accurately`() {
+        assertEquals("0 B", 0L.formatFileSize())
+        assertEquals("512 B", 512L.formatFileSize())
+        assertEquals("1 KB", 1024L.formatFileSize())
+        assertEquals("1.5 KB", 1536L.formatFileSize())
+        assertEquals("1 MB", (1024L * 1024L).formatFileSize())
+        assertEquals("2 GB", (2L * 1024L * 1024L * 1024L).formatFileSize())
+    }
+
+    @Test
+    fun `formatDuration formats mm ss and h mm ss`() {
+        assertEquals("0:00", 0L.formatDuration())
+        assertEquals("0:45", 45_000L.formatDuration())
+        assertEquals("2:05", 125_000L.formatDuration())
+        assertEquals("1:01:05", 3_665_000L.formatDuration())
+    }
+
+    @Test
+    fun `mime type and extension helpers identify image and video types`() {
+        assertTrue("image/jpeg".isImageMimeType())
+        assertFalse("image/jpeg".isVideoMimeType())
+        assertTrue("video/mp4".isVideoMimeType())
+        assertTrue("image/webp".isSupportedMediaType())
+        assertTrue("video/mp4".isSupportedMediaType())
+        assertEquals("jpg", "photo.JPG".getFileExtension())
+        assertEquals("image/jpeg", "jpg".extensionToMimeType())
+        assertEquals("video/mp4", "mp4".extensionToMimeType())
+    }
+
+    @Test
+    fun `aspectRatioLabel simplifies resolution ratios`() {
+        assertEquals("16:9", 1920.aspectRatioLabel(1080))
+        assertEquals("4:3", 4000.aspectRatioLabel(3000))
+        assertEquals("1:1", 1024.aspectRatioLabel(1024))
+        assertEquals("—", 0.aspectRatioLabel(1080))
+    }
+}

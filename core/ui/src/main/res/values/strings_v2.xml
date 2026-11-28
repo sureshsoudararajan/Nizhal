@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Delete Choices -->
+    <string name="delete_options_title">Delete media</string>
+    <string name="delete_options_message_single">Choose whether to move this item to Recycle Bin or permanently erase it from storage.</string>
+    <string name="delete_options_message_multi">Choose whether to move %d item(s) to Recycle Bin or permanently erase them from storage.</string>
+    <string name="move_to_recycle_bin">Move to Recycle Bin</string>
+    <string name="delete_permanently">Delete Permanently</string>
+    <string name="permanent_delete_warning_title">Permanently Delete?</string>
+    <string name="permanent_delete_warning_message">This will permanently erase the selected media from your device. This action cannot be undone.</string>
+    <string name="vault_permanent_delete_warning">Permanently delete %d selected file(s) from Private Vault? Encrypted originals cannot be recovered.</string>
+
+    <!-- Security & Lock -->
+    <string name="pin_rule_4_or_6">PIN must be 4 or 6 digits</string>
+    <string name="pin_length_label">PIN length</string>
+    <string name="pin_digits_option">%d digits</string>
+    <string name="enter_current_pin">Enter current PIN</string>
+    <string name="current_pin_incorrect">Current PIN is incorrect</string>
+    <string name="verify_current_pin_to_change">Verify your current PIN before setting a new PIN</string>
+    <string name="verify_current_pin_to_disable">Verify your current PIN to disable security lock</string>
+    <string name="private_folder_lock">Private Folder Lock</string>
+    <string name="private_folder_lock_subtitle">Require PIN or biometric authentication to open Private Vault</string>
+    <string name="lock_entire_app">Lock Entire App on Launch</string>
+    <string name="lock_entire_app_subtitle">Keep off if you only want Private Vault protected</string>
+    <string name="vault_auto_lock_title">Private Folder Auto-Lock</string>
+    <string name="immediately">Immediately</string>
+    <string name="after_seconds">%d seconds</string>
+    <string name="after_minute">1 minute</string>
+    <string name="after_minutes">%d minutes</string>
+    <string name="unlock_private_vault">Unlock Private Vault</string>
+    <string name="unlock_nizhal_app">Unlock Nizhal</string>
+
+    <!-- Security Questions & Recovery -->
+    <string name="security_questions">Security Questions</string>
+    <string name="security_questions_subtitle">Backup recovery to unlock Private Vault and reset PIN if recovery code is lost</string>
+    <string name="security_question_1">Security Question 1</string>
+    <string name="security_question_2">Security Question 2</string>
+    <string name="security_answer_1">Answer 1</string>
+    <string name="security_answer_2">Answer 2</string>
+    <string name="security_questions_saved">Security questions saved</string>
+    <string name="unlock_with_security_questions">Security Questions</string>
+    <string name="security_answers_mismatch">One or both security answers do not match</string>
+    <string name="reset_pin_after_recovery">Identity verified. Set a new 4 or 6 digit PIN.</string>
+    <string name="recovery_screenshot_allowed">Screenshots are temporarily allowed while this recovery code is visible so you can save it safely.</string>
+
+    <!-- Vault Picker, Progress & Actions -->
+    <string name="encrypting_please_wait">Encrypting %d file(s), please wait…</string>
+    <string name="restoring_please_wait">Decrypting and restoring %d file(s), please wait…</string>
+    <string name="deleting_please_wait">Removing encrypted file(s), please wait…</string>
+    <string name="select_files_to_hide">Select Photos &amp; Videos for Vault</string>
+    <string name="restore_selected">Restore (%d)</string>
+    <string name="delete_selected">Delete (%d)</string>
+    <string name="vault_empty_subtitle">Tap + to encrypt photos and videos privately inside offline AES storage</string>
+
+    <!-- All Files Permission -->
+    <string name="all_files_permission_title">Allow File Modification Access</string>
+    <string name="all_files_permission_message">Grant All Files Access once so Nizhal can delete, rename, and move files to Private Vault without asking per-photo system permission every time.</string>
+    <string name="grant_access">Allow in Settings</string>
+    <string name="not_now">Not Now</string>
+    <string name="all_files_access_granted">All Files Access granted</string>
+
+    <!-- Hashes & Verification -->
+    <string name="file_checksums">File Checksums &amp; Verification</string>
+    <string name="compute_checksums">Calculate Checksums</string>
+    <string name="computing_hashes">Calculating MD5, SHA-1, SHA-256, SHA-512…</string>
+    <string name="verify_hash_hint">Paste expected MD5, SHA-1, SHA-256, or SHA-512 hash</string>
+    <string name="hash_match_ok">OK — Matches %s checksum</string>
+    <string name="hash_mismatch_wrong">Wrong — Does not match any file checksum</string>
+    <string name="hash_unavailable">Unable to read file stream to compute checksums</string>
+    <string name="copy_hash">Copy %s</string>
+
+    <!-- Hidden Album & Utilities -->
+    <string name="hidden_files_album">Hidden Files</string>
+    <string name="hidden_files_subtitle">Photos and videos hidden from your main gallery</string>
+    <string name="unhide">Unhide</string>
+    <string name="utility_strip_gps_title">Batch Strip GPS Location</string>
+    <string name="utility_strip_gps_subtitle">Remove EXIF GPS coordinates from multiple photos at once</string>
+    <string name="utility_collage_title">Photo Collage Maker</string>
+    <string name="utility_collage_subtitle">Combine 2–9 selected photos into an offline grid collage</string>
+    <string name="utility_broken_media_title">0-Byte &amp; Broken Media Check</string>
+    <string name="utility_broken_media_subtitle">Detect empty or unreadable media items in storage</string>
+    <string name="utility_hash_lookup_title">File Checksum Verifier</string>
+    <string name="utility_hash_lookup_subtitle">Inspect MD5 / SHA-1 / SHA-256 / SHA-512 hashes and verify integrity</string>
+    <string name="select_media_for_utility">Select Media</string>
+    <string name="create_collage">Create Collage</string>
+    <string name="strip_gps_action">Strip GPS (%d)</string>
+    <string name="scan_broken_media">Scan Broken Files</string>
+    <string name="no_broken_media_found">No 0-byte or unreadable media files found</string>
+
+    <!-- Additional Video Player & Editor Strings -->
+    <string name="effects">Effects</string>
+    <string name="frame">Frame</string>
+    <string name="vignette">Vignette</string>
+    <string name="sharpen">Sharpen</string>
+    <string name="blur">Blur</string>
+    <string name="pixelate">Pixelate</string>
+    <string name="straighten">Straighten</string>
+    <string name="fade">Fade</string>
+    <string name="hue">Hue</string>
+    <string name="compare_original">Compare original</string>
+    <string name="reset_edits">Reset edits</string>
+    <string name="rotate_left">Rotate -90°</string>
+    <string name="rotate_180">180°</string>
+
+    <!-- Bottom Bar & Lock Verification -->
+    <string name="nav_vault">Vault</string>
+    <string name="show_vault_tab">Show Private Vault Tab</string>
+    <string name="show_bottom_bar">Show Bottom Bar</string>
+    <string name="unhide_bottom_bar">Show Navigation</string>
+    <string name="verify_with_pin">Current PIN</string>
+    <string name="verify_with_recovery">Recovery Code</string>
+    <string name="verify_with_questions">Security Questions</string>
+
+    <!-- Extended Palette Presets & Color Wheel -->
+    <string name="crimson_red">Crimson Red</string>
+    <string name="coral_blossom">Coral Blossom</string>
+    <string name="amber_gold">Amber Gold</string>
+    <string name="lime_moss">Lime Moss</string>
+    <string name="teal_cyan">Teal Cyan</string>
+    <string name="sky_azure">Sky Azure</string>
+    <string name="indigo_night">Indigo Night</string>
+    <string name="lavender_mist">Lavender Mist</string>
+    <string name="plum_berry">Plum Berry</string>
+    <string name="chocolate_espresso">Chocolate</string>
+    <string name="slate_graphite">Slate Graphite</string>
+    <string name="color_wheel_hint">Drag anywhere on the color wheel</string>
+    <string name="brightness_slider">Brightness</string>
+    <string name="saturation_slider">Saturation</string>
+    <string name="hex_color_label">Hex Color (#RRGGBB)</string>
+
+    <!-- Batch Vault Move, Recovery Screenshot, Decrypt Guard -->
+    <string name="moved_to_vault_count">Moved %d item(s) to Private Vault</string>
+    <string name="save_screenshot">Save Screenshot</string>
+    <string name="recovery_screenshot_saved">Recovery screenshot saved to Pictures/Nizhal</string>
+    <string name="recovery_screenshot_failed">Could not save recovery screenshot</string>
+    <string name="wait_decrypt_before_restore">Decrypting media, please wait… Restore unlocks once finished.</string>
+    <string name="decrypting_thumbnails_wait">Decrypting vault previews, please wait… Restore is disabled until decryption completes.</string>
+    <string name="vault_storage_warning_title">Important: App Storage &amp; Vault Data</string>
+    <string name="vault_storage_warning_body">Encrypted Private Vault photos and videos are stored inside Nizhal\'s private app storage, so Android App Info may show a large app size. Do NOT tap "Clear Storage" / "Clear Data" in Android System Settings unless you restore your Vault files first — clearing app storage permanently erases all encrypted Vault files and app data.</string>
+
+    <!-- Support Developer -->
+    <string name="support_developer">Support the Developer</string>
+    <string name="support_developer_subtitle" formatted="false">Nizhal is 100% free, offline, and ad-free. You can support ongoing open-source development via UPI.</string>
+    <string name="upi_id_label">UPI ID</string>
+    <string name="copy_upi_id">Copy UPI ID</string>
+    <string name="upi_copied">UPI ID copied to clipboard</string>
+    <string name="pay_via_upi">Support via UPI App</string>
+    <string name="no_upi_app_found">No UPI app found — UPI ID copied to clipboard</string>
+</resources>

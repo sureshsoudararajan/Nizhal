@@ -1,0 +1,268 @@
+package com.nizhal.gallery.feature.viewer
+
+import android.app.WallpaperManager
+import android.content.Context
+import android.content.IntentSender
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import android.os.Build
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nizhal.gallery.core.common.IoDispatcher
+import com.nizhal.gallery.core.datastore.UserPreferences
+import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.model.MediaFilter
+import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
+import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.security.VaultManager
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+
+enum class WallpaperTarget { HOME, LOCK, BOTH }
+
+data class MediaViewerUiState(
+    val isLoading: Boolean = true,
+    val items: List<MediaItem> = emptyList(),
+    val initialIndex: Int = 0,
+    val currentRotationDegrees: Int = 0,
+    val isSlideshowPlaying: Boolean = false,
+    val preferences: UserPreferences = UserPreferences()
+)
+
+sealed interface ViewerEvent {
+    data class LaunchIntentSender(val intentSender: IntentSender) : ViewerEvent
+    data class ShareUri(val uri: Uri, val mimeType: String) : ViewerEvent
+    data class ShowMessage(val message: String) : ViewerEvent
+    data object AdvanceSlideshow : ViewerEvent
+    data object CloseViewer : ViewerEvent
+}
+
+@HiltViewModel
+class MediaViewerViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+    private val mediaRepository: MediaRepository,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val vaultManager: VaultManager
+) : ViewModel() {
+
+    private val targetMediaId = MutableStateFlow(-1L)
+    private val currentRotation = MutableStateFlow(0)
+    private val isSlideshowPlaying = MutableStateFlow(false)
+    private val playbackPositions = ConcurrentHashMap<Long, Long>()
+    private var slideshowJob: Job? = null
+
+    private val _events = MutableSharedFlow<ViewerEvent>()
+    val events = _events.asSharedFlow()
+
+    val uiState: StateFlow<MediaViewerUiState> = combine(
+        mediaRepository.getMedia(filter = MediaFilter.ALL, includeHidden = true),
+        preferencesRepository.userPreferences,
+        targetMediaId,
+        currentRotation,
+        isSlideshowPlaying
+    ) { items, prefs, initialId, rotation, slideshow ->
+        val idx = items.indexOfFirst { it.id == initialId }.coerceAtLeast(0)
+        MediaViewerUiState(
+            isLoading = false,
+            items = items,
+            initialIndex = idx,
+            currentRotationDegrees = rotation,
+            isSlideshowPlaying = slideshow,
+            preferences = prefs
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = MediaViewerUiState()
+    )
+
+    fun setInitialMediaId(mediaId: Long) {
+        if (targetMediaId.value != mediaId) {
+            targetMediaId.value = mediaId
+        }
+    }
+
+    fun onPageSettled(item: MediaItem) {
+        currentRotation.value = 0
+        viewModelScope.launch {
+            mediaRepository.recordViewed(item)
+        }
+    }
+
+    fun rotatePreview90() {
+        currentRotation.value = (currentRotation.value + 90) % 360
+    }
+
+    fun toggleFavorite(item: MediaItem) {
+        viewModelScope.launch {
+            mediaRepository.toggleFavorite(item)
+        }
+    }
+
+    fun shareItem(item: MediaItem) {
+        viewModelScope.launch {
+            val stripGps = uiState.value.preferences.removeExifGpsByDefault
+            val uriToShare = if (stripGps && item.isImage) {
+                mediaRepository.createGpsStrippedCopy(item).getOrElse { item.uri }
+            } else {
+                item.uri
+            }
+            _events.emit(ViewerEvent.ShareUri(uriToShare, item.mimeType))
+        }
+    }
+
+    fun setWallpaper(item: MediaItem, target: WallpaperTarget) {
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                runCatching {
+                    val bmp = decodeBitmapWithRotation(item.uri, currentRotation.value)
+                        ?: error("Unable to decode image for wallpaper")
+                    val wm = WallpaperManager.getInstance(context)
+                    when (target) {
+                        WallpaperTarget.HOME -> wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                        WallpaperTarget.LOCK -> wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+                        WallpaperTarget.BOTH -> {
+                            wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM)
+                            wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK)
+                        }
+                    }
+                    bmp.recycle()
+                }
+            }
+            result.onSuccess {
+                _events.emit(ViewerEvent.ShowMessage("Wallpaper updated"))
+            }.onFailure { err ->
+                _events.emit(ViewerEvent.ShowMessage(err.message ?: "Could not update wallpaper"))
+            }
+        }
+    }
+
+    fun moveToVault(item: MediaItem) {
+        viewModelScope.launch {
+            val result = vaultManager.encryptAndStore(
+                sourceUri = item.uri,
+                originalMediaId = item.id,
+                originalPath = item.path,
+                displayName = item.name,
+                mimeType = item.mimeType,
+                sizeBytes = item.size,
+                isVideo = item.isVideo
+            )
+            result.onSuccess {
+                when (val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = false)) {
+                    is DeleteRequestOutcome.RequiresConfirmation -> {
+                        _events.emit(ViewerEvent.ShowMessage("Encrypted in Vault. Confirm removing public copy."))
+                        _events.emit(ViewerEvent.LaunchIntentSender(outcome.intentSender))
+                    }
+                    is DeleteRequestOutcome.Completed -> {
+                        _events.emit(ViewerEvent.ShowMessage("Moved to Private Vault"))
+                    }
+                    is DeleteRequestOutcome.Failed -> {
+                        _events.emit(ViewerEvent.ShowMessage("Encrypted in Vault (public copy kept)"))
+                    }
+                }
+            }.onFailure { err ->
+                _events.emit(ViewerEvent.ShowMessage(err.message ?: "Vault encryption failed"))
+            }
+        }
+    }
+
+    private var pendingDeleteToTrash: Boolean = true
+
+    fun deleteItem(item: MediaItem, moveToTrash: Boolean = true) {
+        pendingDeleteToTrash = moveToTrash
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = moveToTrash)) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(ViewerEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    val msg = if (moveToTrash) "Moved to Recycle Bin" else "Permanently deleted"
+                    _events.emit(ViewerEvent.ShowMessage(msg))
+                    if (uiState.value.items.size <= 1) {
+                        _events.emit(ViewerEvent.CloseViewer)
+                    }
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(ViewerEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
+
+    fun onDeleteConfirmedBySystem() {
+        viewModelScope.launch {
+            mediaRepository.refreshMedia()
+            val msg = if (pendingDeleteToTrash) "Moved to Recycle Bin" else "Permanently deleted"
+            _events.emit(ViewerEvent.ShowMessage(msg))
+            if (uiState.value.items.size <= 1) {
+                _events.emit(ViewerEvent.CloseViewer)
+            }
+        }
+    }
+
+    fun toggleSlideshow() {
+        val next = !isSlideshowPlaying.value
+        isSlideshowPlaying.value = next
+        slideshowJob?.cancel()
+        if (next) {
+            slideshowJob = viewModelScope.launch {
+                while (isSlideshowPlaying.value) {
+                    val intervalMs = uiState.value.preferences.slideshowIntervalSeconds * 1000L
+                    delay(intervalMs)
+                    _events.emit(ViewerEvent.AdvanceSlideshow)
+                }
+            }
+        }
+    }
+
+    fun savePlaybackPosition(mediaId: Long, positionMs: Long) {
+        if (positionMs > 0L) {
+            playbackPositions[mediaId] = positionMs
+        }
+    }
+
+    fun getPlaybackPosition(mediaId: Long): Long = playbackPositions[mediaId] ?: 0L
+
+    private fun decodeBitmapWithRotation(uri: Uri, rotationDegrees: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        var sample = 1
+        while ((opts.outWidth / sample) > 2560 || (opts.outHeight / sample) > 2560) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: return null
+        if (rotationDegrees % 360 == 0) return raw
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        if (rotated !== raw) raw.recycle()
+        return rotated
+    }
+
+    override fun onCleared() {
+        slideshowJob?.cancel()
+        super.onCleared()
+    }
+}

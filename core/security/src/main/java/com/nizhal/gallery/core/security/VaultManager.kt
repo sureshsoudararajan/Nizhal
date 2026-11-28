@@ -1,0 +1,874 @@
+package com.nizhal.gallery.core.security
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.annotation.VisibleForTesting
+import com.nizhal.gallery.core.database.dao.VaultMediaDao
+import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.security.KeyStore
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.sync.Mutex
+
+data class VaultSourceDescriptor(
+    val sourceUri: Uri,
+    val originalMediaId: Long,
+    val originalPath: String,
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val isVideo: Boolean
+)
+
+/**
+ * Random-access authenticated reader for `NZL3` chunked AES-256-GCM vault archives.
+ * Allows ExoPlayer to seek and stream multi-GB encrypted videos with ~1 MB memory overhead
+ * and zero plaintext temp files on disk.
+ */
+class VaultRandomAccessReader internal constructor(
+    private val raf: RandomAccessFile,
+    private val dataKey: SecretKeySpec,
+    private val baseNonce: ByteArray,
+    private val chunkPlainSize: Int,
+    val totalPlainSize: Long,
+    private val headerLength: Long
+) : Closeable {
+    private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val cipherBuf = ByteArray(chunkPlainSize + 16)
+    private val plainBuf = ByteArray(chunkPlainSize + 32)
+    private var cachedChunkIndex = -1L
+    private var cachedChunkLen = 0
+    private var closed = false
+
+    @Synchronized
+    fun readAt(position: Long, dst: ByteArray, dstOffset: Int, length: Int): Int {
+        if (closed || length <= 0) return 0
+        if (position < 0L || position >= totalPlainSize) return -1
+
+        val chunkIndex = position / chunkPlainSize.toLong()
+        if (cachedChunkIndex != chunkIndex) {
+            val plainStart = chunkIndex * chunkPlainSize.toLong()
+            val plainLen = minOf(chunkPlainSize.toLong(), totalPlainSize - plainStart).toInt()
+            val cipherLen = plainLen + 16
+            val fileOffset = headerLength + chunkIndex * (chunkPlainSize.toLong() + 16L)
+            raf.seek(fileOffset)
+            raf.readFully(cipherBuf, 0, cipherLen)
+
+            val decryptedLen = decryptV3ChunkInto(
+                cipher = cipher,
+                dataKey = dataKey,
+                baseNonce = baseNonce,
+                chunkIndex = chunkIndex,
+                cipherBuf = cipherBuf,
+                cipherLen = cipherLen,
+                plainOutBuf = plainBuf
+            )
+            cachedChunkIndex = chunkIndex
+            cachedChunkLen = decryptedLen
+        }
+
+        val offsetInChunk = (position % chunkPlainSize.toLong()).toInt()
+        val available = cachedChunkLen - offsetInChunk
+        if (available <= 0) return -1
+        val toCopy = minOf(length, available)
+        System.arraycopy(plainBuf, offsetInChunk, dst, dstOffset, toCopy)
+        return toCopy
+    }
+
+    @Synchronized
+    override fun close() {
+        if (!closed) {
+            closed = true
+            runCatching { raf.close() }
+            plainBuf.fill(0)
+            cipherBuf.fill(0)
+        }
+    }
+}
+
+@Singleton
+class VaultManager @VisibleForTesting internal constructor(
+    private val context: Context,
+    private val vaultMediaDao: VaultMediaDao,
+    private val keyOverride: SecretKey?
+) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        vaultMediaDao: VaultMediaDao
+    ) : this(context, vaultMediaDao, null)
+
+    private val vaultDir: File by lazy {
+        File(context.filesDir, "nizhal_vault").apply { mkdirs() }
+    }
+
+    private val previewCacheDir: File by lazy {
+        File(context.cacheDir, "vault_preview").apply { mkdirs() }
+    }
+
+    private val previewThumbDir: File by lazy {
+        File(context.cacheDir, "vault_thumb").apply { mkdirs() }
+    }
+
+    private val previewMutexes = ConcurrentHashMap<Long, Mutex>()
+    private val thumbMutexes = ConcurrentHashMap<Long, Mutex>()
+    private val secureRandom = SecureRandom()
+
+    val vaultItems: Flow<List<VaultMediaEntity>> = vaultMediaDao.getAllVaultMedia()
+
+    private fun getOrCreateMasterKey(): SecretKey {
+        if (keyOverride != null) return keyOverride
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = keyStore.getKey(VAULT_KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+
+        val keyGenerator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            ANDROID_KEYSTORE
+        )
+        val spec = KeyGenParameterSpec.Builder(
+            VAULT_KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun thumbArchiveFile(encryptedFileName: String): File = File(vaultDir, "$encryptedFileName.thumb")
+
+    suspend fun encryptAndStore(
+        sourceUri: Uri,
+        originalMediaId: Long?,
+        originalPath: String,
+        displayName: String,
+        mimeType: String,
+        sizeBytes: Long,
+        isVideo: Boolean
+    ): Result<VaultMediaEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encryptedFileName = "${UUID.randomUUID()}.nzl"
+            val destFile = File(vaultDir, encryptedFileName)
+            val tmpFile = File(vaultDir, "$encryptedFileName.tmp")
+
+            try {
+                context.contentResolver.openInputStream(sourceUri)?.use { rawIn ->
+                    BufferedInputStream(rawIn, SOFTWARE_BUFFER_SIZE).use { input ->
+                        if (isVideo) {
+                            encryptSeekableV3ToFile(input, tmpFile)
+                        } else {
+                            encryptEnvelopeStreamToFile(input, tmpFile)
+                        }
+                    }
+                } ?: error("Cannot read source media URI")
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            } catch (t: Throwable) {
+                tmpFile.delete()
+                destFile.delete()
+                throw t
+            }
+
+            // Pre-extract small 360px JPEG thumbnail from original URI BEFORE inserting so future Vault unlocks take < 2ms
+            val thumbBytes = runCatching { extractThumbnailJpegBytesFromUri(sourceUri, isVideo) }.getOrNull()
+            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                runCatching { encryptBytesToFile(thumbBytes, thumbArchiveFile(encryptedFileName)) }
+            }
+
+            val entity = VaultMediaEntity(
+                originalMediaId = originalMediaId,
+                originalPath = originalPath,
+                encryptedFileName = encryptedFileName,
+                displayName = displayName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                isVideo = isVideo,
+                dateAdded = System.currentTimeMillis()
+            )
+            val insertedId = vaultMediaDao.insert(entity)
+            val inserted = entity.copy(id = insertedId)
+            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                runCatching {
+                    val thumbFile = File(previewThumbDir, "thumb_${inserted.id}.jpg")
+                    BufferedOutputStream(FileOutputStream(thumbFile), IO_BUFFER_SIZE).use { out ->
+                        out.write(thumbBytes)
+                    }
+                }
+            }
+            inserted
+        }
+    }
+
+    /**
+     * Encrypts multiple source media descriptors concurrently with bounded parallelism and returns
+     * the [VaultSourceDescriptor.originalMediaId] values that succeeded.
+     */
+    suspend fun encryptBatch(
+        items: List<VaultSourceDescriptor>,
+        maxConcurrency: Int = 2
+    ): List<Long> {
+        if (items.isEmpty()) return emptyList()
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        return coroutineScope {
+            items.map { item ->
+                async {
+                    semaphore.withPermit {
+                        val res = encryptAndStore(
+                            sourceUri = item.sourceUri,
+                            originalMediaId = item.originalMediaId,
+                            originalPath = item.originalPath,
+                            displayName = item.displayName,
+                            mimeType = item.mimeType,
+                            sizeBytes = item.sizeBytes,
+                            isVideo = item.isVideo
+                        )
+                        if (res.isSuccess) item.originalMediaId else null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    suspend fun decryptToThumbnailFile(item: VaultMediaEntity): Result<File> = withContext(Dispatchers.IO) {
+        val lock = thumbMutexes.computeIfAbsent(item.id) { Mutex() }
+        lock.lock()
+        try {
+            runCatching {
+                val thumbFile = File(previewThumbDir, "thumb_${item.id}.jpg")
+                if (thumbFile.exists() && thumbFile.length() > 0L) return@runCatching thumbFile
+
+                // Fast path: decrypt only the ~15KB encrypted sidecar thumbnail instead of full media
+                val encThumb = thumbArchiveFile(item.encryptedFileName)
+                if (encThumb.exists() && encThumb.length() > 16L) {
+                    val decryptedThumb = runCatching { decryptFileToBytes(encThumb) }.getOrNull()
+                    if (decryptedThumb != null && decryptedThumb.isNotEmpty()) {
+                        val tmpThumb = File(previewThumbDir, "thumb_${item.id}.tmp_${UUID.randomUUID()}")
+                        try {
+                            BufferedOutputStream(FileOutputStream(tmpThumb), IO_BUFFER_SIZE).use { out ->
+                                out.write(decryptedThumb)
+                            }
+                            if (!tmpThumb.renameTo(thumbFile)) {
+                                tmpThumb.copyTo(thumbFile, overwrite = true)
+                                tmpThumb.delete()
+                            }
+                            return@runCatching thumbFile
+                        } finally {
+                            tmpThumb.delete()
+                        }
+                    }
+                }
+
+                // Legacy item fallback: decrypt once (fast chunked stream), generate thumbnail, and save sidecar
+                val fullFile = decryptToPreviewFile(item).getOrThrow()
+                buildThumbnailFromFile(item, fullFile, item.encryptedFileName) ?: fullFile
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun extractThumbnailJpegBytesFromUri(sourceUri: Uri, isVideo: Boolean): ByteArray? {
+        val rawBmp = if (isVideo) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, sourceUri)
+                retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        } else {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(sourceUri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                var sample = 1
+                while ((opts.outWidth / sample) > 360 || (opts.outHeight / sample) > 360) {
+                    sample *= 2
+                }
+                context.contentResolver.openInputStream(sourceUri)?.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+                }
+            } else null
+        } ?: return null
+        return compressScaledThumbnailJpeg(rawBmp)
+    }
+
+    private fun buildThumbnailFromFile(
+        item: VaultMediaEntity,
+        fullFile: File,
+        encryptedFileName: String
+    ): File? {
+        val thumbFile = File(previewThumbDir, "thumb_${item.id}.jpg")
+        if (thumbFile.exists() && thumbFile.length() > 0L) return thumbFile
+        val bmp = if (item.isVideo) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(fullFile.absolutePath)
+                retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        } else {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(fullFile.absolutePath, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                var sample = 1
+                while ((opts.outWidth / sample) > 360 || (opts.outHeight / sample) > 360) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(
+                    fullFile.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            } else null
+        } ?: return null
+
+        val jpegBytes = compressScaledThumbnailJpeg(bmp)
+        return runCatching {
+            BufferedOutputStream(FileOutputStream(thumbFile), IO_BUFFER_SIZE).use { out ->
+                out.write(jpegBytes)
+            }
+            runCatching { encryptBytesToFile(jpegBytes, thumbArchiveFile(encryptedFileName)) }
+            thumbFile
+        }.getOrNull()
+    }
+
+    private fun compressScaledThumbnailJpeg(source: Bitmap): ByteArray {
+        val maxSide = maxOf(source.width, source.height).coerceAtLeast(1)
+        val scaled = if (maxSide > 360) {
+            val scale = 360f / maxSide.toFloat()
+            Bitmap.createScaledBitmap(
+                source,
+                (source.width * scale).toInt().coerceAtLeast(1),
+                (source.height * scale).toInt().coerceAtLeast(1),
+                true
+            ).also {
+                if (it !== source) source.recycle()
+            }
+        } else {
+            source
+        }
+        val baos = ByteArrayOutputStream(16_384)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 80, baos)
+        scaled.recycle()
+        return baos.toByteArray()
+    }
+
+    fun isSeekableEncrypted(item: VaultMediaEntity): Boolean {
+        val archive = File(vaultDir, item.encryptedFileName)
+        if (!archive.exists() || archive.length() < 4L) return false
+        return runCatching {
+            FileInputStream(archive).use { fis ->
+                val magic = ByteArray(4)
+                fis.read(magic) == 4 && magic.contentEquals(ENVELOPE_MAGIC_V3)
+            }
+        }.getOrDefault(false)
+    }
+
+    fun openRandomAccessReader(item: VaultMediaEntity): Result<VaultRandomAccessReader> = runCatching {
+        val archive = File(vaultDir, item.encryptedFileName)
+        require(archive.exists()) { "Encrypted vault file missing" }
+        val raf = RandomAccessFile(archive, "r")
+        try {
+            val magic = ByteArray(4)
+            raf.readFully(magic)
+            require(magic.contentEquals(ENVELOPE_MAGIC_V3)) { "Vault archive is not seekable NZL3 format" }
+
+            val wrapIvLen = raf.readUnsignedByte()
+            require(wrapIvLen in 12..16) { "Corrupt v3 wrap IV" }
+            val wrapIv = ByteArray(wrapIvLen)
+            raf.readFully(wrapIv)
+
+            val wrappedLen = raf.readUnsignedShort()
+            require(wrappedLen in 32..128) { "Corrupt v3 wrapped key length" }
+            val wrappedKey = ByteArray(wrappedLen)
+            raf.readFully(wrappedKey)
+
+            val dataKey = unwrapEnvelopeDataKey(wrapIv, wrappedKey)
+            val baseNonce = ByteArray(12)
+            raf.readFully(baseNonce)
+            val chunkPlainSize = raf.readInt()
+            require(chunkPlainSize in 65_536..4_194_304) { "Invalid chunk size" }
+            val totalPlainSize = raf.readLong()
+            require(totalPlainSize >= 0L) { "Invalid plaintext size" }
+            val headerLength = raf.filePointer
+
+            VaultRandomAccessReader(
+                raf = raf,
+                dataKey = dataKey,
+                baseNonce = baseNonce,
+                chunkPlainSize = chunkPlainSize,
+                totalPlainSize = totalPlainSize,
+                headerLength = headerLength
+            )
+        } catch (t: Throwable) {
+            runCatching { raf.close() }
+            throw t
+        }
+    }
+
+    private fun unwrapEnvelopeDataKey(wrapIv: ByteArray, wrappedKey: ByteArray): SecretKeySpec {
+        val unwrapCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(128, wrapIv))
+        }
+        val rawDataKey = unwrapCipher.doFinal(wrappedKey)
+        return try {
+            SecretKeySpec(rawDataKey, "AES")
+        } finally {
+            rawDataKey.fill(0)
+        }
+    }
+
+    private fun wrapNewEnvelopeDataKey(): Triple<SecretKeySpec, ByteArray, ByteArray> {
+        val rawDataKey = ByteArray(32).also { secureRandom.nextBytes(it) }
+        val dataKey = SecretKeySpec(rawDataKey, "AES")
+        val wrapCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.ENCRYPT_MODE, getOrCreateMasterKey())
+        }
+        val wrapIv = wrapCipher.iv
+        val wrappedKeyBytes = wrapCipher.doFinal(rawDataKey)
+        rawDataKey.fill(0)
+        return Triple(dataKey, wrapIv, wrappedKeyBytes)
+    }
+
+    private fun encryptSeekableV3ToFile(
+        input: InputStream,
+        destFile: File,
+        chunkPlainSize: Int = SEEKABLE_CHUNK_PLAIN_SIZE
+    ) {
+        val (dataKey, wrapIv, wrappedKeyBytes) = wrapNewEnvelopeDataKey()
+        val baseNonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val totalSizeOffset: Long
+        var totalPlainSize = 0L
+
+        BufferedOutputStream(FileOutputStream(destFile), SOFTWARE_BUFFER_SIZE).use { bos ->
+            val dos = DataOutputStream(bos)
+            dos.write(ENVELOPE_MAGIC_V3)
+            dos.writeByte(wrapIv.size)
+            dos.write(wrapIv)
+            dos.writeShort(wrappedKeyBytes.size)
+            dos.write(wrappedKeyBytes)
+            dos.write(baseNonce)
+            dos.writeInt(chunkPlainSize)
+            dos.flush()
+            totalSizeOffset = 4L + 1L + wrapIv.size + 2L + wrappedKeyBytes.size + 12L + 4L
+            dos.writeLong(0L)
+            dos.flush()
+
+            val plainChunk = ByteArray(chunkPlainSize)
+            val cipherOut = ByteArray(chunkPlainSize + 32)
+            val chunkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            var chunkIndex = 0L
+            while (true) {
+                val filled = readChunkFully(input, plainChunk)
+                if (filled <= 0) break
+                val nonce = deriveChunkNonce(baseNonce, chunkIndex)
+                val aad = chunkIndexToBytes(chunkIndex)
+                chunkCipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(128, nonce))
+                chunkCipher.updateAAD(aad)
+                val written = chunkCipher.doFinal(plainChunk, 0, filled, cipherOut, 0)
+                bos.write(cipherOut, 0, written)
+                totalPlainSize += filled.toLong()
+                chunkIndex += 1L
+            }
+            plainChunk.fill(0)
+            bos.flush()
+        }
+
+        RandomAccessFile(destFile, "rw").use { raf ->
+            raf.seek(totalSizeOffset)
+            raf.writeLong(totalPlainSize)
+        }
+    }
+
+    private fun readChunkFully(input: InputStream, dst: ByteArray): Int {
+        var total = 0
+        while (total < dst.size) {
+            val r = input.read(dst, total, dst.size - total)
+            if (r < 0) break
+            total += r
+        }
+        return total
+    }
+
+    private fun encryptEnvelopeStreamToFile(input: InputStream, destFile: File) {
+        val (dataKey, wrapIv, wrappedKeyBytes) = wrapNewEnvelopeDataKey()
+
+        val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.ENCRYPT_MODE, dataKey)
+        }
+        val dataIv = payloadCipher.iv
+
+        BufferedOutputStream(FileOutputStream(destFile), SOFTWARE_BUFFER_SIZE).use { bos ->
+            val dos = DataOutputStream(bos)
+            dos.write(ENVELOPE_MAGIC_V2)
+            dos.writeByte(wrapIv.size)
+            dos.write(wrapIv)
+            dos.writeShort(wrappedKeyBytes.size)
+            dos.write(wrappedKeyBytes)
+            dos.writeByte(dataIv.size)
+            dos.write(dataIv)
+            dos.flush()
+            streamCipherTransform(input, bos, payloadCipher, SOFTWARE_BUFFER_SIZE)
+        }
+    }
+
+    private fun encryptBytesToFile(plainBytes: ByteArray, destFile: File) {
+        val tmp = File(destFile.parentFile, "${destFile.name}.tmp_${UUID.randomUUID()}")
+        try {
+            encryptEnvelopeStreamToFile(plainBytes.inputStream(), tmp)
+            if (!tmp.renameTo(destFile)) {
+                tmp.copyTo(destFile, overwrite = true)
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun decryptFileToBytes(encryptedFile: File): ByteArray {
+        val baos = ByteArrayOutputStream(16_384)
+        decryptAnyVersionToStream(encryptedFile, baos)
+        return baos.toByteArray()
+    }
+
+    suspend fun decryptToPreviewFile(item: VaultMediaEntity): Result<File> = withContext(Dispatchers.IO) {
+        val lock = previewMutexes.computeIfAbsent(item.id) { Mutex() }
+        lock.lock()
+        try {
+            runCatching {
+                val encryptedFile = File(vaultDir, item.encryptedFileName)
+                require(encryptedFile.exists()) { "Encrypted vault file missing" }
+                val outFile = File(previewCacheDir, "${item.id}_${item.displayName}")
+                if (outFile.exists() && outFile.length() > 0L) return@runCatching outFile
+
+                val tmpOut = File(previewCacheDir, "${item.id}_${UUID.randomUUID()}.tmp")
+                val wasLegacy: Boolean
+                try {
+                    BufferedOutputStream(FileOutputStream(tmpOut), SOFTWARE_BUFFER_SIZE).use { fos ->
+                        wasLegacy = decryptAnyVersionToStream(encryptedFile, fos)
+                    }
+                    if (!tmpOut.renameTo(outFile)) {
+                        tmpOut.copyTo(outFile, overwrite = true)
+                    }
+                } catch (t: Throwable) {
+                    tmpOut.delete()
+                    outFile.delete()
+                    throw t
+                } finally {
+                    tmpOut.delete()
+                }
+                if (wasLegacy && outFile.exists()) {
+                    upgradeLegacyArchiveAtomically(outFile, encryptedFile, item.isVideo)
+                }
+                outFile
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun upgradeLegacyArchiveAtomically(
+        verifiedPlainFile: File,
+        legacyArchive: File,
+        isVideo: Boolean
+    ) {
+        val v2Tmp = File(vaultDir, "${legacyArchive.name}.v2tmp_${UUID.randomUUID()}")
+        try {
+            BufferedInputStream(FileInputStream(verifiedPlainFile), SOFTWARE_BUFFER_SIZE).use { input ->
+                if (isVideo) {
+                    encryptSeekableV3ToFile(input, v2Tmp)
+                } else {
+                    encryptEnvelopeStreamToFile(input, v2Tmp)
+                }
+            }
+            if (v2Tmp.exists() && v2Tmp.length() > 16L) {
+                if (!v2Tmp.renameTo(legacyArchive)) {
+                    v2Tmp.copyTo(legacyArchive, overwrite = true)
+                }
+            }
+        } catch (_: Throwable) {
+            // Keep original archive untouched if upgrade fails
+        } finally {
+            v2Tmp.delete()
+        }
+    }
+
+    private fun decryptAnyVersionToStream(encryptedFile: File, output: OutputStream): Boolean {
+        BufferedInputStream(FileInputStream(encryptedFile), SOFTWARE_BUFFER_SIZE).use { bis ->
+            val firstByte = bis.read()
+            if (firstByte < 0) throw EOFException("Empty encrypted vault file")
+
+            if (firstByte == ENVELOPE_MAGIC_V2[0].toInt() and 0xFF) {
+                val m1 = bis.read()
+                val m2 = bis.read()
+                val versionByte = bis.read()
+                require(
+                    m1 == (ENVELOPE_MAGIC_V2[1].toInt() and 0xFF) &&
+                        m2 == (ENVELOPE_MAGIC_V2[2].toInt() and 0xFF)
+                ) { "Corrupt vault archive magic" }
+
+                val dis = DataInputStream(bis)
+                val wrapIvLen = dis.readUnsignedByte()
+                require(wrapIvLen in 12..16) { "Corrupt envelope wrap IV" }
+                val wrapIv = ByteArray(wrapIvLen)
+                dis.readFully(wrapIv)
+
+                val wrappedLen = dis.readUnsignedShort()
+                require(wrappedLen in 32..128) { "Corrupt envelope wrapped key length" }
+                val wrappedKey = ByteArray(wrappedLen)
+                dis.readFully(wrappedKey)
+
+                val dataKey = unwrapEnvelopeDataKey(wrapIv, wrappedKey)
+
+                if (versionByte == ENVELOPE_MAGIC_V2[3].toInt() and 0xFF) {
+                    val dataIvLen = dis.readUnsignedByte()
+                    require(dataIvLen in 12..16) { "Corrupt v2 data IV" }
+                    val dataIv = ByteArray(dataIvLen)
+                    dis.readFully(dataIv)
+
+                    val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                        init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, dataIv))
+                    }
+                    streamCipherTransform(bis, output, payloadCipher, SOFTWARE_BUFFER_SIZE)
+                    return false
+                } else if (versionByte == ENVELOPE_MAGIC_V3[3].toInt() and 0xFF) {
+                    val baseNonce = ByteArray(12)
+                    dis.readFully(baseNonce)
+                    val chunkPlainSize = dis.readInt()
+                    require(chunkPlainSize in 65_536..4_194_304) { "Corrupt v3 chunk size" }
+                    val totalPlainSize = dis.readLong()
+                    require(totalPlainSize >= 0L) { "Corrupt v3 total size" }
+
+                    val cipherBuf = ByteArray(chunkPlainSize + 16)
+                    val plainOutBuf = ByteArray(chunkPlainSize + 32)
+                    val chunkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+                    var remaining = totalPlainSize
+                    var chunkIndex = 0L
+                    while (remaining > 0L) {
+                        val plainLen = minOf(chunkPlainSize.toLong(), remaining).toInt()
+                        val cipherLen = plainLen + 16
+                        dis.readFully(cipherBuf, 0, cipherLen)
+                        val written = decryptV3ChunkInto(
+                            cipher = chunkCipher,
+                            dataKey = dataKey,
+                            baseNonce = baseNonce,
+                            chunkIndex = chunkIndex,
+                            cipherBuf = cipherBuf,
+                            cipherLen = cipherLen,
+                            plainOutBuf = plainOutBuf
+                        )
+                        output.write(plainOutBuf, 0, written)
+                        remaining -= plainLen.toLong()
+                        chunkIndex += 1L
+                    }
+                    plainOutBuf.fill(0)
+                    return false
+                } else {
+                    error("Unsupported vault archive version: $versionByte")
+                }
+            } else {
+                // Legacy v1 format (direct Android Keystore key): use direct 64KB chunked update() instead of 512B CipherInputStream
+                val ivLen = firstByte
+                require(ivLen in 12..16) { "Corrupt vault file header" }
+                val iv = ByteArray(ivLen)
+                DataInputStream(bis).readFully(iv)
+                val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                    init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(128, iv))
+                }
+                streamCipherTransform(bis, output, cipher, KEYSTORE_CHUNK_SIZE)
+                return true
+            }
+        }
+    }
+
+    private fun streamCipherTransform(
+        input: InputStream,
+        output: OutputStream,
+        cipher: Cipher,
+        chunkSize: Int
+    ) {
+        val inBuf = ByteArray(chunkSize)
+        var outBuf = ByteArray(maxOf(cipher.getOutputSize(chunkSize), chunkSize + 64))
+        while (true) {
+            val read = input.read(inBuf)
+            if (read < 0) break
+            if (read == 0) continue
+            val needed = maxOf(cipher.getOutputSize(read), read + 64)
+            if (outBuf.size < needed) outBuf = ByteArray(needed)
+            val written = cipher.update(inBuf, 0, read, outBuf, 0)
+            if (written > 0) {
+                output.write(outBuf, 0, written)
+            }
+        }
+        val tailNeeded = maxOf(cipher.getOutputSize(0), 64)
+        if (outBuf.size < tailNeeded) outBuf = ByteArray(tailNeeded)
+        val tailWritten = cipher.doFinal(outBuf, 0)
+        if (tailWritten > 0) {
+            output.write(outBuf, 0, tailWritten)
+        }
+    }
+
+    suspend fun exportBackToGallery(item: VaultMediaEntity): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val collection = if (item.isVideo) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, item.displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val dir = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/NizhalRestored")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+            }
+            val outUri = context.contentResolver.insert(collection, values)
+                ?: error("Failed to create MediaStore entry")
+
+            val cachedPlain = File(previewCacheDir, "${item.id}_${item.displayName}")
+            val encryptedFile = File(vaultDir, item.encryptedFileName)
+            context.contentResolver.openOutputStream(outUri)?.use { rawOut ->
+                BufferedOutputStream(rawOut, SOFTWARE_BUFFER_SIZE).use { out ->
+                    if (cachedPlain.exists() && cachedPlain.length() > 0L) {
+                        BufferedInputStream(FileInputStream(cachedPlain), SOFTWARE_BUFFER_SIZE).use { input ->
+                            input.copyTo(out, SOFTWARE_BUFFER_SIZE)
+                        }
+                    } else {
+                        // Stream directly from encrypted vault archive to MediaStore (no redundant temp file!)
+                        require(encryptedFile.exists()) { "Encrypted vault file missing" }
+                        decryptAnyVersionToStream(encryptedFile, out)
+                    }
+                    out.flush()
+                }
+            } ?: error("Failed to write restored media")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                context.contentResolver.update(outUri, values, null, null)
+            }
+            deleteVaultItem(item.id)
+            outUri
+        }
+    }
+
+    suspend fun deleteVaultItem(id: Long): Boolean = withContext(Dispatchers.IO) {
+        val item = vaultMediaDao.getById(id) ?: return@withContext false
+        File(vaultDir, item.encryptedFileName).delete()
+        thumbArchiveFile(item.encryptedFileName).delete()
+        File(previewCacheDir, "${item.id}_${item.displayName}").delete()
+        File(previewThumbDir, "thumb_${item.id}.jpg").delete()
+        vaultMediaDao.deleteById(id)
+        true
+    }
+
+    fun clearFullPreviewsOnly() {
+        previewCacheDir.listFiles()?.forEach { it.delete() }
+    }
+
+    fun clearDecryptedPreviews() {
+        previewCacheDir.listFiles()?.forEach { it.delete() }
+        previewThumbDir.listFiles()?.forEach { it.delete() }
+    }
+
+    private companion object {
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        const val VAULT_KEY_ALIAS = "nizhal_vault_aes256_gcm_key"
+        const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IO_BUFFER_SIZE = 65_536
+        const val KEYSTORE_CHUNK_SIZE = 65_536
+        const val SOFTWARE_BUFFER_SIZE = 262_144
+        const val SEEKABLE_CHUNK_PLAIN_SIZE = 1_048_576
+        val ENVELOPE_MAGIC_V2 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '2'.code.toByte())
+        val ENVELOPE_MAGIC_V3 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '3'.code.toByte())
+    }
+}
+
+private fun chunkIndexToBytes(chunkIndex: Long): ByteArray =
+    ByteBuffer.allocate(8).putLong(chunkIndex).array()
+
+private fun deriveChunkNonce(baseNonce: ByteArray, chunkIndex: Long): ByteArray {
+    val nonce = baseNonce.copyOf(12)
+    val idxBytes = chunkIndexToBytes(chunkIndex)
+    for (i in 0 until 8) {
+        nonce[4 + i] = (nonce[4 + i].toInt() xor idxBytes[i].toInt()).toByte()
+    }
+    return nonce
+}
+
+private fun decryptV3ChunkInto(
+    cipher: Cipher,
+    dataKey: SecretKeySpec,
+    baseNonce: ByteArray,
+    chunkIndex: Long,
+    cipherBuf: ByteArray,
+    cipherLen: Int,
+    plainOutBuf: ByteArray
+): Int {
+    val nonce = deriveChunkNonce(baseNonce, chunkIndex)
+    val aad = chunkIndexToBytes(chunkIndex)
+    cipher.init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, nonce))
+    cipher.updateAAD(aad)
+    return cipher.doFinal(cipherBuf, 0, cipherLen, plainOutBuf, 0)
+}

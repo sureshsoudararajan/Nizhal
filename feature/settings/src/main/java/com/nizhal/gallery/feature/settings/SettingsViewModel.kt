@@ -1,0 +1,175 @@
+package com.nizhal.gallery.feature.settings
+
+import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.nizhal.gallery.core.common.AlbumSortOrder
+import com.nizhal.gallery.core.common.DateFormatOption
+import com.nizhal.gallery.core.common.LayoutType
+import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.ThumbnailSize
+import com.nizhal.gallery.core.common.TimeFormatOption
+import com.nizhal.gallery.core.datastore.BottomNavTab
+import com.nizhal.gallery.core.datastore.ColorPreset
+import com.nizhal.gallery.core.datastore.ThemeMode
+import com.nizhal.gallery.core.datastore.UserPreferences
+import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class SettingsUiState(
+    val preferences: UserPreferences = UserPreferences(),
+    val cacheSizeBytes: Long = 0L,
+    val statusMessage: String? = null
+)
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val preferencesRepository: UserPreferencesRepository,
+    private val utilitiesManager: MediaUtilitiesManager
+) : ViewModel() {
+
+    private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
+    private val statusMessage = MutableStateFlow<String?>(null)
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        preferencesRepository.userPreferences,
+        cacheSizeBytes,
+        statusMessage
+    ) { prefs, cacheBytes, msg ->
+        SettingsUiState(
+            preferences = prefs,
+            cacheSizeBytes = cacheBytes,
+            statusMessage = msg
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SettingsUiState(cacheSizeBytes = utilitiesManager.getAppCacheSizeBytes())
+    )
+
+    fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
+        preferencesRepository.updateThemeMode(mode)
+    }
+
+    fun setColorPreset(preset: ColorPreset) = viewModelScope.launch {
+        preferencesRepository.updateColorPreset(preset)
+    }
+
+    fun applyCustomColor(argb: Long, darkSurface: Boolean, amoledSurface: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateCustomAccentColor(argb, darkSurface, amoledSurface)
+        preferencesRepository.updateThemeMode(ThemeMode.CUSTOM)
+    }
+
+    fun setDynamicColor(enabled: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateDynamicColor(enabled)
+    }
+
+    fun setGridColumns(columns: Int) = viewModelScope.launch {
+        preferencesRepository.updateGridColumns(columns)
+    }
+
+    fun setThumbnailSize(size: ThumbnailSize) = viewModelScope.launch {
+        preferencesRepository.updateThumbnailSize(size)
+    }
+
+    fun setLayoutType(layout: LayoutType) = viewModelScope.launch {
+        preferencesRepository.updateLayoutType(layout)
+    }
+
+    fun setMediaSortOrder(order: MediaSortOrder) = viewModelScope.launch {
+        preferencesRepository.updateMediaSortOrder(order)
+    }
+
+    fun setAlbumSortOrder(order: AlbumSortOrder) = viewModelScope.launch {
+        preferencesRepository.updateAlbumSortOrder(order)
+    }
+
+    fun setDateFormat(format: DateFormatOption) = viewModelScope.launch {
+        preferencesRepository.updateDateFormat(format)
+    }
+
+    fun setTimeFormat(format: TimeFormatOption) = viewModelScope.launch {
+        preferencesRepository.updateTimeFormat(format)
+    }
+
+    fun setReduceAnimations(reduce: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateReduceAnimations(reduce)
+    }
+
+    fun setDoubleTapZoom(enabled: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateDoubleTapZoom(enabled)
+    }
+
+    fun setSwipeNavigate(enabled: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateSwipeNavigate(enabled)
+    }
+
+    fun setShowMediaOverlayInfo(show: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateShowMediaOverlayInfo(show)
+    }
+
+    fun setViewerPrefs(startMuted: Boolean, resumePosition: Boolean, immersiveOnTap: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateViewerPreferences(startMuted, resumePosition, immersiveOnTap)
+    }
+
+    fun setSlideshowSettings(intervalSec: Int, loop: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateSlideshowSettings(intervalSec, loop)
+    }
+
+    fun setShowVaultTab(show: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateShowVaultTab(show)
+    }
+
+    fun setShowManageTab(show: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateShowManageTab(show)
+    }
+
+    fun setShowBottomBar(show: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateShowBottomBar(show)
+    }
+
+    fun moveNavTabUp(tab: BottomNavTab) = viewModelScope.launch {
+        val list = uiState.value.preferences.bottomNavOrder.toMutableList()
+        val idx = list.indexOf(tab)
+        if (idx > 0) {
+            list[idx] = list[idx - 1].also { list[idx - 1] = list[idx] }
+            preferencesRepository.updateBottomNavOrder(list)
+        }
+    }
+
+    fun setLanguage(langCode: String) = viewModelScope.launch {
+        preferencesRepository.updateAppLanguage(langCode)
+        val localeList = if (langCode == "system") {
+            LocaleListCompat.getEmptyLocaleList()
+        } else {
+            LocaleListCompat.forLanguageTags(langCode)
+        }
+        AppCompatDelegate.setApplicationLocales(localeList)
+    }
+
+    fun clearCache() {
+        utilitiesManager.clearAppCache()
+        cacheSizeBytes.value = utilitiesManager.getAppCacheSizeBytes()
+        statusMessage.value = "Cache cleared"
+    }
+
+    fun refreshCacheSize() {
+        cacheSizeBytes.value = utilitiesManager.getAppCacheSizeBytes()
+    }
+
+    fun clearMessage() {
+        statusMessage.value = null
+    }
+}
