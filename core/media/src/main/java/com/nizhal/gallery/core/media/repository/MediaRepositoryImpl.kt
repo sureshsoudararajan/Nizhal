@@ -54,6 +54,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -65,6 +66,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -90,6 +92,12 @@ class MediaRepositoryImpl @Inject constructor(
     private val trashDir: File by lazy {
         File(context.filesDir, "nizhal_trash").apply { mkdirs() }
     }
+
+    @androidx.annotation.VisibleForTesting
+    internal var trashQuotaBytesOverride: Long? = null
+
+    @androidx.annotation.VisibleForTesting
+    internal var availableTrashStorageProvider: (() -> Long)? = null
 
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -767,35 +775,71 @@ class MediaRepositoryImpl @Inject constructor(
     ): DeleteRequestOutcome =
         withContext(ioDispatcher) {
             if (items.isEmpty()) return@withContext DeleteRequestOutcome.Completed(0)
+            var deleteCandidates = items
             if (moveToTrash) {
-                // Step 1: Retain local backup copies safely before removing public MediaStore copies
+                val effectiveQuota = trashQuotaBytesOverride ?: TrashCryptoEnvelope.DEFAULT_TRASH_QUOTA_BYTES
+                val currentTrashUsage = trashDir.listFiles()
+                    ?.filter { it.isFile }
+                    ?.sumOf { it.length() }
+                    ?: 0L
+                val batchEstimatedBytes = items.sumOf { maxOf(it.size, 0L) }
+                val availableBytes = availableTrashStorageProvider?.invoke()
+                    ?: TrashCryptoEnvelope.queryAvailableBytes(trashDir)
+                if (currentTrashUsage + batchEstimatedBytes > effectiveQuota ||
+                    availableBytes < batchEstimatedBytes + 524_288L
+                ) {
+                    return@withContext DeleteRequestOutcome.Failed(
+                        "Recycle Bin storage quota or free space exceeded; delete items forever or empty Recycle Bin first."
+                    )
+                }
+
+                // Step 1: Retain encrypted local backup copies safely before removing public MediaStore copies
+                val backedUpItems = mutableListOf<MediaItem>()
                 items.forEach { item ->
-                    runCatching {
-                        val trashFile = File(trashDir, "${System.currentTimeMillis()}_${item.id}_${item.name}")
-                        context.contentResolver.openInputStream(item.uri)?.use { rawIn ->
+                    val backedUp = runCatching {
+                        val encName = "${UUID.randomUUID()}.nzlt"
+                        val trashFile = File(trashDir, encName)
+                        val tmpFile = File(trashDir, "$encName.tmp")
+                        val plainWritten = context.contentResolver.openInputStream(item.uri)?.use { rawIn ->
                             BufferedInputStream(rawIn, 65_536).use { input ->
-                                BufferedOutputStream(FileOutputStream(trashFile), 65_536).use { output ->
-                                    input.copyTo(output, 65_536)
-                                }
+                                TrashCryptoEnvelope.encryptStreamToFile(input, tmpFile)
                             }
+                        } ?: error("Cannot read source media stream")
+                        if (!tmpFile.renameTo(trashFile)) {
+                            tmpFile.copyTo(trashFile, overwrite = true)
+                            tmpFile.delete()
                         }
-                        if (trashFile.exists() && trashFile.length() > 0L) {
+                        if (trashFile.exists() && trashFile.length() > 16L) {
                             recentlyDeletedDao.insert(
                                 RecentlyDeletedEntity(
                                     displayName = item.name,
                                     originalPath = item.path,
                                     trashFilePath = trashFile.absolutePath,
                                     mimeType = item.mimeType,
-                                    sizeBytes = item.size,
+                                    sizeBytes = maxOf(item.size, plainWritten),
                                     isVideo = item.isVideo
                                 )
                             )
+                            true
+                        } else {
+                            TrashCryptoEnvelope.secureDeleteFile(trashFile)
+                            TrashCryptoEnvelope.secureDeleteFile(tmpFile)
+                            false
                         }
+                    }.getOrDefault(false)
+                    if (backedUp) {
+                        backedUpItems.add(item)
                     }
                 }
+                if (backedUpItems.isEmpty()) {
+                    return@withContext DeleteRequestOutcome.Failed(
+                        "Could not encrypt selected media into Recycle Bin; originals kept."
+                    )
+                }
+                deleteCandidates = backedUpItems
             }
 
-            val (directDeleted, remaining) = deleteDirectOrCollectRemaining(items)
+            val (directDeleted, remaining) = deleteDirectOrCollectRemaining(deleteCandidates)
             if (remaining.isEmpty()) {
                 refreshMedia()
                 return@withContext DeleteRequestOutcome.Completed(directDeleted)
@@ -824,47 +868,92 @@ class MediaRepositoryImpl @Inject constructor(
             runCatching {
                 val file = File(entity.trashFilePath)
                 require(file.exists()) { "Retained backup file not found" }
-                val collection = if (entity.isVideo) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                } else {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                }
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, entity.displayName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, entity.mimeType)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val base = if (entity.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$base/NizhalRestored")
-                        put(MediaStore.MediaColumns.IS_PENDING, 1)
-                    }
-                }
-                val outUri = context.contentResolver.insert(collection, values)
-                    ?: error("Unable to restore into MediaStore")
-                context.contentResolver.openOutputStream(outUri)?.use { out ->
-                    FileInputStream(file).use { input ->
-                        input.copyTo(out)
-                    }
-                } ?: error("Failed writing restored bytes")
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    values.clear()
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    context.contentResolver.update(outUri, values, null, null)
+                val verifiedPlainTmp = File(trashDir, ".restore_${UUID.randomUUID()}.tmp")
+                var outUri: Uri? = null
+                try {
+                    BufferedOutputStream(FileOutputStream(verifiedPlainTmp), 65_536).use { fos ->
+                        TrashCryptoEnvelope.decryptFileToStream(file, fos)
+                        fos.flush()
+                    }
+                    val collection = if (entity.isVideo) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    } else {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, entity.displayName)
+                        put(MediaStore.MediaColumns.MIME_TYPE, entity.mimeType)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val base = if (entity.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, "$base/NizhalRestored")
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    outUri = context.contentResolver.insert(collection, values)
+                        ?: error("Unable to restore into MediaStore")
+                    context.contentResolver.openOutputStream(outUri)?.use { out ->
+                        BufferedInputStream(FileInputStream(verifiedPlainTmp), 65_536).use { input ->
+                            input.copyTo(out, 65_536)
+                        }
+                    } ?: error("Failed writing restored bytes")
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        context.contentResolver.update(outUri, values, null, null)
+                    }
+                    TrashCryptoEnvelope.secureDeleteFile(file)
+                    recentlyDeletedDao.deleteById(entity.id)
+                    refreshMedia()
+                    outUri
+                } catch (t: Throwable) {
+                    outUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                    throw t
+                } finally {
+                    TrashCryptoEnvelope.secureDeleteFile(verifiedPlainTmp)
                 }
-                file.delete()
-                recentlyDeletedDao.deleteById(entity.id)
-                refreshMedia()
-                outUri
             }
         }
 
     override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) = withContext(ioDispatcher) {
-        runCatching { File(entity.trashFilePath).delete() }
+        TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
         recentlyDeletedDao.deleteById(entity.id)
+    }
+
+    override suspend fun purgeExpiredTrash(
+        nowMs: Long,
+        maxAgeDays: Int
+    ): Int = withContext(ioDispatcher) {
+        val cutoffMs = nowMs - TimeUnit.DAYS.toMillis(maxAgeDays.coerceAtLeast(0).toLong())
+        val allTrashed = recentlyDeletedDao.getAllTrashed().first()
+        var purgedCount = 0
+        val activePaths = HashSet<String>()
+        for (entity in allTrashed) {
+            if (entity.deletedAt <= cutoffMs) {
+                TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
+                recentlyDeletedDao.deleteById(entity.id)
+                purgedCount++
+            } else {
+                activePaths.add(entity.trashFilePath)
+            }
+        }
+        // Clean up any orphaned files inside nizhal_trash older than cutoff
+        trashDir.listFiles()?.forEach { candidate ->
+            if (candidate.isFile &&
+                candidate.absolutePath !in activePaths &&
+                candidate.lastModified() <= cutoffMs
+            ) {
+                if (TrashCryptoEnvelope.secureDeleteFile(candidate)) {
+                    purgedCount++
+                }
+            }
+        }
+        purgedCount
     }
 
     override suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri> = withContext(ioDispatcher) {

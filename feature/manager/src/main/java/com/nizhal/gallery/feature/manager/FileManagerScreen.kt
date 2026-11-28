@@ -69,6 +69,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1061,12 +1062,25 @@ private fun TrashTabContent(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(
-                horizontalArrangement = Arrangement.End,
+            Surface(
+                color = extended.cardSurface,
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                TextButton(onClick = onEmptyTrash) {
-                    Text(stringResource(R.string.empty_trash), color = MaterialTheme.colorScheme.error)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.trash_retention_banner),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onEmptyTrash) {
+                        Text(stringResource(R.string.delete_forever_now), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }

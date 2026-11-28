@@ -75,6 +75,7 @@ class EditorViewModelTest {
         override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
         override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) {}
+        override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = 0
         override suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo = throw UnsupportedOperationException()
         override suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun computeFileHashes(uri: Uri): FileHashInfo? = null

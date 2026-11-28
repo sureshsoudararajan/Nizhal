@@ -71,6 +71,10 @@ interface MediaRepository {
     ): DeleteRequestOutcome
     suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri>
     suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity)
+    suspend fun purgeExpiredTrash(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeDays: Int = TrashCryptoEnvelope.DEFAULT_TRASH_RETENTION_DAYS
+    ): Int
     suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo
     suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri>
     suspend fun computeFileHashes(uri: Uri): FileHashInfo?

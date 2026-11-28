@@ -19,7 +19,7 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
    - Stored using AndroidX `EncryptedSharedPreferences` (`AES256_SIV` keys + `AES256_GCM` values backed by `MasterKey.KeyScheme.AES256_GCM`).
    - PINs (4–8 digits), Recovery Codes (12-char alphanumeric), and normalized Security Question answers are hashed with **`PBKDF2WithHmacSHA256`** (`65,536` iterations, `256`-bit derived key, per-secret 16-byte random `SecureRandom` salt) via [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt).
 4. **App Storage Data Notice:**
-   - Encrypted vault media lives inside Nizhal's private app storage (`filesDir/vault`), which Android accounts under Nizhal's app size in System Settings.
+   - Encrypted vault media lives inside Nizhal's private app storage (`filesDir/nizhal_vault`), and deleted items moved to the in-app Recycle Bin are encrypted with `NZLT` AES-256-GCM envelopes inside `filesDir/nizhal_trash` with a `1 GiB` storage quota, immediate secure wipe on permanent delete, and a 30-day automatic WorkManager purge (`TrashPurgeWorker`). Android accounts both folders under Nizhal's app size in System Settings.
    - Clearing App Storage in Android System Settings or uninstalling Nizhal permanently destroys un-restored Vault archives and keys.
 
 ---

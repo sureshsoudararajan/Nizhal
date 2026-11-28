@@ -141,6 +141,8 @@
     <string name="rebuilding_vault_index">Scanning encrypted vault archives…</string>
     <string name="rebuild_vault_index_result">Scanned %1$d archive(s): restored %2$d, already indexed %3$d</string>
     <string name="rebuild_vault_index_failed">Could not rebuild vault index</string>
+    <string name="trash_retention_banner">Recycle Bin files are stored encrypted in private storage and automatically purged after 30 days.</string>
+    <string name="delete_forever_now">Delete forever now</string>
     <string name="wait_decrypt_before_restore">Decrypting media, please wait… Restore unlocks once finished.</string>
     <string name="decrypting_thumbnails_wait">Decrypting vault previews, please wait… Restore is disabled until decryption completes.</string>
     <string name="vault_storage_warning_title">Important: App Storage &amp; Vault Data</string>

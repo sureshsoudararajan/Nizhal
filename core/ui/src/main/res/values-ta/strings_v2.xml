@@ -132,6 +132,8 @@
     <string name="rebuilding_vault_index">மறையாக்கப்பட்ட பெட்டகக் கோப்புகள் ஸ்கேன் செய்யப்படுகின்றன…</string>
     <string name="rebuild_vault_index_result">%1$d காப்பகங்கள் ஸ்கேன் செய்யப்பட்டன: %2$d மீட்டெடுக்கப்பட்டன, %3$d ஏற்கனவே உள்ளன</string>
     <string name="rebuild_vault_index_failed">பெட்டக அட்டவணையை மீட்டமைக்க முடியவில்லை</string>
+    <string name="trash_retention_banner">மறுசுழற்சி தொட்டி கோப்புகள் தனிப்பட்ட சேமிப்பகத்தில் மறையாக்கப்பட்டுச் சேமிக்கப்பட்டு 30 நாட்களுக்குப் பிறகு தானாக நீக்கப்படும்.</string>
+    <string name="delete_forever_now">இப்போதே நிரந்தரமாக நீக்கு</string>
     <string name="wait_decrypt_before_restore">ஊடகம் மறையவிழ்க்கப்படுகிறது, காத்திருக்கவும்… முடிந்த பிறகே மீட்டெடுக்க முடியும்.</string>
     <string name="decrypting_thumbnails_wait">பெட்டகச் சிறுபடங்கள் மறையவிழ்க்கப்படுகின்றன, காத்திருக்கவும்… முடிந்த பிறகே மீட்டெடுக்க முடியும்.</string>
     <string name="vault_storage_warning_title">முக்கிய எச்சரிக்கை: செயலி சேமிப்பு &amp; பெட்டகத் தரவு</string>

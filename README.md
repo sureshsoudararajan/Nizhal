@@ -44,7 +44,7 @@
 
 ### File Manager & Cleanup Utilities
 - **Storage Inspector:** Live internal storage bar + separate Photos/Videos breakdown + **Storage Access Framework (SAF)** integration for external SD cards and USB OTG drives.
-- **Cleanup Utilities:** Duplicate file hash finder, large video/file locator, blurry image detector, screenshot manager, and recoverable in-app Recycle Bin (Trash) with restore or permanent purge.
+- **Cleanup Utilities:** Duplicate file hash finder, large video/file locator, blurry image detector, screenshot manager, and an encrypted in-app Recycle Bin (`filesDir/nizhal_trash`, AES-256-GCM) with storage quota enforcement, instant secure delete, and automatic 30-day WorkManager purge.
 
 ### Private Vault & App Lock
 - **Hybrid AES-256-GCM Vault (`NZL2` & `NZL3`):**

@@ -7,6 +7,7 @@ import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.VaultManager
 import dagger.hilt.android.HiltAndroidApp
@@ -39,6 +40,7 @@ class NizhalApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         startupCleanupJob = applicationScope.launch(Dispatchers.IO) {
             VaultManager.wipePreviewCaches(this@NizhalApplication)
+            runCatching { TrashPurgeScheduler.enqueuePeriodicPurge(this@NizhalApplication) }
         }
         applicationScope.launch {
             var wasUnlocked = false
