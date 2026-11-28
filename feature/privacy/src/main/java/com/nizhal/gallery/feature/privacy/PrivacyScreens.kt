@@ -1192,7 +1192,8 @@ private fun VaultPagerViewerDialog(
                             onToggleControls = { chromeVisible = !chromeVisible },
                             onRequestPip = null,
                             vaultReaderProvider = { onOpenStreamReader(pageItem) },
-                            bottomOverlayPadding = if (isLandscape) 58.dp else 80.dp
+                            bottomOverlayPadding = if (isLandscape) 10.dp else 16.dp,
+                            onAutoHideControls = { chromeVisible = false }
                         )
                     } else if (decryptedFile != null) {
                         if (pageItem.isVideo) {
@@ -1207,7 +1208,8 @@ private fun VaultPagerViewerDialog(
                                 controlsVisible = chromeVisible,
                                 onToggleControls = { chromeVisible = !chromeVisible },
                                 onRequestPip = null,
-                                bottomOverlayPadding = if (isLandscape) 58.dp else 80.dp
+                                bottomOverlayPadding = if (isLandscape) 10.dp else 16.dp,
+                                onAutoHideControls = { chromeVisible = false }
                             )
                         } else {
                             ZoomableVaultImagePage(
@@ -1266,7 +1268,7 @@ private fun VaultPagerViewerDialog(
             }
 
             if (showChrome) {
-                // Top Bar with position indicator
+                // Top Bar with position indicator (plus video Restore/Delete actions when viewing video)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -1302,59 +1304,87 @@ private fun VaultPagerViewerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (currentItem.isVideo) {
+                        IconButton(
+                            onClick = { onRestore(currentItem) },
+                            enabled = !isCurrentDecrypting && (canStreamCurrent || currentDecryptedFile != null)
+                        ) {
+                            Icon(
+                                Icons.Filled.Restore,
+                                contentDescription = stringResource(R.string.export_from_vault),
+                                tint = if (!isCurrentDecrypting && (canStreamCurrent || currentDecryptedFile != null)) {
+                                    Color.White
+                                } else {
+                                    Color.White.copy(alpha = 0.38f)
+                                }
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRequestDelete(currentItem) },
+                            enabled = !isCurrentDecrypting
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.delete_permanently),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 }
 
-                // Bottom Actions (Restore is strictly blocked during active decryption)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .navigationBarsPadding()
-                        .padding(
-                            horizontal = 16.dp,
-                            vertical = if (isLandscape && currentItem.isVideo) 4.dp else 10.dp
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(if (isLandscape && currentItem.isVideo) 4.dp else 8.dp)
-                ) {
-                    if (isCurrentDecrypting || (!canStreamCurrent && currentDecryptedFile == null)) {
-                        Text(
-                            text = stringResource(R.string.wait_decrypt_before_restore),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFFFFD54F),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                // Bottom Actions (hidden on unlocked ready videos so playback controls stay clean)
+                if (!currentItem.isVideo || isCurrentDecrypting || (!canStreamCurrent && currentDecryptedFile == null)) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .navigationBarsPadding()
+                            .padding(
+                                horizontal = 16.dp,
+                                vertical = if (isLandscape && currentItem.isVideo) 4.dp else 10.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape && currentItem.isVideo) 4.dp else 8.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { onRestore(currentItem) },
-                            enabled = !isCurrentDecrypting && (canStreamCurrent || currentDecryptedFile != null),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = Color.White,
-                                disabledContentColor = Color.White.copy(alpha = 0.38f)
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.export_from_vault))
+                        if (isCurrentDecrypting || (!canStreamCurrent && currentDecryptedFile == null)) {
+                            Text(
+                                text = stringResource(R.string.wait_decrypt_before_restore),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFFFD54F),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                        Button(
-                            onClick = { onRequestDelete(currentItem) },
-                            enabled = !isCurrentDecrypting,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            ),
-                            modifier = Modifier.weight(1f)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.delete_permanently))
+                            OutlinedButton(
+                                onClick = { onRestore(currentItem) },
+                                enabled = !isCurrentDecrypting && (canStreamCurrent || currentDecryptedFile != null),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = Color.White,
+                                    disabledContentColor = Color.White.copy(alpha = 0.38f)
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.export_from_vault))
+                            }
+                            Button(
+                                onClick = { onRequestDelete(currentItem) },
+                                enabled = !isCurrentDecrypting,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.delete_permanently))
+                            }
                         }
                     }
                 }

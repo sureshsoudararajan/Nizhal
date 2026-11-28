@@ -20,6 +20,7 @@ Maintenance and media-playback release for **Nizhal** (`com.nizhal.gallery`).
   - Hides top bar, action icons (`Share`, `Favorite`, `Rotate`, `Info`, `Delete`), and player control bars in PiP mode so only clean video and OS fullscreen controls remain visible.
 
 ### Fixed
+- **Clean Video Playback Chrome (Portrait & Landscape):** Removed the gallery bottom action bar (`Share`, `Rotate`, `Favorite`, `Info`, `Delete`) and Vault bottom action bar during video playback in both portrait and landscape (moving video actions cleanly to the top-right overflow menu / top bar), and added automatic 2.5s control chrome hiding once playback starts.
 - **Appearance Color Presets After Custom Wheel:** Selecting any Color Preset or enabling Dynamic Color after applying a Custom Color Wheel accent now exits `ThemeMode.CUSTOM` back to the user's previous non-custom theme mode (`LIGHT`, `DARK`, `AMOLED`, or `SYSTEM`), immediately applying the selected preset cleanly (`UserPreferencesRepository`, `AppearanceScreen`).
 
 ---

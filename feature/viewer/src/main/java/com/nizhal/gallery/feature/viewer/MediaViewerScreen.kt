@@ -169,7 +169,11 @@ fun MediaViewerScreen(
 
     LaunchedEffect(pagerState.currentPage, uiState.items) {
         isCurrentZoomed = false
-        uiState.items.getOrNull(pagerState.currentPage)?.let { viewModel.onPageSettled(it) }
+        val item = uiState.items.getOrNull(pagerState.currentPage)
+        if (item != null) {
+            if (item.isImage) chromeVisible = true
+            viewModel.onPageSettled(item)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -313,7 +317,10 @@ fun MediaViewerScreen(
                             }
                         },
                         enableAutoPip = true,
-                        bottomOverlayPadding = if (isLandscape) 60.dp else 72.dp
+                        bottomOverlayPadding = if (isLandscape) 10.dp else 16.dp,
+                        onAutoHideControls = {
+                            if (!showMoreMenu) chromeVisible = false
+                        }
                     )
                 } else {
                     ZoomableImagePage(
@@ -365,14 +372,16 @@ fun MediaViewerScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = viewModel::toggleSlideshow) {
-                            Icon(
-                                imageVector = if (uiState.isSlideshowPlaying) Icons.Filled.Stop else Icons.Filled.Slideshow,
-                                contentDescription = stringResource(
-                                    if (uiState.isSlideshowPlaying) R.string.stop_slideshow else R.string.slideshow
-                                ),
-                                tint = Color.White
-                            )
+                        if (currentItem.isImage) {
+                            IconButton(onClick = viewModel::toggleSlideshow) {
+                                Icon(
+                                    imageVector = if (uiState.isSlideshowPlaying) Icons.Filled.Stop else Icons.Filled.Slideshow,
+                                    contentDescription = stringResource(
+                                        if (uiState.isSlideshowPlaying) R.string.stop_slideshow else R.string.slideshow
+                                    ),
+                                    tint = Color.White
+                                )
+                            }
                         }
                         Box {
                             IconButton(onClick = { showMoreMenu = true }) {
@@ -402,6 +411,34 @@ fun MediaViewerScreen(
                                             showWallpaperDialog = true
                                         }
                                     )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (currentItem.isFavorite) R.string.unfavorite else R.string.favorite
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            viewModel.toggleFavorite(currentItem)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.share)) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            viewModel.shareItem(currentItem)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.info)) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onInfo(currentItem.id)
+                                        }
+                                    )
                                 }
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.open_with)) },
@@ -417,15 +454,24 @@ fun MediaViewerScreen(
                                         viewModel.moveToVault(currentItem)
                                     }
                                 )
+                                if (!currentItem.isImage) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.delete)) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showDeleteConfirm = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Bottom Action Bar (hidden automatically during Picture-in-Picture)
+            // Bottom Action Bar (images only; hidden during video playback and Picture-in-Picture)
             AnimatedVisibility(
-                visible = !isInPipMode && chromeVisible,
+                visible = !isInPipMode && chromeVisible && currentItem.isImage,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomCenter)

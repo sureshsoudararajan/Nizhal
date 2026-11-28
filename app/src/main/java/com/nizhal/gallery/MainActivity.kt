@@ -225,7 +225,8 @@ class MainActivity : AppCompatActivity() {
                                     },
                                     onRequestPip = { enterVideoPipMode() },
                                     enableAutoPip = true,
-                                    bottomOverlayPadding = 16.dp
+                                    bottomOverlayPadding = 16.dp,
+                                    onAutoHideControls = { externalControlsVisible = false }
                                 )
                             } else {
                                 AsyncImage(

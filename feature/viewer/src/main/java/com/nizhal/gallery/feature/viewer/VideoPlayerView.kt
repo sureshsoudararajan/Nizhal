@@ -142,7 +142,8 @@ fun VideoPlayerView(
     onRequestPip: (() -> Unit)? = null,
     vaultReaderProvider: (() -> VaultRandomAccessReader?)? = null,
     enableAutoPip: Boolean = false,
-    bottomOverlayPadding: Dp = 72.dp
+    bottomOverlayPadding: Dp = 72.dp,
+    onAutoHideControls: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -150,6 +151,7 @@ fun VideoPlayerView(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isInPipMode = LocalIsInPictureInPictureMode.current
     val setAutoPipPlayback = LocalPipPlaybackActiveSetter.current
+    var controlsInteractionVersion by remember { mutableIntStateOf(0) }
 
     val hostActivity = remember(context) { context.findActivity() }
     val targetWindow = remember(view, hostActivity) {
@@ -223,6 +225,7 @@ fun VideoPlayerView(
         seekFeedbackDeltaMs = deltaMs
         seekFeedbackVisible = true
         seekFeedbackToken += 1
+        controlsInteractionVersion += 1
     }
 
     LaunchedEffect(isActivePage) {
@@ -257,6 +260,26 @@ fun VideoPlayerView(
         if (seekFeedbackToken > 0) {
             delay(750L)
             seekFeedbackVisible = false
+        }
+    }
+
+    LaunchedEffect(
+        isActivePage,
+        isInPipMode,
+        isPlaying,
+        controlsVisible,
+        showSpeedMenu,
+        showAudioMenu,
+        showSubtitleMenu,
+        controlsInteractionVersion,
+        onAutoHideControls
+    ) {
+        if (isActivePage && !isInPipMode && isPlaying && controlsVisible &&
+            !showSpeedMenu && !showAudioMenu && !showSubtitleMenu &&
+            onAutoHideControls != null
+        ) {
+            delay(2500L)
+            onAutoHideControls()
         }
     }
 
@@ -635,6 +658,7 @@ fun VideoPlayerView(
                                 (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                             } else 0f,
                             onValueChange = { fraction ->
+                                controlsInteractionVersion += 1
                                 if (durationMs > 0L) {
                                     val target = (fraction * durationMs).toLong()
                                     exoPlayer.seekTo(target)
@@ -676,6 +700,7 @@ fun VideoPlayerView(
                         ) {
                             IconButton(
                                 onClick = {
+                                    controlsInteractionVersion += 1
                                     isMuted = !isMuted
                                     exoPlayer.volume = if (isMuted) 0f else 1f
                                 },
