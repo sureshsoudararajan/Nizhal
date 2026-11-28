@@ -239,11 +239,11 @@ class AppLockManagerTest {
         assertTrue(vaultFile.exists())
         val rawVaultBytes = vaultFile.readBytes()
         assertFalse(rawVaultBytes.contentEquals(plainBytes))
-        // Confirm v2 envelope header ('NZL2') is written
+        // Confirm new archives write authenticated NZL4 envelope header
         assertEquals('N'.code.toByte(), rawVaultBytes[0])
         assertEquals('Z'.code.toByte(), rawVaultBytes[1])
         assertEquals('L'.code.toByte(), rawVaultBytes[2])
-        assertEquals('2'.code.toByte(), rawVaultBytes[3])
+        assertEquals('4'.code.toByte(), rawVaultBytes[3])
 
         val decrypted = vault.decryptToPreviewFile(stored).getOrThrow()
         assertArrayEquals(plainBytes, decrypted.readBytes())

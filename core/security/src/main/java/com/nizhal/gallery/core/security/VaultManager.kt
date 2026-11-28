@@ -81,7 +81,7 @@ data class VaultBatchOutcome(
     val failures: Map<Long, String>
 )
 
-private data class WrittenArchiveSpec(
+internal data class WrittenArchiveSpec(
     val expectedFileLength: Long,
     val plainBytes: Long
 )
@@ -96,8 +96,23 @@ internal data class VaultArchiveMetadata(
     val dateAdded: Long
 )
 
+private data class ParsedNzl4Header(
+    val dataKey: SecretKeySpec,
+    val baseNonce: ByteArray,
+    val chunkPlainSize: Int,
+    val headerLength: Long,
+    val headerHash: ByteArray,
+    val metadata: VaultArchiveMetadata
+)
+
+private data class ParsedNzl4Footer(
+    val totalPlainSize: Long,
+    val chunkCount: Long,
+    val totalCipherPayloadBytes: Long
+)
+
 /**
- * Random-access authenticated reader for `NZL3` chunked AES-256-GCM vault archives.
+ * Random-access authenticated reader for `NZL3` and `NZL4` chunked AES-256-GCM vault archives.
  * Allows ExoPlayer to seek and stream multi-GB encrypted videos with ~1 MB memory overhead
  * and zero plaintext temp files on disk.
  */
@@ -107,7 +122,9 @@ class VaultRandomAccessReader internal constructor(
     private val baseNonce: ByteArray,
     private val chunkPlainSize: Int,
     val totalPlainSize: Long,
-    private val headerLength: Long
+    private val headerLength: Long,
+    private val headerHash: ByteArray? = null,
+    private val chunkCount: Long = if (totalPlainSize == 0L) 0L else (totalPlainSize + chunkPlainSize - 1L) / chunkPlainSize.toLong()
 ) : Closeable {
     private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     private val cipherBuf = ByteArray(chunkPlainSize + 16)
@@ -115,6 +132,33 @@ class VaultRandomAccessReader internal constructor(
     private var cachedChunkIndex = -1L
     private var cachedChunkLen = 0
     private var closed = false
+
+    @Synchronized
+    internal fun verifyFinalChunkIfV4() {
+        val hash = headerHash ?: return
+        check(chunkCount >= 1L) { "NZL4 archive has zero chunks" }
+        val finalChunkIndex = chunkCount - 1L
+        val plainStart = finalChunkIndex * chunkPlainSize.toLong()
+        val plainLen = if (totalPlainSize == 0L) 0 else minOf(chunkPlainSize.toLong(), totalPlainSize - plainStart).toInt()
+        val cipherLen = plainLen + 16
+        val fileOffset = headerLength + finalChunkIndex * (chunkPlainSize.toLong() + 16L)
+        raf.seek(fileOffset)
+        raf.readFully(cipherBuf, 0, cipherLen)
+        decryptNzl4ChunkInto(
+            cipher = cipher,
+            dataKey = dataKey,
+            baseNonce = baseNonce,
+            headerHash = hash,
+            chunkIndex = finalChunkIndex,
+            isFinalChunk = true,
+            cipherBuf = cipherBuf,
+            cipherLen = cipherLen,
+            plainOutBuf = plainBuf
+        )
+        plainBuf.fill(0)
+        cachedChunkIndex = -1L
+        cachedChunkLen = 0
+    }
 
     @Synchronized
     fun readAt(position: Long, dst: ByteArray, dstOffset: Int, length: Int): Int {
@@ -130,15 +174,31 @@ class VaultRandomAccessReader internal constructor(
             raf.seek(fileOffset)
             raf.readFully(cipherBuf, 0, cipherLen)
 
-            val decryptedLen = decryptV3ChunkInto(
-                cipher = cipher,
-                dataKey = dataKey,
-                baseNonce = baseNonce,
-                chunkIndex = chunkIndex,
-                cipherBuf = cipherBuf,
-                cipherLen = cipherLen,
-                plainOutBuf = plainBuf
-            )
+            val hash = headerHash
+            val decryptedLen = if (hash != null) {
+                val isFinal = chunkIndex == chunkCount - 1L
+                decryptNzl4ChunkInto(
+                    cipher = cipher,
+                    dataKey = dataKey,
+                    baseNonce = baseNonce,
+                    headerHash = hash,
+                    chunkIndex = chunkIndex,
+                    isFinalChunk = isFinal,
+                    cipherBuf = cipherBuf,
+                    cipherLen = cipherLen,
+                    plainOutBuf = plainBuf
+                )
+            } else {
+                decryptV3ChunkInto(
+                    cipher = cipher,
+                    dataKey = dataKey,
+                    baseNonce = baseNonce,
+                    chunkIndex = chunkIndex,
+                    cipherBuf = cipherBuf,
+                    cipherLen = cipherLen,
+                    plainOutBuf = plainBuf
+                )
+            }
             cachedChunkIndex = chunkIndex
             cachedChunkLen = decryptedLen
         }
@@ -339,15 +399,21 @@ class VaultManager internal constructor(
             val writtenSpec: WrittenArchiveSpec
             val sourceDigest: ByteArray
             val thumbBytes: ByteArray?
+            val now = System.currentTimeMillis()
+            val initialMetadata = VaultArchiveMetadata(
+                originalMediaId = originalMediaId,
+                originalPath = originalPath,
+                displayName = displayName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                isVideo = isVideo,
+                dateAdded = now
+            )
             try {
                 val shaDigest = MessageDigest.getInstance("SHA-256")
                 writtenSpec = context.contentResolver.openInputStream(sourceUri)?.use { rawIn ->
                     DigestInputStream(BufferedInputStream(rawIn, SOFTWARE_BUFFER_SIZE), shaDigest).use { digestIn ->
-                        if (isVideo) {
-                            encryptSeekableV3ToFile(digestIn, tmpFile)
-                        } else {
-                            encryptEnvelopeStreamToFile(digestIn, tmpFile)
-                        }
+                        encryptNzl4ToFile(digestIn, tmpFile, initialMetadata)
                     }
                 } ?: error("Cannot read source media URI")
                 sourceDigest = shaDigest.digest()
@@ -370,18 +436,9 @@ class VaultManager internal constructor(
                     runCatching { encryptBytesToFile(thumbBytes, encThumbFile) }
                 }
 
-                val now = System.currentTimeMillis()
-                val metadata = VaultArchiveMetadata(
-                    originalMediaId = originalMediaId,
-                    originalPath = originalPath,
-                    displayName = displayName,
-                    mimeType = mimeType,
-                    sizeBytes = writtenSpec.plainBytes,
-                    isVideo = isVideo,
-                    dateAdded = now
-                )
+                val finalMetadata = initialMetadata.copy(sizeBytes = writtenSpec.plainBytes)
                 runCatching {
-                    encryptBytesToFile(encodeVaultMetadata(metadata), encMetaFile)
+                    encryptBytesToFile(encodeVaultMetadata(finalMetadata), encMetaFile)
                 }
 
                 val entity = VaultMediaEntity(
@@ -605,7 +662,8 @@ class VaultManager internal constructor(
         return runCatching {
             FileInputStream(archive).use { fis ->
                 val magic = ByteArray(4)
-                fis.read(magic) == 4 && magic.contentEquals(ENVELOPE_MAGIC_V3)
+                fis.read(magic) == 4 &&
+                    (magic.contentEquals(ENVELOPE_MAGIC_V3) || magic.contentEquals(ENVELOPE_MAGIC_V4))
             }
         }.getOrDefault(false)
     }
@@ -617,35 +675,72 @@ class VaultManager internal constructor(
         try {
             val magic = ByteArray(4)
             raf.readFully(magic)
-            require(magic.contentEquals(ENVELOPE_MAGIC_V3)) { "Vault archive is not seekable NZL3 format" }
+            when {
+                magic.contentEquals(ENVELOPE_MAGIC_V4) -> {
+                    val parsedHeader = readAndVerifyNzl4Header(alreadyConsumedMagic = magic) { dst, off, len ->
+                        raf.readFully(dst, off, len)
+                    }
+                    val fileLength = raf.length()
+                    val minSize = parsedHeader.headerLength + NZL4_FOOTER_SIZE + 16L
+                    require(fileLength >= minSize) { "Corrupt or truncated NZL4 archive" }
 
-            val wrapIvLen = raf.readUnsignedByte()
-            require(wrapIvLen in 12..16) { "Corrupt v3 wrap IV" }
-            val wrapIv = ByteArray(wrapIvLen)
-            raf.readFully(wrapIv)
+                    raf.seek(fileLength - NZL4_FOOTER_SIZE)
+                    val footerBytes = ByteArray(NZL4_FOOTER_SIZE)
+                    raf.readFully(footerBytes)
+                    val footer = parseAndVerifyNzl4Footer(
+                        footerBytes = footerBytes,
+                        dataKey = parsedHeader.dataKey,
+                        headerHash = parsedHeader.headerHash,
+                        chunkPlainSize = parsedHeader.chunkPlainSize
+                    )
+                    val actualCipherPayload = fileLength - parsedHeader.headerLength - NZL4_FOOTER_SIZE
+                    require(actualCipherPayload == footer.totalCipherPayloadBytes) {
+                        "NZL4 payload size mismatch (truncated or modified archive)"
+                    }
+                    VaultRandomAccessReader(
+                        raf = raf,
+                        dataKey = parsedHeader.dataKey,
+                        baseNonce = parsedHeader.baseNonce,
+                        chunkPlainSize = parsedHeader.chunkPlainSize,
+                        totalPlainSize = footer.totalPlainSize,
+                        headerLength = parsedHeader.headerLength,
+                        headerHash = parsedHeader.headerHash,
+                        chunkCount = footer.chunkCount
+                    ).also { reader ->
+                        reader.verifyFinalChunkIfV4()
+                    }
+                }
+                magic.contentEquals(ENVELOPE_MAGIC_V3) -> {
+                    val wrapIvLen = raf.readUnsignedByte()
+                    require(wrapIvLen in 12..16) { "Corrupt v3 wrap IV" }
+                    val wrapIv = ByteArray(wrapIvLen)
+                    raf.readFully(wrapIv)
 
-            val wrappedLen = raf.readUnsignedShort()
-            require(wrappedLen in 32..128) { "Corrupt v3 wrapped key length" }
-            val wrappedKey = ByteArray(wrappedLen)
-            raf.readFully(wrappedKey)
+                    val wrappedLen = raf.readUnsignedShort()
+                    require(wrappedLen in 32..128) { "Corrupt v3 wrapped key length" }
+                    val wrappedKey = ByteArray(wrappedLen)
+                    raf.readFully(wrappedKey)
 
-            val dataKey = unwrapEnvelopeDataKey(wrapIv, wrappedKey)
-            val baseNonce = ByteArray(12)
-            raf.readFully(baseNonce)
-            val chunkPlainSize = raf.readInt()
-            require(chunkPlainSize in 65_536..4_194_304) { "Invalid chunk size" }
-            val totalPlainSize = raf.readLong()
-            require(totalPlainSize >= 0L) { "Invalid plaintext size" }
-            val headerLength = raf.filePointer
+                    val dataKey = unwrapEnvelopeDataKey(wrapIv, wrappedKey)
+                    val baseNonce = ByteArray(12)
+                    raf.readFully(baseNonce)
+                    val chunkPlainSize = raf.readInt()
+                    require(chunkPlainSize in 65_536..4_194_304) { "Invalid chunk size" }
+                    val totalPlainSize = raf.readLong()
+                    require(totalPlainSize >= 0L) { "Invalid plaintext size" }
+                    val headerLength = raf.filePointer
 
-            VaultRandomAccessReader(
-                raf = raf,
-                dataKey = dataKey,
-                baseNonce = baseNonce,
-                chunkPlainSize = chunkPlainSize,
-                totalPlainSize = totalPlainSize,
-                headerLength = headerLength
-            )
+                    VaultRandomAccessReader(
+                        raf = raf,
+                        dataKey = dataKey,
+                        baseNonce = baseNonce,
+                        chunkPlainSize = chunkPlainSize,
+                        totalPlainSize = totalPlainSize,
+                        headerLength = headerLength
+                    )
+                }
+                else -> error("Vault archive is not seekable NZL3/NZL4 format")
+            }
         } catch (t: Throwable) {
             runCatching { raf.close() }
             throw t
@@ -741,7 +836,108 @@ class VaultManager internal constructor(
         return safePlain + chunkOverhead + 1_179_648L
     }
 
-    private fun encryptSeekableV3ToFile(
+    internal fun encryptNzl4ToFile(
+        input: InputStream,
+        destFile: File,
+        metadata: VaultArchiveMetadata,
+        chunkPlainSize: Int = SEEKABLE_CHUNK_PLAIN_SIZE
+    ): WrittenArchiveSpec {
+        require(chunkPlainSize in 65_536..4_194_304) { "Invalid NZL4 chunk size" }
+        val (dataKey, wrapIv, wrappedKeyBytes) = wrapNewEnvelopeDataKey()
+        val baseNonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val metaNonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val footerNonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+
+        val plainMetaBytes = encodeVaultMetadata(metadata)
+        val expectedEncMetaLen = plainMetaBytes.size + 16
+        val prefixBaos = ByteArrayOutputStream(128 + expectedEncMetaLen)
+        DataOutputStream(prefixBaos).use { hdos ->
+            hdos.write(ENVELOPE_MAGIC_V4)
+            hdos.writeByte(NZL4_FORMAT_VERSION)
+            hdos.writeByte(wrapIv.size)
+            hdos.write(wrapIv)
+            hdos.writeShort(wrappedKeyBytes.size)
+            hdos.write(wrappedKeyBytes)
+            hdos.write(baseNonce)
+            hdos.writeInt(chunkPlainSize)
+            hdos.write(metaNonce)
+            hdos.writeInt(expectedEncMetaLen)
+        }
+        val headerPrefixBytes = prefixBaos.toByteArray()
+        val metaCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(128, metaNonce))
+            updateAAD(headerPrefixBytes)
+        }
+        val encMetaBytes = metaCipher.doFinal(plainMetaBytes)
+        require(encMetaBytes.size == expectedEncMetaLen) { "Unexpected NZL4 encrypted metadata length" }
+
+        val headerBytes = ByteArray(headerPrefixBytes.size + encMetaBytes.size)
+        System.arraycopy(headerPrefixBytes, 0, headerBytes, 0, headerPrefixBytes.size)
+        System.arraycopy(encMetaBytes, 0, headerBytes, headerPrefixBytes.size, encMetaBytes.size)
+        val headerHash = MessageDigest.getInstance("SHA-256").digest(headerBytes)
+
+        var totalPlainSize = 0L
+        var totalCipherPayloadBytes = 0L
+        var chunkCount = 0L
+
+        var curBuf = ByteArray(chunkPlainSize)
+        var nextBuf = ByteArray(chunkPlainSize)
+        val cipherOut = ByteArray(chunkPlainSize + 32)
+        val chunkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        try {
+            BufferedOutputStream(FileOutputStream(destFile), SOFTWARE_BUFFER_SIZE).use { bos ->
+                bos.write(headerBytes)
+                var curLen = readChunkFully(input, curBuf)
+                var chunkIndex = 0L
+                while (true) {
+                    val nextLen = if (curLen > 0) readChunkFully(input, nextBuf) else 0
+                    val isFinalChunk = nextLen <= 0
+                    val nonce = deriveChunkNonce(baseNonce, chunkIndex)
+                    val aad = buildNzl4ChunkAad(headerHash, chunkIndex, isFinalChunk)
+                    chunkCipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(128, nonce))
+                    chunkCipher.updateAAD(aad)
+                    val written = chunkCipher.doFinal(curBuf, 0, curLen, cipherOut, 0)
+                    bos.write(cipherOut, 0, written)
+                    totalPlainSize += curLen.toLong()
+                    totalCipherPayloadBytes += written.toLong()
+                    chunkCount += 1L
+                    if (isFinalChunk) break
+                    val tmp = curBuf
+                    curBuf = nextBuf
+                    nextBuf = tmp
+                    curLen = nextLen
+                    chunkIndex += 1L
+                }
+
+                val footerPlain = ByteBuffer.allocate(24)
+                    .putLong(totalPlainSize)
+                    .putLong(chunkCount)
+                    .putLong(totalCipherPayloadBytes)
+                    .array()
+                val footerCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                    init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(128, footerNonce))
+                    updateAAD(buildNzl4FooterAad(headerHash))
+                }
+                val footerEnc = footerCipher.doFinal(footerPlain)
+                require(footerEnc.size == 40) { "Unexpected NZL4 footer ciphertext size" }
+                bos.write(NZL4_FOOTER_MAGIC)
+                bos.write(footerNonce)
+                bos.write(footerEnc)
+                bos.flush()
+            }
+        } finally {
+            curBuf.fill(0)
+            nextBuf.fill(0)
+            cipherOut.fill(0)
+        }
+
+        return WrittenArchiveSpec(
+            expectedFileLength = headerBytes.size.toLong() + totalCipherPayloadBytes + NZL4_FOOTER_SIZE,
+            plainBytes = totalPlainSize
+        )
+    }
+
+    internal fun encryptSeekableV3ToFile(
         input: InputStream,
         destFile: File,
         chunkPlainSize: Int = SEEKABLE_CHUNK_PLAIN_SIZE
@@ -809,7 +1005,7 @@ class VaultManager internal constructor(
         return total
     }
 
-    private fun encryptEnvelopeStreamToFile(input: InputStream, destFile: File): WrittenArchiveSpec {
+    internal fun encryptEnvelopeStreamToFile(input: InputStream, destFile: File): WrittenArchiveSpec {
         val (dataKey, wrapIv, wrappedKeyBytes) = wrapNewEnvelopeDataKey()
 
         val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
@@ -917,6 +1113,113 @@ class VaultManager internal constructor(
         }
     }
 
+    private fun readAndVerifyNzl4Header(
+        alreadyConsumedMagic: ByteArray,
+        readFully: (ByteArray, Int, Int) -> Unit
+    ): ParsedNzl4Header {
+        require(alreadyConsumedMagic.contentEquals(ENVELOPE_MAGIC_V4)) { "Not an NZL4 archive" }
+        val headerBaos = ByteArrayOutputStream(256)
+        val hdos = DataOutputStream(headerBaos)
+        hdos.write(alreadyConsumedMagic)
+
+        fun readAndRecord(dst: ByteArray, off: Int = 0, len: Int = dst.size) {
+            readFully(dst, off, len)
+            hdos.write(dst, off, len)
+        }
+
+        val oneByte = ByteArray(1)
+        val twoBytes = ByteArray(2)
+        val fourBytes = ByteArray(4)
+
+        readAndRecord(oneByte)
+        val formatVersion = oneByte[0].toInt() and 0xFF
+        require(formatVersion == NZL4_FORMAT_VERSION) { "Unsupported NZL4 format version: $formatVersion" }
+
+        readAndRecord(oneByte)
+        val wrapIvLen = oneByte[0].toInt() and 0xFF
+        require(wrapIvLen in 12..16) { "Corrupt NZL4 wrap IV" }
+        val wrapIv = ByteArray(wrapIvLen)
+        readAndRecord(wrapIv)
+
+        readAndRecord(twoBytes)
+        val wrappedLen = ByteBuffer.wrap(twoBytes).short.toInt() and 0xFFFF
+        require(wrappedLen in 32..128) { "Corrupt NZL4 wrapped key length" }
+        val wrappedKey = ByteArray(wrappedLen)
+        readAndRecord(wrappedKey)
+
+        val baseNonce = ByteArray(12)
+        readAndRecord(baseNonce)
+
+        readAndRecord(fourBytes)
+        val chunkPlainSize = ByteBuffer.wrap(fourBytes).int
+        require(chunkPlainSize in 65_536..4_194_304) { "Corrupt NZL4 chunk size" }
+
+        val metaNonce = ByteArray(12)
+        readAndRecord(metaNonce)
+
+        readAndRecord(fourBytes)
+        val encMetaLen = ByteBuffer.wrap(fourBytes).int
+        require(encMetaLen in 17..65_536) { "Corrupt NZL4 metadata length" }
+
+        hdos.flush()
+        val headerPrefixBytes = headerBaos.toByteArray()
+        val encMetaBytes = ByteArray(encMetaLen)
+        readAndRecord(encMetaBytes)
+        hdos.flush()
+        val fullHeaderBytes = headerBaos.toByteArray()
+        val headerHash = MessageDigest.getInstance("SHA-256").digest(fullHeaderBytes)
+
+        val dataKey = unwrapEnvelopeDataKey(wrapIv, wrappedKey)
+        val metaPlain = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, metaNonce))
+            updateAAD(headerPrefixBytes)
+        }.doFinal(encMetaBytes)
+        val metadata = decodeVaultMetadata(metaPlain)
+            ?: error("Corrupt NZL4 encrypted metadata payload")
+
+        return ParsedNzl4Header(
+            dataKey = dataKey,
+            baseNonce = baseNonce,
+            chunkPlainSize = chunkPlainSize,
+            headerLength = fullHeaderBytes.size.toLong(),
+            headerHash = headerHash,
+            metadata = metadata
+        )
+    }
+
+    private fun parseAndVerifyNzl4Footer(
+        footerBytes: ByteArray,
+        dataKey: SecretKeySpec,
+        headerHash: ByteArray,
+        chunkPlainSize: Int
+    ): ParsedNzl4Footer {
+        require(footerBytes.size == NZL4_FOOTER_SIZE) { "Truncated NZL4 footer" }
+        val footerMagic = footerBytes.copyOfRange(0, 4)
+        require(footerMagic.contentEquals(NZL4_FOOTER_MAGIC)) { "Missing authenticated NZL4 EOF footer" }
+        val footerNonce = footerBytes.copyOfRange(4, 16)
+        val footerCipher = footerBytes.copyOfRange(16, NZL4_FOOTER_SIZE)
+        val plain = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, footerNonce))
+            updateAAD(buildNzl4FooterAad(headerHash))
+        }.doFinal(footerCipher)
+        require(plain.size == 24) { "Invalid NZL4 footer payload size" }
+        val bb = ByteBuffer.wrap(plain)
+        val totalPlainSize = bb.long
+        val chunkCount = bb.long
+        val totalCipherPayloadBytes = bb.long
+        require(totalPlainSize >= 0L && chunkCount >= 1L) { "Invalid NZL4 footer totals" }
+        val expectedChunks = if (totalPlainSize == 0L) 1L else (totalPlainSize + chunkPlainSize - 1L) / chunkPlainSize.toLong()
+        require(chunkCount == expectedChunks) { "NZL4 chunk count mismatch" }
+        require(totalCipherPayloadBytes == totalPlainSize + chunkCount * 16L) {
+            "NZL4 ciphertext byte count mismatch"
+        }
+        return ParsedNzl4Footer(
+            totalPlainSize = totalPlainSize,
+            chunkCount = chunkCount,
+            totalCipherPayloadBytes = totalCipherPayloadBytes
+        )
+    }
+
     private fun decryptAnyVersionToStream(encryptedFile: File, output: OutputStream): Boolean {
         BufferedInputStream(FileInputStream(encryptedFile), SOFTWARE_BUFFER_SIZE).use { bis ->
             val firstByte = bis.read()
@@ -932,6 +1235,81 @@ class VaultManager internal constructor(
                 ) { "Corrupt vault archive magic" }
 
                 val dis = DataInputStream(bis)
+
+                if (versionByte == ENVELOPE_MAGIC_V4[3].toInt() and 0xFF) {
+                    val parsedHeader = readAndVerifyNzl4Header(ENVELOPE_MAGIC_V4) { dst, off, len ->
+                        dis.readFully(dst, off, len)
+                    }
+                    val fileLength = encryptedFile.length()
+                    require(fileLength >= parsedHeader.headerLength + NZL4_FOOTER_SIZE + 16L) {
+                        "Truncated NZL4 archive missing footer"
+                    }
+                    val eofFooterBytes = ByteArray(NZL4_FOOTER_SIZE)
+                    RandomAccessFile(encryptedFile, "r").use { raf ->
+                        raf.seek(fileLength - NZL4_FOOTER_SIZE)
+                        raf.readFully(eofFooterBytes)
+                    }
+                    val footer = parseAndVerifyNzl4Footer(
+                        footerBytes = eofFooterBytes,
+                        dataKey = parsedHeader.dataKey,
+                        headerHash = parsedHeader.headerHash,
+                        chunkPlainSize = parsedHeader.chunkPlainSize
+                    )
+                    val actualPayloadBytes = fileLength - parsedHeader.headerLength - NZL4_FOOTER_SIZE
+                    require(actualPayloadBytes == footer.totalCipherPayloadBytes) {
+                        "NZL4 archive length mismatch (truncated or modified archive)"
+                    }
+
+                    val cipherBuf = ByteArray(parsedHeader.chunkPlainSize + 16)
+                    val plainOutBuf = ByteArray(parsedHeader.chunkPlainSize + 32)
+                    val chunkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+                    var sawFinalChunk = false
+                    var writtenPlainBytes = 0L
+                    try {
+                        for (chunkIndex in 0L until footer.chunkCount) {
+                            val isFinal = chunkIndex == footer.chunkCount - 1L
+                            val plainStart = chunkIndex * parsedHeader.chunkPlainSize.toLong()
+                            val plainLen = if (footer.totalPlainSize == 0L) {
+                                0
+                            } else {
+                                minOf(parsedHeader.chunkPlainSize.toLong(), footer.totalPlainSize - plainStart).toInt()
+                            }
+                            val cipherLen = plainLen + 16
+                            dis.readFully(cipherBuf, 0, cipherLen)
+                            val written = decryptNzl4ChunkInto(
+                                cipher = chunkCipher,
+                                dataKey = parsedHeader.dataKey,
+                                baseNonce = parsedHeader.baseNonce,
+                                headerHash = parsedHeader.headerHash,
+                                chunkIndex = chunkIndex,
+                                isFinalChunk = isFinal,
+                                cipherBuf = cipherBuf,
+                                cipherLen = cipherLen,
+                                plainOutBuf = plainOutBuf
+                            )
+                            if (written > 0) {
+                                output.write(plainOutBuf, 0, written)
+                                writtenPlainBytes += written.toLong()
+                            }
+                            if (isFinal) {
+                                sawFinalChunk = true
+                            }
+                        }
+                        require(sawFinalChunk) { "NZL4 stream did not terminate with an authenticated final chunk" }
+                        require(writtenPlainBytes == footer.totalPlainSize) {
+                            "NZL4 decrypted byte count mismatch"
+                        }
+                        val streamFooter = ByteArray(NZL4_FOOTER_SIZE)
+                        dis.readFully(streamFooter)
+                        require(streamFooter.contentEquals(eofFooterBytes)) { "NZL4 trailing footer mismatch" }
+                        require(bis.read() < 0) { "Unexpected trailing bytes after NZL4 footer" }
+                    } finally {
+                        plainOutBuf.fill(0)
+                        cipherBuf.fill(0)
+                    }
+                    return false
+                }
+
                 val wrapIvLen = dis.readUnsignedByte()
                 require(wrapIvLen in 12..16) { "Corrupt envelope wrap IV" }
                 val wrapIv = ByteArray(wrapIvLen)
@@ -1146,16 +1524,40 @@ class VaultManager internal constructor(
     }
 
     private fun readSelfDescribingMetadata(archiveFile: File): VaultArchiveMetadata {
+        val magic = ByteArray(4)
+        val hasMagic = runCatching {
+            FileInputStream(archiveFile).use { fis -> fis.read(magic) == 4 }
+        }.getOrDefault(false)
+        if (hasMagic && magic.contentEquals(ENVELOPE_MAGIC_V4)) {
+            runCatching {
+                RandomAccessFile(archiveFile, "r").use { raf ->
+                    raf.seek(4L)
+                    val header = readAndVerifyNzl4Header(magic) { dst, off, len ->
+                        raf.readFully(dst, off, len)
+                    }
+                    val fileLen = raf.length()
+                    if (header.metadata.sizeBytes <= 0L && fileLen >= header.headerLength + NZL4_FOOTER_SIZE + 16L) {
+                        raf.seek(fileLen - NZL4_FOOTER_SIZE)
+                        val footerBytes = ByteArray(NZL4_FOOTER_SIZE)
+                        raf.readFully(footerBytes)
+                        val footer = parseAndVerifyNzl4Footer(
+                            footerBytes = footerBytes,
+                            dataKey = header.dataKey,
+                            headerHash = header.headerHash,
+                            chunkPlainSize = header.chunkPlainSize
+                        )
+                        return@use header.metadata.copy(sizeBytes = footer.totalPlainSize)
+                    }
+                    header.metadata
+                }
+            }.getOrNull()?.let { return it }
+        }
         val encMeta = metaArchiveFile(archiveFile.name)
         if (encMeta.exists() && encMeta.length() > 16L) {
             runCatching { decryptFileToBytes(encMeta) }.getOrNull()?.let { plainMeta ->
                 decodeVaultMetadata(plainMeta)?.let { return it }
             }
         }
-        val magic = ByteArray(4)
-        val hasMagic = runCatching {
-            FileInputStream(archiveFile).use { fis -> fis.read(magic) == 4 }
-        }.getOrDefault(false)
         val isSeekableVideo = hasMagic && magic.contentEquals(ENVELOPE_MAGIC_V3)
         val ext = if (isSeekableVideo) "mp4" else "jpg"
         val shortStem = archiveFile.name.removeSuffix(".nzl").take(8).ifBlank { "item" }
@@ -1234,6 +1636,11 @@ class VaultManager internal constructor(
         private const val SEEKABLE_CHUNK_PLAIN_SIZE = 1_048_576
         private val ENVELOPE_MAGIC_V2 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '2'.code.toByte())
         private val ENVELOPE_MAGIC_V3 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '3'.code.toByte())
+        private val ENVELOPE_MAGIC_V4 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '4'.code.toByte())
+        private const val NZL4_FORMAT_VERSION = 1
+        private val NZL4_FOOTER_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte())
+        private val NZL4_FOOTER_LABEL = "NZL4_FOOTER".toByteArray(Charsets.US_ASCII)
+        private const val NZL4_FOOTER_SIZE = 56
         private val VAULT_META_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'M'.code.toByte())
         private const val VAULT_META_VERSION = 1
 
@@ -1273,6 +1680,37 @@ private fun deriveChunkNonce(baseNonce: ByteArray, chunkIndex: Long): ByteArray 
         nonce[4 + i] = (nonce[4 + i].toInt() xor idxBytes[i].toInt()).toByte()
     }
     return nonce
+}
+
+private fun buildNzl4ChunkAad(
+    headerHash: ByteArray,
+    chunkIndex: Long,
+    isFinalChunk: Boolean
+): ByteArray = ByteBuffer.allocate(headerHash.size + 9)
+    .put(headerHash)
+    .putLong(chunkIndex)
+    .put(if (isFinalChunk) 1.toByte() else 0.toByte())
+    .array()
+
+private fun buildNzl4FooterAad(headerHash: ByteArray): ByteArray =
+    headerHash + "NZL4_FOOTER".toByteArray(Charsets.US_ASCII)
+
+private fun decryptNzl4ChunkInto(
+    cipher: Cipher,
+    dataKey: SecretKeySpec,
+    baseNonce: ByteArray,
+    headerHash: ByteArray,
+    chunkIndex: Long,
+    isFinalChunk: Boolean,
+    cipherBuf: ByteArray,
+    cipherLen: Int,
+    plainOutBuf: ByteArray
+): Int {
+    val nonce = deriveChunkNonce(baseNonce, chunkIndex)
+    val aad = buildNzl4ChunkAad(headerHash, chunkIndex, isFinalChunk)
+    cipher.init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, nonce))
+    cipher.updateAAD(aad)
+    return cipher.doFinal(cipherBuf, 0, cipherLen, plainOutBuf, 0)
 }
 
 private fun decryptV3ChunkInto(

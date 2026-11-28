@@ -1236,7 +1236,7 @@ private fun formatTrackDisplayName(group: Tracks.Group, index: Int, prefix: Stri
 }
 
 @OptIn(UnstableApi::class)
-private class VaultStreamDataSource(
+internal class VaultStreamDataSource(
     private val opener: () -> VaultRandomAccessReader?
 ) : BaseDataSource(/* isNetwork = */ false) {
     private var reader: VaultRandomAccessReader? = null
@@ -1251,7 +1251,12 @@ private class VaultStreamDataSource(
         val r = opener() ?: throw IOException("Unable to open encrypted vault video stream")
         reader = r
         readPos = dataSpec.position
-        val available = (r.totalPlainSize - readPos).coerceAtLeast(0L)
+        if (readPos < 0L || readPos > r.totalPlainSize) {
+            runCatching { r.close() }
+            reader = null
+            throw IOException("Seek offset out of range for encrypted vault stream: $readPos")
+        }
+        val available = r.totalPlainSize - readPos
         bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
             minOf(dataSpec.length, available)
         } else {
@@ -1272,7 +1277,9 @@ private class VaultStreamDataSource(
         } catch (t: Throwable) {
             throw IOException("Failed to decrypt video chunk", t)
         }
-        if (n < 0) return C.RESULT_END_OF_INPUT
+        if (n < 0) {
+            throw IOException("Unexpected end of authenticated vault video stream")
+        }
         readPos += n.toLong()
         bytesRemaining -= n.toLong()
         bytesTransferred(n)
