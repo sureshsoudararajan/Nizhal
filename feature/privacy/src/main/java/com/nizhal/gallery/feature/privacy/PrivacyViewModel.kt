@@ -15,6 +15,7 @@ import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.BiometricHelper
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.LockoutState
+import com.nizhal.gallery.core.security.SecurityQuestionValidationError
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
@@ -300,21 +301,38 @@ class PrivacyViewModel @Inject constructor(
         }
     }
 
+    @StringRes
+    fun validateSecurityQuestionsError(
+        question1: String,
+        answer1: String,
+        question2: String,
+        answer2: String
+    ): Int? {
+        return when (appLockManager.validateSecurityQuestions(question1, answer1, question2, answer2)) {
+            null -> null
+            SecurityQuestionValidationError.EMPTY_QUESTIONS -> com.nizhal.gallery.core.ui.R.string.sq_error_empty_questions
+            SecurityQuestionValidationError.QUESTIONS_EQUAL -> com.nizhal.gallery.core.ui.R.string.sq_error_questions_equal
+            SecurityQuestionValidationError.ANSWER_TOO_SHORT -> com.nizhal.gallery.core.ui.R.string.sq_error_answer_too_short
+            SecurityQuestionValidationError.ANSWERS_EQUAL -> com.nizhal.gallery.core.ui.R.string.sq_error_answers_equal
+            SecurityQuestionValidationError.ANSWER_IN_QUESTION -> com.nizhal.gallery.core.ui.R.string.sq_error_answer_in_question
+        }
+    }
+
     fun saveSecurityQuestions(
         question1: String,
         answer1: String,
         question2: String,
         answer2: String
     ): Boolean {
-        if (question1.isBlank() || answer1.isBlank() || question2.isBlank() || answer2.isBlank()) {
-            pinError.value = "Both security questions and answers are required"
+        val errorRes = validateSecurityQuestionsError(question1, answer1, question2, answer2)
+        if (errorRes != null) {
             return false
         }
         pinError.value = null
         viewModelScope.launch {
             appLockManager.setSecurityQuestionsOffMain(question1, answer1, question2, answer2)
             securityRevision.value += 1
-            _events.emit(PrivacyEvent.ShowMessage("Security questions saved"))
+            _events.emit(PrivacyEvent.ShowResourceMessage(com.nizhal.gallery.core.ui.R.string.security_questions_saved))
         }
         return true
     }

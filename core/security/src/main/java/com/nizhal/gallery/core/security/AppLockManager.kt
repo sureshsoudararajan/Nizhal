@@ -24,6 +24,14 @@ enum class LockTarget {
     VAULT
 }
 
+enum class SecurityQuestionValidationError {
+    EMPTY_QUESTIONS,
+    QUESTIONS_EQUAL,
+    ANSWER_TOO_SHORT,
+    ANSWERS_EQUAL,
+    ANSWER_IN_QUESTION
+}
+
 data class LockoutState(
     val failedAttempts: Int = 0,
     val remainingLockoutMs: Long = 0L
@@ -198,13 +206,49 @@ class AppLockManager @VisibleForTesting internal constructor(
         setPin(pin)
     }
 
+    fun validateSecurityQuestions(
+        q1: String,
+        a1: String,
+        q2: String,
+        a2: String
+    ): SecurityQuestionValidationError? {
+        val cleanQ1 = q1.trim()
+        val cleanQ2 = q2.trim()
+        val normQ1 = normalizeAnswer(cleanQ1)
+        val normQ2 = normalizeAnswer(cleanQ2)
+        val cleanA1 = normalizeAnswer(a1)
+        val cleanA2 = normalizeAnswer(a2)
+        if (cleanQ1.isBlank() || cleanQ2.isBlank()) return SecurityQuestionValidationError.EMPTY_QUESTIONS
+        if (normQ1 == normQ2) return SecurityQuestionValidationError.QUESTIONS_EQUAL
+        if (cleanA1.length < MIN_SECURITY_ANSWER_LENGTH || cleanA2.length < MIN_SECURITY_ANSWER_LENGTH) {
+            return SecurityQuestionValidationError.ANSWER_TOO_SHORT
+        }
+        if (cleanA1 == cleanA2) return SecurityQuestionValidationError.ANSWERS_EQUAL
+        if (normQ1.contains(cleanA1) || normQ2.contains(cleanA1) ||
+            normQ1.contains(cleanA2) || normQ2.contains(cleanA2)
+        ) {
+            return SecurityQuestionValidationError.ANSWER_IN_QUESTION
+        }
+        return null
+    }
+
     fun setSecurityQuestions(q1: String, a1: String, q2: String, a2: String) {
+        val validationError = validateSecurityQuestions(q1, a1, q2, a2)
+        require(validationError == null) {
+            when (validationError!!) {
+                SecurityQuestionValidationError.EMPTY_QUESTIONS -> "Security questions cannot be empty"
+                SecurityQuestionValidationError.QUESTIONS_EQUAL -> "Security questions must be distinct"
+                SecurityQuestionValidationError.ANSWER_TOO_SHORT ->
+                    "Security answers must be at least $MIN_SECURITY_ANSWER_LENGTH characters"
+                SecurityQuestionValidationError.ANSWERS_EQUAL -> "Security answers must be distinct"
+                SecurityQuestionValidationError.ANSWER_IN_QUESTION ->
+                    "Security answers must not match or appear inside the question text"
+            }
+        }
         val cleanQ1 = q1.trim()
         val cleanQ2 = q2.trim()
         val cleanA1 = normalizeAnswer(a1)
         val cleanA2 = normalizeAnswer(a2)
-        require(cleanQ1.isNotBlank() && cleanQ2.isNotBlank()) { "Security questions cannot be empty" }
-        require(cleanA1.isNotBlank() && cleanA2.isNotBlank()) { "Security answers cannot be empty" }
 
         val a1Record = encodeVersionedHash(cleanA1.toCharArray())
         val a2Record = encodeVersionedHash(cleanA2.toCharArray())
@@ -635,6 +679,7 @@ class AppLockManager @VisibleForTesting internal constructor(
         const val HASH_FORMAT_VERSION = "v2"
         const val LEGACY_PBKDF2_ITERATIONS = 65_536
         const val CURRENT_PBKDF2_ITERATIONS = 600_000
+        const val MIN_SECURITY_ANSWER_LENGTH = 6
         const val LOCKOUT_THRESHOLD = 5
         const val NO_BOOT_COUNT = -1
         const val UNSET_TIMESTAMP = -1L

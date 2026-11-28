@@ -2204,6 +2204,7 @@ fun PrivacySecuritySettingsCard(
 
     if (showSecurityQuestionsDialog) {
         val needVerify = uiState.hasPinConfigured && !sqPinVerified
+        var sqValidationErrorRes by remember(showSecurityQuestionsDialog) { mutableStateOf<Int?>(null) }
         AlertDialog(
             onDismissRequest = { showSecurityQuestionsDialog = false },
             containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2219,6 +2220,7 @@ fun PrivacySecuritySettingsCard(
                             lockoutRemainingSeconds = uiState.lockoutRemainingSeconds,
                             onVerified = {
                                 sqPinVerified = true
+                                sqValidationErrorRes = null
                                 uiState.securityQuestions?.let {
                                     q1Input = it.first
                                     q2Input = it.second
@@ -2233,32 +2235,56 @@ fun PrivacySecuritySettingsCard(
                     } else {
                         OutlinedTextField(
                             value = q1Input,
-                            onValueChange = { q1Input = it },
+                            onValueChange = {
+                                q1Input = it
+                                sqValidationErrorRes = null
+                            },
                             label = { Text(stringResource(R.string.security_question_1)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = a1Input,
-                            onValueChange = { a1Input = it },
+                            onValueChange = {
+                                a1Input = it
+                                sqValidationErrorRes = null
+                            },
                             label = { Text(stringResource(R.string.security_answer_1)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = q2Input,
-                            onValueChange = { q2Input = it },
+                            onValueChange = {
+                                q2Input = it
+                                sqValidationErrorRes = null
+                            },
                             label = { Text(stringResource(R.string.security_question_2)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = a2Input,
-                            onValueChange = { a2Input = it },
+                            onValueChange = {
+                                a2Input = it
+                                sqValidationErrorRes = null
+                            },
                             label = { Text(stringResource(R.string.security_answer_2)) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Text(
+                            text = stringResource(R.string.security_answer_strength_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        sqValidationErrorRes?.let { errRes ->
+                            Text(
+                                text = stringResource(errRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             },
@@ -2267,7 +2293,11 @@ fun PrivacySecuritySettingsCard(
                     TextButton(
                         enabled = q1Input.isNotBlank() && a1Input.isNotBlank() && q2Input.isNotBlank() && a2Input.isNotBlank(),
                         onClick = {
-                            if (viewModel.saveSecurityQuestions(q1Input, a1Input, q2Input, a2Input)) {
+                            val errRes = viewModel.validateSecurityQuestionsError(q1Input, a1Input, q2Input, a2Input)
+                            if (errRes != null) {
+                                sqValidationErrorRes = errRes
+                            } else if (viewModel.saveSecurityQuestions(q1Input, a1Input, q2Input, a2Input)) {
+                                sqValidationErrorRes = null
                                 a1Input = ""
                                 a2Input = ""
                                 showSecurityQuestionsDialog = false

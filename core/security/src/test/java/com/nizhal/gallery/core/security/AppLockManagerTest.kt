@@ -195,6 +195,45 @@ class AppLockManagerTest {
     }
 
     @Test
+    fun `security question validation rejects short equal or question-derived answers`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_sq_validation", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val manager = AppLockManager(context, prefs)
+        fun expectRejected(q1: String, a1: String, q2: String, a2: String, expected: SecurityQuestionValidationError) {
+            assertEquals(expected, manager.validateSecurityQuestions(q1, a1, q2, a2))
+            var threw = false
+            try {
+                manager.setSecurityQuestions(q1, a1, q2, a2)
+            } catch (_: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("Expected IllegalArgumentException for $expected", threw)
+        }
+
+        // Empty or matching questions
+        expectRejected(" ", "validanswer1", "Second question?", "validanswer2", SecurityQuestionValidationError.EMPTY_QUESTIONS)
+        expectRejected("Favorite color?", "blueocean", "  favorite color?  ", "greenvalley", SecurityQuestionValidationError.QUESTIONS_EQUAL)
+
+        // < 6 chars after trim/lowercase
+        expectRejected("First school?", "  ab12  ", "Birth city?", "chennai", SecurityQuestionValidationError.ANSWER_TOO_SHORT)
+        expectRejected("First school?", "nizhal1", "Birth city?", "12345", SecurityQuestionValidationError.ANSWER_TOO_SHORT)
+
+        // Normalized identical answers
+        expectRejected("First school?", "  Kaveri  ", "Birth city?", "kaveri", SecurityQuestionValidationError.ANSWERS_EQUAL)
+
+        // Equal to or substring of question text
+        expectRejected("Favorite childhood pet?", "childhood", "Mother maiden city?", "coimbatore", SecurityQuestionValidationError.ANSWER_IN_QUESTION)
+        expectRejected("Favorite childhood pet?", "shadowdog", "Mother maiden city?", "maiden city", SecurityQuestionValidationError.ANSWER_IN_QUESTION)
+
+        // Strong valid answers succeed
+        assertEquals(null, manager.validateSecurityQuestions("Favorite childhood pet?", "ShadowDog", "Mother maiden city?", "Coimbatore"))
+        manager.setSecurityQuestions("Favorite childhood pet?", "ShadowDog", "Mother maiden city?", "Coimbatore")
+        assertTrue(manager.verifySecurityAnswers("shadowdog", "  COIMBATORE ", LockTarget.VAULT))
+    }
+
+    @Test
     fun `lockout limits attempts across pin recovery and security answers and survives restart and reboot`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("test_lockout_prefs", Context.MODE_PRIVATE)
