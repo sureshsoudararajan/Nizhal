@@ -417,9 +417,18 @@ class PrivacyViewModel @Inject constructor(
                     isVideo = item.isVideo
                 )
             }
-            val succeededIds = vaultManager.encryptBatch(descriptors, maxConcurrency = 2).toSet()
+            val batch = vaultManager.encryptBatchDetailed(descriptors, maxConcurrency = 2)
+            val succeededIds = batch.succeededIds.toSet()
             val successfullyEncrypted = items.filter { it.id in succeededIds }
             processingMessage.value = null
+
+            if (batch.failures.isNotEmpty() && successfullyEncrypted.isNotEmpty()) {
+                _events.emit(
+                    PrivacyEvent.ShowMessage(
+                        "${batch.failures.size} item(s) failed archive verification and were kept in gallery"
+                    )
+                )
+            }
 
             if (successfullyEncrypted.isNotEmpty()) {
                 when (
@@ -444,7 +453,16 @@ class PrivacyViewModel @Inject constructor(
                     }
                 }
             } else {
-                _events.emit(PrivacyEvent.ShowMessage("Failed to encrypt selected file(s)"))
+                val reason = batch.failures.values.firstOrNull()
+                _events.emit(
+                    PrivacyEvent.ShowMessage(
+                        if (reason != null) {
+                            "Vault verification failed; originals kept: $reason"
+                        } else {
+                            "Failed to encrypt selected file(s)"
+                        }
+                    )
+                )
             }
         }
     }

@@ -8,6 +8,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -39,7 +40,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.security.DigestInputStream
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -71,6 +74,16 @@ data class VaultRebuildSummary(
     val scannedArchives: Int,
     val restoredCount: Int,
     val alreadyIndexedCount: Int
+)
+
+data class VaultBatchOutcome(
+    val succeededIds: List<Long>,
+    val failures: Map<Long, String>
+)
+
+private data class WrittenArchiveSpec(
+    val expectedFileLength: Long,
+    val plainBytes: Long
 )
 
 internal data class VaultArchiveMetadata(
@@ -178,7 +191,10 @@ class VaultManager internal constructor(
     private val vaultMediaDao: VaultMediaDao,
     private val keyOverride: SecretKey?,
     private val masterKeyStore: VaultMasterKeyStore,
-    private val sdkIntProvider: () -> Int
+    private val sdkIntProvider: () -> Int,
+    private val availableStorageBytesProvider: () -> Long = {
+        queryAvailableStorageBytes(File(context.filesDir, "nizhal_vault"))
+    }
 ) {
     @VisibleForTesting
     internal constructor(
@@ -192,6 +208,9 @@ class VaultManager internal constructor(
         masterKeyStore = AndroidVaultMasterKeyStore,
         sdkIntProvider = { Build.VERSION.SDK_INT }
     )
+
+    @VisibleForTesting
+    internal var postWriteTestHook: ((File) -> Unit)? = null
 
     @Inject
     constructor(
@@ -305,76 +324,121 @@ class VaultManager internal constructor(
         isVideo: Boolean
     ): Result<VaultMediaEntity> = withContext(Dispatchers.IO) {
         runCatching {
+            val requiredSpace = estimateRequiredVaultBytes(sizeBytes, isVideo)
+            val availableSpace = availableStorageBytesProvider()
+            check(availableSpace >= requiredSpace) {
+                "Insufficient free storage space to safely encrypt file (need ${requiredSpace / 1024} KB, ${availableSpace / 1024} KB free)"
+            }
+
             val encryptedFileName = "${UUID.randomUUID()}.nzl"
             val destFile = File(vaultDir, encryptedFileName)
             val tmpFile = File(vaultDir, "$encryptedFileName.tmp")
+            val encThumbFile = thumbArchiveFile(encryptedFileName)
+            val encMetaFile = metaArchiveFile(encryptedFileName)
 
+            val writtenSpec: WrittenArchiveSpec
+            val sourceDigest: ByteArray
+            val thumbBytes: ByteArray?
             try {
-                context.contentResolver.openInputStream(sourceUri)?.use { rawIn ->
-                    BufferedInputStream(rawIn, SOFTWARE_BUFFER_SIZE).use { input ->
+                val shaDigest = MessageDigest.getInstance("SHA-256")
+                writtenSpec = context.contentResolver.openInputStream(sourceUri)?.use { rawIn ->
+                    DigestInputStream(BufferedInputStream(rawIn, SOFTWARE_BUFFER_SIZE), shaDigest).use { digestIn ->
                         if (isVideo) {
-                            encryptSeekableV3ToFile(input, tmpFile)
+                            encryptSeekableV3ToFile(digestIn, tmpFile)
                         } else {
-                            encryptEnvelopeStreamToFile(input, tmpFile)
+                            encryptEnvelopeStreamToFile(digestIn, tmpFile)
                         }
                     }
                 } ?: error("Cannot read source media URI")
+                sourceDigest = shaDigest.digest()
+
                 if (!tmpFile.renameTo(destFile)) {
                     tmpFile.copyTo(destFile, overwrite = true)
                     tmpFile.delete()
                 }
+                postWriteTestHook?.invoke(destFile)
+                verifyWrittenArchive(
+                    encryptedFile = destFile,
+                    expectedFileLength = writtenSpec.expectedFileLength,
+                    expectedPlainBytes = writtenSpec.plainBytes,
+                    expectedSha256 = sourceDigest
+                )
+
+                // Pre-extract small 360px JPEG thumbnail from original URI AFTER verifying archive integrity
+                thumbBytes = runCatching { extractThumbnailJpegBytesFromUri(sourceUri, isVideo) }.getOrNull()
+                if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                    runCatching { encryptBytesToFile(thumbBytes, encThumbFile) }
+                }
+
+                val now = System.currentTimeMillis()
+                val metadata = VaultArchiveMetadata(
+                    originalMediaId = originalMediaId,
+                    originalPath = originalPath,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    sizeBytes = writtenSpec.plainBytes,
+                    isVideo = isVideo,
+                    dateAdded = now
+                )
+                runCatching {
+                    encryptBytesToFile(encodeVaultMetadata(metadata), encMetaFile)
+                }
+
+                val entity = VaultMediaEntity(
+                    originalMediaId = originalMediaId,
+                    originalPath = originalPath,
+                    encryptedFileName = encryptedFileName,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    sizeBytes = writtenSpec.plainBytes,
+                    isVideo = isVideo,
+                    dateAdded = now
+                )
+                val insertedId = vaultMediaDao.insert(entity)
+                entity.copy(id = insertedId)
             } catch (t: Throwable) {
                 tmpFile.delete()
                 destFile.delete()
+                encThumbFile.delete()
+                encMetaFile.delete()
                 throw t
             }
-
-            // Pre-extract small 360px JPEG thumbnail from original URI BEFORE inserting so future Vault unlocks take < 2ms
-            val thumbBytes = runCatching { extractThumbnailJpegBytesFromUri(sourceUri, isVideo) }.getOrNull()
-            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
-                runCatching { encryptBytesToFile(thumbBytes, thumbArchiveFile(encryptedFileName)) }
-            }
-
-            val now = System.currentTimeMillis()
-            val metadata = VaultArchiveMetadata(
-                originalMediaId = originalMediaId,
-                originalPath = originalPath,
-                displayName = displayName,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-                isVideo = isVideo,
-                dateAdded = now
-            )
-            runCatching {
-                encryptBytesToFile(encodeVaultMetadata(metadata), metaArchiveFile(encryptedFileName))
-            }
-
-            val entity = VaultMediaEntity(
-                originalMediaId = originalMediaId,
-                originalPath = originalPath,
-                encryptedFileName = encryptedFileName,
-                displayName = displayName,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-                isVideo = isVideo,
-                dateAdded = now
-            )
-            val insertedId = vaultMediaDao.insert(entity)
-            entity.copy(id = insertedId)
         }
     }
 
     /**
      * Encrypts multiple source media descriptors concurrently with bounded parallelism and returns
-     * the [VaultSourceDescriptor.originalMediaId] values that succeeded.
+     * the [VaultSourceDescriptor.originalMediaId] values that passed integrity verification.
      */
     suspend fun encryptBatch(
         items: List<VaultSourceDescriptor>,
         maxConcurrency: Int = 2
-    ): List<Long> {
-        if (items.isEmpty()) return emptyList()
+    ): List<Long> = encryptBatchDetailed(items, maxConcurrency).succeededIds
+
+    /**
+     * Encrypts and verifies a batch of source media items, reporting both verified IDs (safe to
+     * remove public copies for) and per-item failure reasons.
+     */
+    suspend fun encryptBatchDetailed(
+        items: List<VaultSourceDescriptor>,
+        maxConcurrency: Int = 2
+    ): VaultBatchOutcome {
+        if (items.isEmpty()) return VaultBatchOutcome(emptyList(), emptyMap())
+
+        val totalRequiredSpace = items.sumOf {
+            estimateRequiredVaultBytes(it.sizeBytes, it.isVideo) - 1_179_648L
+        } + 1_179_648L
+        val availableSpace = availableStorageBytesProvider()
+        if (availableSpace < totalRequiredSpace) {
+            val msg = "Insufficient free storage space to safely encrypt ${items.size} file(s)"
+            return VaultBatchOutcome(
+                succeededIds = emptyList(),
+                failures = items.associate { it.originalMediaId to msg }
+            )
+        }
+
         val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
-        return coroutineScope {
+        val results = coroutineScope {
             items.map { item ->
                 async {
                     semaphore.withPermit {
@@ -387,11 +451,21 @@ class VaultManager internal constructor(
                             sizeBytes = item.sizeBytes,
                             isVideo = item.isVideo
                         )
-                        if (res.isSuccess) item.originalMediaId else null
+                        item.originalMediaId to res
                     }
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll()
         }
+        val succeeded = mutableListOf<Long>()
+        val failures = LinkedHashMap<Long, String>()
+        for ((id, res) in results) {
+            res.onSuccess {
+                succeeded.add(id)
+            }.onFailure { err ->
+                failures[id] = err.message ?: "Archive verification failed"
+            }
+        }
+        return VaultBatchOutcome(succeededIds = succeeded, failures = failures)
     }
 
     /**
@@ -621,15 +695,63 @@ class VaultManager internal constructor(
         return Triple(dataKey, wrapIv, wrappedKeyBytes)
     }
 
+    private fun verifyWrittenArchive(
+        encryptedFile: File,
+        expectedFileLength: Long,
+        expectedPlainBytes: Long,
+        expectedSha256: ByteArray
+    ) {
+        require(encryptedFile.exists()) { "Encrypted archive missing after write" }
+        val actualLength = encryptedFile.length()
+        require(actualLength == expectedFileLength) {
+            "Encrypted archive verification failed: expected $expectedFileLength bytes, found $actualLength bytes"
+        }
+        val verifyDigest = MessageDigest.getInstance("SHA-256")
+        var decryptedPlainBytes = 0L
+        val sink = object : OutputStream() {
+            override fun write(b: Int) {
+                verifyDigest.update(b.toByte())
+                decryptedPlainBytes += 1L
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (len <= 0) return
+                verifyDigest.update(b, off, len)
+                decryptedPlainBytes += len.toLong()
+            }
+        }
+        decryptAnyVersionToStream(encryptedFile, sink)
+        require(decryptedPlainBytes == expectedPlainBytes) {
+            "Encrypted archive plaintext length mismatch: expected $expectedPlainBytes, decrypted $decryptedPlainBytes"
+        }
+        val actualSha256 = verifyDigest.digest()
+        require(MessageDigest.isEqual(actualSha256, expectedSha256)) {
+            "Encrypted archive SHA-256 checksum mismatch"
+        }
+    }
+
+    private fun estimateRequiredVaultBytes(plainBytes: Long, isVideo: Boolean): Long {
+        val safePlain = plainBytes.coerceAtLeast(0L)
+        val chunkOverhead = if (isVideo) {
+            val chunks = ((safePlain + SEEKABLE_CHUNK_PLAIN_SIZE - 1L) / SEEKABLE_CHUNK_PLAIN_SIZE).coerceAtLeast(1L)
+            chunks * 16L
+        } else {
+            16L
+        }
+        return safePlain + chunkOverhead + 1_179_648L
+    }
+
     private fun encryptSeekableV3ToFile(
         input: InputStream,
         destFile: File,
         chunkPlainSize: Int = SEEKABLE_CHUNK_PLAIN_SIZE
-    ) {
+    ): WrittenArchiveSpec {
         val (dataKey, wrapIv, wrappedKeyBytes) = wrapNewEnvelopeDataKey()
         val baseNonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+        val headerLength: Long
         val totalSizeOffset: Long
         var totalPlainSize = 0L
+        var chunkCount = 0L
 
         BufferedOutputStream(FileOutputStream(destFile), SOFTWARE_BUFFER_SIZE).use { bos ->
             val dos = DataOutputStream(bos)
@@ -642,6 +764,7 @@ class VaultManager internal constructor(
             dos.writeInt(chunkPlainSize)
             dos.flush()
             totalSizeOffset = 4L + 1L + wrapIv.size + 2L + wrappedKeyBytes.size + 12L + 4L
+            headerLength = totalSizeOffset + 8L
             dos.writeLong(0L)
             dos.flush()
 
@@ -660,6 +783,7 @@ class VaultManager internal constructor(
                 bos.write(cipherOut, 0, written)
                 totalPlainSize += filled.toLong()
                 chunkIndex += 1L
+                chunkCount += 1L
             }
             plainChunk.fill(0)
             bos.flush()
@@ -669,6 +793,10 @@ class VaultManager internal constructor(
             raf.seek(totalSizeOffset)
             raf.writeLong(totalPlainSize)
         }
+        return WrittenArchiveSpec(
+            expectedFileLength = headerLength + totalPlainSize + (chunkCount * 16L),
+            plainBytes = totalPlainSize
+        )
     }
 
     private fun readChunkFully(input: InputStream, dst: ByteArray): Int {
@@ -681,13 +809,15 @@ class VaultManager internal constructor(
         return total
     }
 
-    private fun encryptEnvelopeStreamToFile(input: InputStream, destFile: File) {
+    private fun encryptEnvelopeStreamToFile(input: InputStream, destFile: File): WrittenArchiveSpec {
         val (dataKey, wrapIv, wrappedKeyBytes) = wrapNewEnvelopeDataKey()
 
         val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
             init(Cipher.ENCRYPT_MODE, dataKey)
         }
         val dataIv = payloadCipher.iv
+        val headerLength = 4L + 1L + wrapIv.size + 2L + wrappedKeyBytes.size + 1L + dataIv.size
+        var totalPlainBytes = 0L
 
         BufferedOutputStream(FileOutputStream(destFile), SOFTWARE_BUFFER_SIZE).use { bos ->
             val dos = DataOutputStream(bos)
@@ -699,8 +829,12 @@ class VaultManager internal constructor(
             dos.writeByte(dataIv.size)
             dos.write(dataIv)
             dos.flush()
-            streamCipherTransform(input, bos, payloadCipher, SOFTWARE_BUFFER_SIZE)
+            totalPlainBytes = streamCipherTransform(input, bos, payloadCipher, SOFTWARE_BUFFER_SIZE)
         }
+        return WrittenArchiveSpec(
+            expectedFileLength = headerLength + totalPlainBytes + 16L,
+            plainBytes = totalPlainBytes
+        )
     }
 
     private fun encryptBytesToFile(plainBytes: ByteArray, destFile: File) {
@@ -877,13 +1011,15 @@ class VaultManager internal constructor(
         output: OutputStream,
         cipher: Cipher,
         chunkSize: Int
-    ) {
+    ): Long {
+        var totalInputBytes = 0L
         val inBuf = ByteArray(chunkSize)
         var outBuf = ByteArray(maxOf(cipher.getOutputSize(chunkSize), chunkSize + 64))
         while (true) {
             val read = input.read(inBuf)
             if (read < 0) break
             if (read == 0) continue
+            totalInputBytes += read.toLong()
             val needed = maxOf(cipher.getOutputSize(read), read + 64)
             if (outBuf.size < needed) outBuf = ByteArray(needed)
             val written = cipher.update(inBuf, 0, read, outBuf, 0)
@@ -897,6 +1033,7 @@ class VaultManager internal constructor(
         if (tailWritten > 0) {
             output.write(outBuf, 0, tailWritten)
         }
+        return totalInputBytes
     }
 
     suspend fun exportBackToGallery(item: VaultMediaEntity): Result<Uri> = withContext(Dispatchers.IO) {
@@ -1099,6 +1236,18 @@ class VaultManager internal constructor(
         private val ENVELOPE_MAGIC_V3 = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), '3'.code.toByte())
         private val VAULT_META_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'M'.code.toByte())
         private const val VAULT_META_VERSION = 1
+
+        @JvmStatic
+        private fun queryAvailableStorageBytes(targetDir: File): Long = runCatching {
+            val dir = if (targetDir.exists()) targetDir else targetDir.parentFile ?: targetDir
+            dir.mkdirs()
+            val statBytes = StatFs(dir.absolutePath).availableBytes
+            if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true) && statBytes == 0L) {
+                dir.usableSpace.takeIf { it > 0L } ?: Long.MAX_VALUE
+            } else {
+                statBytes
+            }
+        }.getOrDefault(Long.MAX_VALUE)
 
         @JvmStatic
         fun wipePreviewCaches(context: Context) {

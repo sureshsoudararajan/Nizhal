@@ -252,13 +252,31 @@ class HomeViewModel @Inject constructor(
                     isVideo = item.isVideo
                 )
             }
-            val succeededIds = vaultManager.encryptBatch(descriptors, maxConcurrency = 2).toSet()
+            val batch = vaultManager.encryptBatchDetailed(descriptors, maxConcurrency = 2)
+            val succeededIds = batch.succeededIds.toSet()
             val encryptedItems = items.filter { it.id in succeededIds }
             processingMessage.value = null
 
             if (encryptedItems.isEmpty()) {
-                _events.emit(HomeEvent.ShowMessage("Failed to encrypt selected file(s)"))
+                val reason = batch.failures.values.firstOrNull()
+                _events.emit(
+                    HomeEvent.ShowMessage(
+                        if (reason != null) {
+                            "Vault verification failed; originals kept: $reason"
+                        } else {
+                            "Failed to encrypt selected file(s)"
+                        }
+                    )
+                )
                 return@launch
+            }
+
+            if (batch.failures.isNotEmpty()) {
+                _events.emit(
+                    HomeEvent.ShowMessage(
+                        "${batch.failures.size} item(s) failed archive verification and were kept in gallery"
+                    )
+                )
             }
 
             when (

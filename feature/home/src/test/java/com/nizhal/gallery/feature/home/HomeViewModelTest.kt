@@ -20,6 +20,8 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.security.VaultManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -27,10 +29,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -140,5 +145,53 @@ class HomeViewModelTest {
         vm.clearSelection()
         val clearedState = vm.uiState.first { it.selectedIds.isEmpty() }
         assertFalse(clearedState.inSelectionMode)
+    }
+
+    @Test
+    fun `moveSelectedToVault never deletes public original when encryption verification fails`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesRepository(context)
+        val deletedBatches = mutableListOf<List<MediaItem>>()
+        val spyRepo = object : MediaRepository by repo {
+            override suspend fun backupToLocalTrashAndCreateDeleteIntent(
+                items: List<MediaItem>,
+                moveToTrash: Boolean
+            ): DeleteRequestOutcome {
+                deletedBatches.add(items)
+                return DeleteRequestOutcome.Completed(items.size)
+            }
+        }
+        val fakeVaultDao = object : VaultMediaDao {
+            private val store = MutableStateFlow<List<VaultMediaEntity>>(emptyList())
+            override fun getAllVaultMedia(): Flow<List<VaultMediaEntity>> = store
+            override suspend fun getById(id: Long): VaultMediaEntity? = store.value.find { it.id == id }
+            override suspend fun insert(item: VaultMediaEntity): Long = 1L
+            override suspend fun deleteById(id: Long) {}
+        }
+        val vault = VaultManager(context, fakeVaultDao)
+        val vm = HomeViewModel(spyRepo, prefs, vault)
+
+        val firstError = CompletableDeferred<String>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            vm.events.collect { event ->
+                if (event is HomeEvent.ShowMessage && !firstError.isCompleted) {
+                    firstError.complete(event.message)
+                }
+            }
+        }
+        try {
+            vm.uiState.first { it.allItems.isNotEmpty() }
+            vm.toggleSelect(1L)
+            vm.uiState.first { 1L in it.selectedIds }
+            vm.moveSelectedToVault()
+
+            val msg = withContext(Dispatchers.Default) {
+                withTimeout(5_000L) { firstError.await() }
+            }
+            assertTrue("Original media must NOT be deleted when vaulting fails", deletedBatches.isEmpty())
+            assertTrue("Failure message must be surfaced, got: $msg", msg.contains("Vault", ignoreCase = true))
+        } finally {
+            job.cancel()
+        }
     }
 }
