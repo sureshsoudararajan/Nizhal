@@ -178,7 +178,7 @@
     <string name="set_pin">PIN அமை</string>
     <string name="change_pin">PIN மாற்று</string>
     <string name="disable_pin">பூட்டை முடக்கு</string>
-    <string name="enter_pin">4 அல்லது 6 இலக்க PIN உள்ளிடவும்</string>
+    <string name="enter_pin">4 அல்லது 6 இலக்க PIN உள்ளிடவும் (ஏற்கனவே உள்ள 5/7/8-இலக்க PIN-கள் தொடர்ந்து செயல்படும்)</string>
     <string name="confirm_pin">PIN உறுதிப்படுத்து</string>
     <string name="pin_mismatch">PINகள் பொருந்தவில்லை</string>
     <string name="pin_incorrect">தவறான PIN</string>

@@ -107,6 +107,10 @@ class AppLockManager @VisibleForTesting internal constructor(
         return !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
     }
 
+    /**
+     * Returns configured PIN length. Preserves legacy 4..8 range (e.g., 5/7/8-digit PINs created
+     * by earlier versions) while new PIN creation in [setPin] is strictly 4 or 6 digits.
+     */
     fun getConfiguredPinLength(): Int {
         val saved = prefs.getInt(KEY_PIN_LENGTH, 0)
         return if (saved in 4..8) saved else 4
@@ -220,6 +224,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val matches = checkCurrentPin(pin)
         if (matches) {
+            // Preserve legacy 4..8-digit PINs (including 5/7/8-digit PINs) on upgrade/migration
             if (prefs.getInt(KEY_PIN_LENGTH, 0) == 0 && pin.length in 4..8) {
                 prefs.edit().putInt(KEY_PIN_LENGTH, pin.length).apply()
             }

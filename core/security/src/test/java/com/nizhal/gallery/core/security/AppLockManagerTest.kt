@@ -98,6 +98,39 @@ class AppLockManagerTest {
     }
 
     @Test
+    fun `legacy 8-digit PIN keeps verifying while new 5-digit PIN creation throws`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_legacy_pin_length", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val legacyPin = "12345678"
+        val legacySalt = ByteArray(16) { (it + 3).toByte() }
+        val legacyHash = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(javax.crypto.spec.PBEKeySpec(legacyPin.toCharArray(), legacySalt, 65_536, 256))
+            .encoded
+        prefs.edit()
+            .putString("pin_salt", android.util.Base64.encodeToString(legacySalt, android.util.Base64.NO_WRAP))
+            .putString("pin_hash", android.util.Base64.encodeToString(legacyHash, android.util.Base64.NO_WRAP))
+            .putInt("pin_length", 8)
+            .commit()
+
+        val manager = AppLockManager(context, prefs)
+        assertTrue(manager.hasPinConfigured())
+        assertEquals(8, manager.getConfiguredPinLength())
+        manager.lockApp()
+        assertTrue(manager.verifyPin(legacyPin, LockTarget.APP))
+        assertTrue(manager.isAppUnlocked.value)
+
+        var threwForFiveDigits = false
+        try {
+            manager.setPin("12345")
+        } catch (_: IllegalArgumentException) {
+            threwForFiveDigits = true
+        }
+        assertTrue("New 5-digit PIN must be rejected", threwForFiveDigits)
+    }
+
+    @Test
     fun `lockout limits attempts across pin recovery and security answers and survives restart and reboot`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("test_lockout_prefs", Context.MODE_PRIVATE)
