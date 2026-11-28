@@ -43,6 +43,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.DigestOutputStream
 import java.security.KeyStore
@@ -1096,29 +1099,79 @@ class VaultManager internal constructor(
         }
     }
 
+    @VisibleForTesting
+    internal var upgradeLegacyPreMoveHookForTest: (() -> Unit)? = null
+
+    private fun moveAtomically(source: File, target: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        }
+    }
+
     private fun upgradeLegacyArchiveAtomically(
         verifiedPlainFile: File,
         legacyArchive: File,
         isVideo: Boolean
     ) {
         val v2Tmp = File(vaultDir, "${legacyArchive.name}.v2tmp_${UUID.randomUUID()}")
+        val bakFile = File(vaultDir, "${legacyArchive.name}.bak_${UUID.randomUUID()}")
         try {
-            BufferedInputStream(FileInputStream(verifiedPlainFile), SOFTWARE_BUFFER_SIZE).use { input ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            val spec = BufferedInputStream(FileInputStream(verifiedPlainFile), SOFTWARE_BUFFER_SIZE).use { rawIn ->
+                val dis = DigestInputStream(rawIn, digest)
                 if (isVideo) {
-                    encryptSeekableV3ToFile(input, v2Tmp)
+                    encryptSeekableV3ToFile(dis, v2Tmp)
                 } else {
-                    encryptEnvelopeStreamToFile(input, v2Tmp)
+                    encryptEnvelopeStreamToFile(dis, v2Tmp)
                 }
             }
-            if (v2Tmp.exists() && v2Tmp.length() > 16L) {
-                if (!v2Tmp.renameTo(legacyArchive)) {
-                    v2Tmp.copyTo(legacyArchive, overwrite = true)
+            val expectedSha256 = digest.digest()
+            verifyWrittenArchive(
+                encryptedFile = v2Tmp,
+                expectedFileLength = spec.expectedFileLength,
+                expectedPlainBytes = spec.plainBytes,
+                expectedSha256 = expectedSha256
+            )
+
+            upgradeLegacyPreMoveHookForTest?.invoke()
+
+            moveAtomically(legacyArchive, bakFile)
+            try {
+                moveAtomically(v2Tmp, legacyArchive)
+                verifyWrittenArchive(
+                    encryptedFile = legacyArchive,
+                    expectedFileLength = spec.expectedFileLength,
+                    expectedPlainBytes = spec.plainBytes,
+                    expectedSha256 = expectedSha256
+                )
+            } catch (swapError: Throwable) {
+                if (bakFile.exists() && !legacyArchive.exists()) {
+                    runCatching { moveAtomically(bakFile, legacyArchive) }
                 }
+                throw swapError
             }
+            bakFile.delete()
         } catch (_: Throwable) {
-            // Keep original archive untouched if upgrade fails
+            // Keep original archive byte-identical if encryption, verification, or atomic move fails
+            if (!legacyArchive.exists() && bakFile.exists()) {
+                runCatching { moveAtomically(bakFile, legacyArchive) }
+            }
         } finally {
             v2Tmp.delete()
+            if (legacyArchive.exists()) {
+                bakFile.delete()
+            }
         }
     }
 

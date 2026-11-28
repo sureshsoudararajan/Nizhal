@@ -89,8 +89,8 @@ class AppLockManager @VisibleForTesting internal constructor(
     internal var pbkdf2InvocationCount: Int = 0
         private set
 
-    private var lastBackgroundTimestamp: Long = 0L
-    private var lastVaultExitTimestamp: Long = 0L
+    private var lastBackgroundTimestamp: Long = UNSET_TIMESTAMP
+    private var lastVaultExitTimestamp: Long = UNSET_TIMESTAMP
 
     fun hasPinConfigured(): Boolean {
         return !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
@@ -159,7 +159,8 @@ class AppLockManager @VisibleForTesting internal constructor(
         // Configuring/updating PIN unlocks the active session safely without cross-unlocking Vault from App lock
         _isAppUnlocked.value = true
         _isVaultUnlocked.value = true
-        lastVaultExitTimestamp = 0L
+        lastVaultExitTimestamp = UNSET_TIMESTAMP
+        lastBackgroundTimestamp = UNSET_TIMESTAMP
         return recoveryCode
     }
 
@@ -383,15 +384,27 @@ class AppLockManager @VisibleForTesting internal constructor(
             // Unlocking the Private Vault does not force-unlock an independent App lock, and resets Vault timer
             LockTarget.VAULT -> {
                 _isVaultUnlocked.value = true
-                lastVaultExitTimestamp = 0L
+                lastVaultExitTimestamp = UNSET_TIMESTAMP
+                lastBackgroundTimestamp = UNSET_TIMESTAMP
             }
         }
     }
 
     private fun setVaultLocked() {
         _isVaultUnlocked.value = false
-        lastVaultExitTimestamp = 0L
+        lastVaultExitTimestamp = UNSET_TIMESTAMP
+        lastBackgroundTimestamp = UNSET_TIMESTAMP
         VaultManager.wipePreviewCaches(context)
+    }
+
+    private fun isElapsedExpired(savedElapsedMs: Long, timeoutSeconds: Int): Boolean {
+        if (savedElapsedMs < 0L) return false
+        if (timeoutSeconds == 0) return true
+        if (timeoutSeconds < 0) return false
+        val deltaMs = elapsedRealtimeProvider() - savedElapsedMs
+        // Monotonic clock went backwards or rolled unpredictably: lock conservatively
+        if (deltaMs < 0L) return true
+        return deltaMs / 1000L >= timeoutSeconds.toLong()
     }
 
     fun lockApp() {
@@ -408,7 +421,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     fun onVaultScreenEntered(autoLockSeconds: Int) {
         enforceVaultTimeoutIfExpired(autoLockSeconds)
         if (_isVaultUnlocked.value) {
-            lastVaultExitTimestamp = 0L
+            lastVaultExitTimestamp = UNSET_TIMESTAMP
         }
     }
 
@@ -417,31 +430,28 @@ class AppLockManager @VisibleForTesting internal constructor(
         if (autoLockSeconds == 0) {
             setVaultLocked()
         } else if (_isVaultUnlocked.value) {
-            lastVaultExitTimestamp = System.currentTimeMillis()
+            lastVaultExitTimestamp = elapsedRealtimeProvider()
         }
     }
 
     fun enforceVaultTimeoutIfExpired(autoLockSeconds: Int) {
         if (!_isVaultUnlocked.value) return
-        if (autoLockSeconds == 0 && (lastVaultExitTimestamp > 0L || lastBackgroundTimestamp > 0L)) {
+        if (autoLockSeconds == 0 && (lastVaultExitTimestamp >= 0L || lastBackgroundTimestamp >= 0L)) {
             setVaultLocked()
             return
         }
-        if (autoLockSeconds > 0 && lastVaultExitTimestamp > 0L) {
-            val elapsedSec = (System.currentTimeMillis() - lastVaultExitTimestamp) / 1000L
-            if (elapsedSec >= autoLockSeconds) {
-                setVaultLocked()
-            }
+        if (autoLockSeconds > 0 && isElapsedExpired(lastVaultExitTimestamp, autoLockSeconds)) {
+            setVaultLocked()
         }
     }
 
     fun onAppBackgrounded(autoLockSeconds: Int = -1) {
-        val now = System.currentTimeMillis()
-        lastBackgroundTimestamp = now
+        val nowElapsed = elapsedRealtimeProvider()
+        lastBackgroundTimestamp = nowElapsed
         if (autoLockSeconds == 0) {
             setVaultLocked()
         } else if (_isVaultUnlocked.value) {
-            lastVaultExitTimestamp = now
+            lastVaultExitTimestamp = nowElapsed
         }
     }
 
@@ -450,12 +460,12 @@ class AppLockManager @VisibleForTesting internal constructor(
             _isAppUnlocked.value = false
         }
         enforceVaultTimeoutIfExpired(autoLockSeconds)
-        if (lastBackgroundTimestamp > 0L && _isVaultUnlocked.value) {
-            val elapsedSec = (System.currentTimeMillis() - lastBackgroundTimestamp) / 1000L
-            if (autoLockSeconds >= 0 && elapsedSec >= autoLockSeconds) {
+        if (lastBackgroundTimestamp >= 0L && _isVaultUnlocked.value) {
+            if (autoLockSeconds >= 0 && isElapsedExpired(lastBackgroundTimestamp, autoLockSeconds)) {
                 setVaultLocked()
             }
         }
+        lastBackgroundTimestamp = UNSET_TIMESTAMP
     }
 
     private fun normalizeAnswer(answer: String): String = answer.trim().lowercase()
@@ -486,6 +496,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     private companion object {
         const val LOCKOUT_THRESHOLD = 5
         const val NO_BOOT_COUNT = -1
+        const val UNSET_TIMESTAMP = -1L
 
         const val KEY_PIN_SALT = "pin_salt"
         const val KEY_PIN_HASH = "pin_hash"
