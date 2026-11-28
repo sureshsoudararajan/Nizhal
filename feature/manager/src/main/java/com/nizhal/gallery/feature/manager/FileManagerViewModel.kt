@@ -467,10 +467,18 @@ class FileManagerViewModel @Inject constructor(
     }
 
     fun shareSelected() {
-        val uris = uiState.value.allItems.filter { it.id in selectedIds.value }.map { it.uri }
-        if (uris.isEmpty()) return
+        val items = uiState.value.allItems.filter { it.id in selectedIds.value }
+        if (items.isEmpty()) return
         viewModelScope.launch {
-            _events.emit(ManagerEvent.ShareUris(uris))
+            val uris = items.mapNotNull { item ->
+                mediaRepository.createShareableUri(item, stripGps = false)
+                    .getOrElse { item.uri.takeIf { u -> "content".equals(u.scheme, ignoreCase = true) } }
+            }
+            if (uris.isNotEmpty()) {
+                _events.emit(ManagerEvent.ShareUris(uris))
+            } else {
+                _events.emit(ManagerEvent.ShowMessage("Unable to prepare selected items for sharing"))
+            }
             selectedIds.value = emptySet()
         }
     }

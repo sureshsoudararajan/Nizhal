@@ -120,12 +120,13 @@ class MediaViewerViewModel @Inject constructor(
     fun shareItem(item: MediaItem) {
         viewModelScope.launch {
             val stripGps = uiState.value.preferences.removeExifGpsByDefault
-            val uriToShare = if (stripGps && item.isImage) {
-                mediaRepository.createGpsStrippedCopy(item).getOrElse { item.uri }
+            val uriToShare = mediaRepository.createShareableUri(item, stripGps = stripGps)
+                .getOrElse { item.uri.takeIf { u -> "content".equals(u.scheme, ignoreCase = true) } }
+            if (uriToShare != null) {
+                _events.emit(ViewerEvent.ShareUri(uriToShare, item.mimeType))
             } else {
-                item.uri
+                _events.emit(ViewerEvent.ShowMessage("Unable to prepare item for sharing"))
             }
-            _events.emit(ViewerEvent.ShareUri(uriToShare, item.mimeType))
         }
     }
 

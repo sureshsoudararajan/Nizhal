@@ -72,6 +72,7 @@ class MediaUtilitiesTest {
         override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = 0
         override suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo = MediaMetadataInfo(item, "JPG", "1:1")
         override suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri> = Result.failure(IllegalStateException())
+        override suspend fun createShareableUri(item: MediaItem, stripGps: Boolean): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun computeFileHashes(uri: Uri): FileHashInfo? = null
     }
 

@@ -77,6 +77,7 @@ interface MediaRepository {
     ): Int
     suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo
     suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri>
+    suspend fun createShareableUri(item: MediaItem, stripGps: Boolean = false): Result<Uri>
     suspend fun computeFileHashes(uri: Uri): FileHashInfo?
 }
 

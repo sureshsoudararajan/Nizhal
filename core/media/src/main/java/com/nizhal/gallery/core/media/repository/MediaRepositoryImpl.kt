@@ -22,6 +22,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.IoDispatcher
 import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.ShareFileHelper
 import com.nizhal.gallery.core.common.aspectRatioLabel
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.common.resolveSafeChildFile
@@ -995,30 +996,54 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun createShareableUri(item: MediaItem, stripGps: Boolean): Result<Uri> = withContext(ioDispatcher) {
+        runCatching {
+            ShareFileHelper.prepareShareUri(
+                context = context,
+                sourceUri = item.uri,
+                displayName = item.name,
+                afterCopyTransform = { shareFile ->
+                    if (stripGps && item.isImage) {
+                        stripGpsAttributes(shareFile)
+                    }
+                }
+            )
+        }
+    }
+
+    private fun stripGpsAttributes(file: File) {
+        runCatching {
+            val exif = ExifInterface(file)
+            gpsExifTags.forEach { exif.setAttribute(it, null) }
+            exif.saveAttributes()
+        }
+    }
+
     private fun stripGpsAttributes(uri: Uri) {
         runCatching {
             context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                 val exif = ExifInterface(pfd.fileDescriptor)
-                val gpsTags = listOf(
-                    ExifInterface.TAG_GPS_LATITUDE,
-                    ExifInterface.TAG_GPS_LATITUDE_REF,
-                    ExifInterface.TAG_GPS_LONGITUDE,
-                    ExifInterface.TAG_GPS_LONGITUDE_REF,
-                    ExifInterface.TAG_GPS_ALTITUDE,
-                    ExifInterface.TAG_GPS_ALTITUDE_REF,
-                    ExifInterface.TAG_GPS_TIMESTAMP,
-                    ExifInterface.TAG_GPS_DATESTAMP,
-                    ExifInterface.TAG_GPS_PROCESSING_METHOD,
-                    ExifInterface.TAG_GPS_AREA_INFORMATION,
-                    ExifInterface.TAG_GPS_SPEED,
-                    ExifInterface.TAG_GPS_DEST_LATITUDE,
-                    ExifInterface.TAG_GPS_DEST_LONGITUDE
-                )
-                gpsTags.forEach { exif.setAttribute(it, null) }
+                gpsExifTags.forEach { exif.setAttribute(it, null) }
                 exif.saveAttributes()
             }
         }
     }
+
+    private val gpsExifTags = listOf(
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_GPS_AREA_INFORMATION,
+        ExifInterface.TAG_GPS_SPEED,
+        ExifInterface.TAG_GPS_DEST_LATITUDE,
+        ExifInterface.TAG_GPS_DEST_LONGITUDE
+    )
 
     override suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo = withContext(ioDispatcher) {
         val ext = item.name.getFileExtension().uppercase(Locale.US).ifBlank { "—" }

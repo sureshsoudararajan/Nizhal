@@ -7,6 +7,7 @@ import coil.ImageLoaderFactory
 import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.nizhal.gallery.core.common.ShareFileHelper
 import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.VaultManager
@@ -43,6 +44,7 @@ class NizhalApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         startupCleanupJob = applicationScope.launch(Dispatchers.IO) {
             VaultManager.wipePreviewCaches(this@NizhalApplication)
+            ShareFileHelper.cleanupShareDir(this@NizhalApplication, maxAgeMs = 0L)
             runCatching { TrashPurgeScheduler.enqueuePeriodicPurge(this@NizhalApplication) }
         }
         appLockWarmupJob = applicationScope.launch(Dispatchers.IO) {

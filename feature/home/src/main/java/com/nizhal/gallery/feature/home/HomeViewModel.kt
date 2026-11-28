@@ -312,15 +312,15 @@ class HomeViewModel @Inject constructor(
             val items = uiState.value.selectedItems
             if (items.isEmpty()) return@launch
             val stripGps = uiState.value.preferences.removeExifGpsByDefault
-            val uris = if (stripGps) {
-                items.map { item ->
-                    if (item.isImage) mediaRepository.createGpsStrippedCopy(item).getOrElse { item.uri }
-                    else item.uri
-                }
-            } else {
-                items.map { it.uri }
+            val uris = items.mapNotNull { item ->
+                mediaRepository.createShareableUri(item, stripGps = stripGps)
+                    .getOrElse { item.uri.takeIf { u -> "content".equals(u.scheme, ignoreCase = true) } }
             }
-            _events.emit(HomeEvent.ShareUris(uris))
+            if (uris.isNotEmpty()) {
+                _events.emit(HomeEvent.ShareUris(uris))
+            } else {
+                _events.emit(HomeEvent.ShowMessage("Unable to prepare selected items for sharing"))
+            }
             clearSelection()
         }
     }
