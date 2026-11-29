@@ -15,10 +15,11 @@
 
 ## Privacy & Offline Guarantee
 
-- **Zero `android.permission.INTERNET`:** Nizhal does **not** declare or request the Internet permission in [AndroidManifest.xml](app/src/main/AndroidManifest.xml). The app is structurally incapable of uploading photos, telemetry, analytics, or crash dumps.
+- **Zero `android.permission.INTERNET`:** Nizhal does **not** declare or request the Internet permission in [AndroidManifest.xml](app/src/main/AndroidManifest.xml). The app itself is structurally incapable of uploading photos, telemetry, analytics, or crash dumps.
+- **Local Connectivity Readout Only (`ACCESS_NETWORK_STATE`) & External Links:** `ACCESS_NETWORK_STATE` is declared exclusively so the offline Device Inspector displays Wi-Fi/cellular transport state locally via `ConnectivityManager`. Tapping the optional **Sponsor** button in Settings or About simply launches an explicit user-triggered external browser `Intent`.
 - **Zero Cloud Sync & Zero AI:** No face clustering, no remote inference, no third-party SDKs, and no advertisements.
 - **Backup Disabled (`android:allowBackup="false"`):** Local Room indexes, preferences, and encrypted vault archives are never backed up to external cloud storage.
-- **Hardware-Backed Private Vault:** Encrypted vault files use per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key`).
+- **Hardware-Backed Private Vault:** Encrypted vault files use per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key_v2`, retaining legacy `nizhal_vault_aes256_gcm_key` read compatibility).
 
 ---
 
@@ -47,9 +48,9 @@
 - **Cleanup Utilities:** Duplicate file hash finder, large video/file locator, blurry image detector, screenshot manager, and an encrypted in-app Recycle Bin (`filesDir/nizhal_trash`, AES-256-GCM) with storage quota enforcement, instant secure delete, and automatic 30-day WorkManager purge.
 
 ### Private Vault & App Lock
-- **Hybrid AES-256-GCM Vault (`NZL2` & `NZL3`):**
-  - **`NZL3` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index AAD so ExoPlayer seeks and plays multi-GB movies directly via `VaultStreamDataSource` + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext temp files on disk.
-  - **`NZL2` Envelope Format:** High-speed buffered AES-256-GCM encryption for photos and smaller items; thumbnails stay encrypted on disk as `.thumb` sidecars and are decrypted directly into memory (no plaintext thumbnail files on disk and disk-cached disabled in Coil), while on-demand full previews are wiped on every lock transition and cold start.
+- **Hybrid AES-256-GCM Vault (`NZL2`, `NZL3` & `NZL4`):**
+  - **`NZL3` & `NZL4` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index/header AAD (`NZL4` also seals metadata inside the authenticated archive header) so ExoPlayer seeks and plays multi-GB movies directly via [VaultStreamDataSource.kt](feature/viewer/src/main/java/com/nizhal/gallery/feature/viewer/VaultStreamDataSource.kt) + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext video temp files on disk.
+  - **`NZL2` & Photo Envelope Format:** Buffered AES-256-GCM encryption for photos and smaller items. Grid thumbnails stay encrypted as `.thumb` sidecars inside `filesDir/nizhal_vault` and decode directly into memory (no plaintext thumbnail files written to disk; Coil `CachePolicy.DISABLED`); full-resolution photo previews decrypt on demand into private `cacheDir/vault_preview` during the active unlocked session and are wiped on every lock transition, `onStop`, timeout expiry, and cold start.
 - **Swipeable Vault Pager Viewer:** Swipe horizontally across decrypted Vault photos and directly-streamed videos with pinch-to-zoom, automatic off-page video pause, and strict **Restore** lock protection until decryption completes cleanly.
 - **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (600,000 iterations, versioned `v2:iterations:salt:hash` with transparent legacy migration) hashed PIN (4 or 6 digits; existing 5/7/8-digit PINs keep working), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code shown on a screenshot-protected (`FLAG_SECURE`) dialog with an optional warning-gated Storage Access Framework (`CreateDocument`) export.
 - **Stealth & Safety Controls:** Configurable bottom navigation bar **Show/Hide Vault** toggle, configurable auto-lock timeout, and a clear **App Storage Warning** reminding users that clearing Android App Storage permanently deletes private vault archives.
@@ -84,7 +85,7 @@ flowchart TD
 
     subgraph Core["Core Domain & Data Modules"]
         CUI[":core:ui\n(Theme, 18 Presets, Components, EN/TA Strings)"]
-        CMedia[":core:media\n(MediaStore, SAF, Cleanup Scanners, VaultStreamDataSource)"]
+        CMedia[":core:media\n(MediaStore Paging 3, SAF, Cleanup Scanners, Trash)"]
         CSec[":core:security\n(VaultManager, AppLockManager, BiometricHelper)"]
         CDB[":core:database\n(Room: VaultMedia, CustomAlbums, Favorites, Playback)"]
         CDS[":core:datastore\n(Preferences DataStore: Theme, Layout, Nav Order)"]
@@ -107,16 +108,16 @@ flowchart TD
     App --> CSec
 ```
 
-### 2. Private Vault Envelope Encryption (`NZL2` & `NZL3`) & Zero-Temp Video Streaming
+### 2. Private Vault Envelope Encryption (`NZL2`, `NZL3` & `NZL4`) & Zero-Temp Video Streaming
 
 ```mermaid
 flowchart LR
     Plain["Original Media\n(Photo or 5+ GB Video)"] --> WrapKey["Generate Random 256-bit File Key\nWrap with AndroidKeyStore Master Key\n(AES/GCM/NoPadding)"]
-    WrapKey -->|Photos & Images| NZL2["NZL2 Archive\nHeader + Wrapped Key + AES-256-GCM Payload"]
-    WrapKey -->|Videos & Large Media| NZL3["NZL3 Chunked Archive\n1 MiB Chunks + XOR Chunk Nonce + Chunk Index AAD"]
+    WrapKey -->|Photos & Images| NZL2["NZL2 / NZL4 Archive\nAuthenticated Header + Wrapped Key + AES-256-GCM Payload"]
+    WrapKey -->|Videos & Large Media| NZL3["NZL3 / NZL4 Chunked Archive\n1 MiB Chunks + XOR Chunk Nonce + Chunk Index AAD"]
 
     NZL2 -->|Vault Grid| ThumbMem["Encrypted .thumb Sidecar -> In-Memory Coil Fetcher\n(No Disk Cache; Memory Cache Cleared on Lock)"]
-    NZL2 -->|Vault Image Pager| Preview["Decrypt to App Cache on Demand\n(Wiped on Lock, Timeout, Exit & Cold Start)"]
+    NZL2 -->|Vault Image Pager| Preview["Decrypt to cacheDir/vault_preview on Demand\n(Wiped on Lock, Timeout, Exit & Cold Start)"]
     NZL3 -->|vault://stream/id| Stream["VaultRandomAccessReader + VaultStreamDataSource\nO(1) Chunk Seek in ~1 MiB RAM"]
     Stream --> Exo["AndroidX Media3 ExoPlayer\n(Zero Plaintext Disk File)"]
 
@@ -182,20 +183,20 @@ Nizhal/
 │   ├── common/            # Shared formatters, ProjectMetadata, enum options
 │   ├── database/          # Room database, DAOs, Entities (VaultMedia, CustomAlbum, Trash, Favorites)
 │   ├── datastore/         # Typed UserPreferences DataStore & bottom navigation customization
-│   ├── media/             # MediaStore queries, SAF external tree helper, duplicate/blur/large scanners, VaultStreamDataSource
-│   ├── security/          # VaultManager (NZL2/NZL3 AES-GCM), AppLockManager (PBKDF2), BiometricHelper
+│   ├── media/             # Paging 3 MediaStore queries, SAF external tree helper, duplicate/blur/screenshot/large scanners
+│   ├── security/          # VaultManager (NZL2/NZL3/NZL4 AES-GCM), AppLockManager (PBKDF2), BiometricHelper
 │   └── ui/                # Material 3 themes, 18 ColorPresets, custom wheel, shared UI, EN & TA strings
 ├── feature/
-│   ├── about/             # Version info, open-source licenses, developer UPI card, GitHub links
+│   ├── about/             # Version info, open-source licenses, developer support card, GitHub links
 │   ├── albums/            # Auto-detected folders & custom albums management
 │   ├── deviceinfo/        # Offline SoC, display, RAM, ABI, and sensor hardware diagnostics
 │   ├── editor/            # On-device image crop, transform, color adjustments & annotation editor
-│   ├── home/              # Timeline feed, filters, date/layout controls, batch multi-select actions
+│   ├── home/              # Paged timeline feed, filters, date/layout controls, batch multi-select actions
 │   ├── manager/           # Storage breakdown, SAF browser, Trash & media cleanup utilities
 │   ├── metadata/          # Full EXIF & media metadata viewer
 │   ├── privacy/           # Private Vault UI, swipeable encrypted pager, PIN/Biometric lock & Recovery screens
 │   ├── settings/          # Appearance, layout, vault hiding, lock timings, language & warning controls
-│   └── viewer/            # HorizontalPager photo/video viewer, ExoPlayer VideoPlayerView & PiP
+│   └── viewer/            # HorizontalPager photo/video viewer, ExoPlayer VideoPlayerView, VaultStreamDataSource & PiP
 └── docs/screenshots/      # Device screenshots embedded in documentation
 ```
 
@@ -220,14 +221,14 @@ Nizhal/
 git clone git@github.com:sureshsoudararajan/Nizhal.git
 cd Nizhal
 
-# Run unit tests (12 Robolectric / JUnit test suites across app, core, and feature modules)
+# Run unit tests across app, core, and feature modules
 ./gradlew testDebugUnitTest
 
-# Build debug APK (applicationId: com.nizhal.gallery.debug)
-./gradlew :app:assembleDebug
+# Verify :core:security JaCoCo test coverage threshold (>= 70%)
+./gradlew :core:security:jacocoTestDebugUnitTestCoverageVerification
 
-# Run Android Lint on app debug variant
-./gradlew :app:lintDebug
+# Run Detekt, ktlint, and Android Lint
+./gradlew detekt ktlintCheck lint
 ```
 
 ### Signed Release Build Setup
@@ -251,8 +252,8 @@ Generated APKs are placed under `app/build/outputs/apk/release/` (`arm64-v8a`, `
 
 ### GitHub Actions CI & Release Secrets
 
-- **CI ([android-ci.yml](.github/workflows/android-ci.yml)):** Runs `testDebugUnitTest`, `:app:assembleDebug`, and `lint` on every push to `main`/`develop` and pull requests targeting `main`.
-- **Tagged Releases ([release.yml](.github/workflows/release.yml)):** Triggered automatically on `v*` tags (e.g., `v1.0.0`) or manual `workflow_dispatch`. Uses four GitHub Repository Secrets:
+- **CI ([android-ci.yml](.github/workflows/android-ci.yml)):** Runs EN/TA localization parity checks, `testDebugUnitTest`, `:core:security:jacocoTestDebugUnitTestCoverageVerification`, `:app:assembleDebug`, Detekt, ktlint, and `lint` on every push to `main`/`develop` and pull requests targeting `main` (with actions pinned to commit SHAs).
+- **Tagged Releases ([release.yml](.github/workflows/release.yml)):** Triggered automatically on `v*` tags (e.g., `v1.0.0`) or manual `workflow_dispatch` with strict tag validation, collision-free `versionCode` derivation, CHANGELOG release-notes extraction, R8 `mapping.txt`, and CycloneDX SBOM generation. Uses four GitHub Repository Secrets:
   - `RELEASE_KEYSTORE_BASE64`
   - `RELEASE_KEYSTORE_PASSWORD`
   - `RELEASE_KEY_ALIAS`
