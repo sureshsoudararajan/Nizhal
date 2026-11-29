@@ -46,6 +46,7 @@ import com.nizhal.gallery.core.common.formatDuration
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.common.formatTimestamp
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.LoadingState
 import com.nizhal.gallery.core.ui.components.NizhalDivider
@@ -71,8 +72,8 @@ fun MediaInfoScreen(
 
     LaunchedEffect(uiState.message) {
         val msg = uiState.message
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg.asString(context))
             viewModel.clearMessage()
         }
     }
@@ -104,72 +105,80 @@ fun MediaInfoScreen(
                 val info = uiState.info!!
                 val item = info.mediaItem
                 val fileRows = buildList {
-                    add("Filename" to item.name)
-                    add("File Size" to "${item.size.formatFileSize()} (${item.size} bytes)")
-                    if (item.bucketName.isNotBlank()) add("Album / Bucket" to item.bucketName)
-                    if (item.relativePath.isNotBlank()) add("Relative Folder" to item.relativePath)
-                    if (item.path.isNotBlank()) add("Full Path" to item.path)
-                    add("Media ID" to item.id.toString())
-                    add("Content URI" to item.uri.toString())
+                    add(Triple(stringResource(R.string.meta_filename), item.name, false))
+                    add(
+                        Triple(
+                            stringResource(R.string.meta_file_size),
+                            "${item.size.formatFileSize()} (${stringResource(R.string.meta_bytes_suffix, item.size)})",
+                            false
+                        )
+                    )
+                    if (item.bucketName.isNotBlank()) add(Triple(stringResource(R.string.meta_album_bucket), item.bucketName, false))
+                    if (item.relativePath.isNotBlank()) add(Triple(stringResource(R.string.meta_relative_folder), item.relativePath, false))
+                    if (item.path.isNotBlank()) add(Triple(stringResource(R.string.meta_full_path), item.path, true))
+                    add(Triple(stringResource(R.string.meta_media_id), item.id.toString(), true))
+                    add(Triple(stringResource(R.string.meta_content_uri), item.uri.toString(), true))
                     if (item.width > 0 && item.height > 0) {
-                        add("Dimensions" to "${item.width} × ${item.height} px")
+                        add(Triple(stringResource(R.string.meta_dimensions), "${item.width} × ${item.height} px", false))
                         val mp = (item.width.toLong() * item.height.toLong()) / 1_000_000.0
-                        add("Megapixels" to String.format("%.2f MP", mp))
-                        add("Aspect Ratio" to info.aspectRatio)
+                        add(Triple(stringResource(R.string.meta_megapixels), String.format("%.2f MP", mp), false))
+                        add(Triple(stringResource(R.string.meta_aspect_ratio), info.aspectRatio, false))
                     }
-                    add("MIME Type" to item.mimeType)
-                    add("Extension" to info.fileExtension)
+                    add(Triple(stringResource(R.string.meta_mime_type), item.mimeType, true))
+                    add(Triple(stringResource(R.string.meta_extension), info.fileExtension, false))
                     if (item.dateTaken > 0L) {
-                        add("Date Captured" to item.dateTaken.formatTimestamp(context))
+                        add(Triple(stringResource(R.string.meta_date_captured), item.dateTaken.formatTimestamp(context), false))
                     }
                     if (item.dateAdded > 0L) {
                         val addedMs = if (item.dateAdded < 10_000_000_000L) item.dateAdded * 1000L else item.dateAdded
-                        add("Date Added" to addedMs.formatTimestamp(context))
+                        add(Triple(stringResource(R.string.meta_date_added), addedMs.formatTimestamp(context), false))
                     }
                     if (item.dateModified > 0L) {
                         val modMs = if (item.dateModified < 10_000_000_000L) item.dateModified * 1000L else item.dateModified
-                        add("Modified" to modMs.formatTimestamp(context))
+                        add(Triple(stringResource(R.string.meta_modified), modMs.formatTimestamp(context), false))
                     }
-                    info.orientationLabel?.let { add("Orientation" to it) }
-                    info.colorSpace?.let { add("Color Profile" to it) }
+                    info.orientationLabel?.let { add(Triple(stringResource(R.string.meta_orientation), it, false)) }
+                    info.colorSpace?.let { add(Triple(stringResource(R.string.meta_color_space), it, false)) }
                     val flags = listOfNotNull(
-                        "Favorite".takeIf { item.isFavorite },
-                        "Pinned".takeIf { item.isPinned },
-                        "Hidden".takeIf { item.isHidden }
+                        stringResource(R.string.favorite).takeIf { item.isFavorite },
+                        stringResource(R.string.pinned).takeIf { item.isPinned },
+                        stringResource(R.string.meta_hidden).takeIf { item.isHidden }
                     )
                     if (flags.isNotEmpty()) {
-                        add("Status" to flags.joinToString(" • "))
+                        add(Triple(stringResource(R.string.meta_status), flags.joinToString(" • "), false))
                     }
                 }
 
                 val cameraRows = buildList {
-                    info.cameraMake?.let { add("Manufacturer" to it) }
-                    info.cameraModel?.let { add("Model" to it) }
-                    info.lensModel?.let { add("Lens" to it) }
-                    info.iso?.let { add("ISO" to it) }
-                    info.exposureTime?.let { add("Exposure Time" to it) }
-                    info.aperture?.let { add("Aperture" to it) }
-                    info.focalLength?.let { add("Focal Length" to it) }
-                    info.focalLength35mm?.let { add("Focal Length (35mm)" to it) }
-                    info.flashMode?.let { add("Flash" to it) }
-                    info.whiteBalance?.let { add("White Balance" to it) }
-                    info.meteringMode?.let { add("Metering Mode" to it) }
-                    info.exposureBias?.let { add("Exposure Bias" to it) }
-                    info.software?.let { add("Software" to it) }
-                    info.artist?.let { add("Artist / Author" to it) }
+                    info.cameraMake?.let { add(Triple(stringResource(R.string.meta_manufacturer), it, false)) }
+                    info.cameraModel?.let { add(Triple(stringResource(R.string.meta_model), it, false)) }
+                    info.lensModel?.let { add(Triple(stringResource(R.string.meta_lens), it, false)) }
+                    info.iso?.let { add(Triple(stringResource(R.string.meta_iso), it, false)) }
+                    info.exposureTime?.let { add(Triple(stringResource(R.string.meta_exposure_time), it, false)) }
+                    info.aperture?.let { add(Triple(stringResource(R.string.meta_aperture), it, false)) }
+                    info.focalLength?.let { add(Triple(stringResource(R.string.meta_focal_length), it, false)) }
+                    info.focalLength35mm?.let { add(Triple(stringResource(R.string.meta_focal_length_35mm), it, false)) }
+                    info.flashMode?.let { add(Triple(stringResource(R.string.meta_flash), it, false)) }
+                    info.whiteBalance?.let { add(Triple(stringResource(R.string.meta_white_balance), it, false)) }
+                    info.meteringMode?.let { add(Triple(stringResource(R.string.meta_metering_mode), it, false)) }
+                    info.exposureBias?.let { add(Triple(stringResource(R.string.meta_exposure_bias), it, false)) }
+                    info.software?.let { add(Triple(stringResource(R.string.meta_software), it, false)) }
+                    info.artist?.let { add(Triple(stringResource(R.string.meta_artist), it, false)) }
                 }
 
                 val videoRows = buildList {
-                    info.mediaTitle?.let { add("Title" to it) }
-                    info.videoResolution?.let { add("Video Resolution" to it) }
-                    if (item.isVideo && item.duration > 0L) add("Duration" to item.duration.formatDuration())
-                    info.videoCodec?.let { add("Video Codec" to it) }
-                    info.frameRate?.let { add("Frame Rate" to it) }
-                    info.bitrate?.let { add("Bitrate" to it) }
-                    info.videoRotation?.let { add("Rotation" to it) }
-                    info.audioCodec?.let { add("Audio Codec" to it) }
-                    info.audioSampleRate?.let { add("Audio Sample Rate" to it) }
-                    info.audioChannels?.let { add("Audio Channels" to it) }
+                    info.mediaTitle?.let { add(Triple(stringResource(R.string.meta_title), it, false)) }
+                    info.videoResolution?.let { add(Triple(stringResource(R.string.meta_video_resolution), it, false)) }
+                    if (item.isVideo && item.duration > 0L) {
+                        add(Triple(stringResource(R.string.meta_duration), item.duration.formatDuration(), false))
+                    }
+                    info.videoCodec?.let { add(Triple(stringResource(R.string.meta_video_codec), it, true)) }
+                    info.frameRate?.let { add(Triple(stringResource(R.string.meta_frame_rate), it, false)) }
+                    info.bitrate?.let { add(Triple(stringResource(R.string.meta_bitrate), it, false)) }
+                    info.videoRotation?.let { add(Triple(stringResource(R.string.meta_rotation), it, false)) }
+                    info.audioCodec?.let { add(Triple(stringResource(R.string.meta_audio_codec), it, true)) }
+                    info.audioSampleRate?.let { add(Triple(stringResource(R.string.meta_audio_sample_rate), it, false)) }
+                    info.audioChannels?.let { add(Triple(stringResource(R.string.meta_audio_channels), it, false)) }
                 }
 
                 LazyColumn(
@@ -199,8 +208,8 @@ fun MediaInfoScreen(
 
                     if (info.gpsCoordinates != null) {
                         val locRows = buildList {
-                            add("GPS Coordinates" to info.gpsCoordinates!!)
-                            info.gpsAltitude?.let { add("GPS Altitude" to it) }
+                            add(Triple(stringResource(R.string.meta_gps_coordinates), info.gpsCoordinates!!, true))
+                            info.gpsAltitude?.let { add(Triple(stringResource(R.string.meta_gps_altitude), it, false)) }
                         }
                         item {
                             MetadataCard(
@@ -256,7 +265,7 @@ fun MediaInfoScreen(
 @Composable
 private fun MetadataCard(
     title: String,
-    rows: List<Pair<String, String>>,
+    rows: List<Triple<String, String, Boolean>>,
     onCopy: (String, String) -> Unit,
     footer: (@Composable () -> Unit)? = null
 ) {
@@ -273,7 +282,7 @@ private fun MetadataCard(
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.height(10.dp))
-            rows.forEachIndexed { index, (label, value) ->
+            rows.forEachIndexed { index, (label, value, mono) ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -291,9 +300,7 @@ private fun MetadataCard(
                         Text(
                             text = value,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = if (label.contains("MIME") || label.contains("GPS") || label.contains("Location")) {
-                                FontFamily.Monospace
-                            } else FontFamily.Default,
+                            fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }

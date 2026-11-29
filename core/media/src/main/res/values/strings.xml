@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="repo_copy_step_failed">Copy step failed; originals untouched</string>
+    <string name="repo_filename_empty">Filename cannot be empty</string>
+    <string name="repo_invalid_parent_dir">Invalid parent directory</string>
+    <string name="repo_rename_rejected">MediaStore rejected rename</string>
+    <string name="repo_rename_permission">Permission required to rename</string>
+    <string name="repo_rename_failed">Rename failed</string>
+    <string name="repo_trash_quota_exceeded">Recycle Bin storage quota or free space exceeded; delete items forever or empty Recycle Bin first.</string>
+    <string name="repo_trash_encrypt_failed">Could not encrypt selected media into Recycle Bin%s; originals kept.</string>
+    <string name="repo_delete_failed_type">Could not delete selected media (%s)</string>
+    <string name="repo_delete_failed">Could not delete selected media</string>
+</resources>

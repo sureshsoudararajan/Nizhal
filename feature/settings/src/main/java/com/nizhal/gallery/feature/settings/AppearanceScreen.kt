@@ -509,16 +509,16 @@ fun AppearanceScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Headline • Body • Caption Typography",
+                                text = stringResource(R.string.appearance_preview_typography),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
 
                             // Buttons preview
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {}) { Text("Primary") }
-                                FilledTonalButton(onClick = {}) { Text("Tonal") }
-                                TextButton(onClick = {}) { Text("Text") }
+                                Button(onClick = {}) { Text(stringResource(R.string.appearance_preview_primary)) }
+                                FilledTonalButton(onClick = {}) { Text(stringResource(R.string.appearance_preview_tonal)) }
+                                TextButton(onClick = {}) { Text(stringResource(R.string.appearance_preview_text)) }
                             }
 
                             // Card + Media Thumbnails preview
@@ -529,7 +529,7 @@ fun AppearanceScreen(
                             ) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        text = "Sample Gallery Card",
+                                        text = stringResource(R.string.appearance_preview_card),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -565,9 +565,12 @@ fun AppearanceScreen(
                                     modifier = Modifier.padding(12.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Dialog Surface", style = MaterialTheme.typography.titleSmall)
                                         Text(
-                                            "Background & contrast preview",
+                                            text = stringResource(R.string.appearance_preview_dialog),
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.appearance_preview_dialog_desc),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

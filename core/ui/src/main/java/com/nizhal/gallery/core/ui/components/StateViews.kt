@@ -241,10 +241,11 @@ fun SupportDeveloperCard(
     val extended = LocalNizhalColors.current
     val upiId = ProjectMetadata.DEVELOPER_UPI_ID
     val copiedMsg = stringResource(R.string.upi_copied)
+    val clipLabel = stringResource(R.string.nizhal_upi_clipboard_label)
 
     fun copyUpiToClipboard(message: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Nizhal UPI ID", upiId))
+        clipboard?.setPrimaryClip(ClipData.newPlainText(clipLabel, upiId))
         onStatusMessage(message)
     }
 

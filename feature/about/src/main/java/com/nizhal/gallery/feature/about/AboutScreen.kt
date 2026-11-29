@@ -159,7 +159,7 @@ fun AboutScreen(
                             )
                         }
                         Spacer(Modifier.height(14.dp))
-                        Text("Nizhal", style = MaterialTheme.typography.headlineMedium)
+                        Text(stringResource(R.string.app_display_name), style = MaterialTheme.typography.headlineMedium)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.app_tagline),
@@ -255,7 +255,7 @@ fun AboutScreen(
                             Text(stringResource(R.string.changelog), style = MaterialTheme.typography.titleMedium)
                         }
                         Text(
-                            text = "v$versionName ($buildType) — Initial open-source release with Material 3 + AMOLED themes, timeline browsing, albums, Media3 video player, offline photo editor, SAF file manager, AES-256-GCM vault, and Device Diagnostics.",
+                            text = stringResource(R.string.about_release_summary, versionName, buildType),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -326,15 +326,15 @@ fun AboutScreen(
                                 modifier = Modifier.padding(top = 12.dp)
                             ) {
                                 val libs = listOf(
-                                    "Kotlin, Kotlinx Coroutines & KSP — Apache License 2.0",
-                                    "Jetpack Compose, Material 3 & Navigation Compose — Apache License 2.0",
-                                    "AndroidX Core KTX, AppCompat, Activity & SplashScreen — Apache License 2.0",
-                                    "AndroidX Lifecycle, Room, DataStore & WorkManager — Apache License 2.0",
-                                    "AndroidX Biometric, Security Crypto, ExifInterface & DocumentFile — Apache License 2.0",
-                                    "AndroidX Media3 ExoPlayer & Media3 UI/Session — Apache License 2.0",
-                                    "Coil Image Loading (coil-compose, coil-video) — Apache License 2.0",
-                                    "Dagger Hilt Dependency Injection — Apache License 2.0",
-                                    "JUnit 4 (EPL-1.0), Robolectric (MIT), AndroidX Test & Espresso (Apache 2.0)"
+                                    stringResource(R.string.oss_lib_kotlin),
+                                    stringResource(R.string.oss_lib_compose),
+                                    stringResource(R.string.oss_lib_androidx_core),
+                                    stringResource(R.string.oss_lib_androidx_data),
+                                    stringResource(R.string.oss_lib_androidx_security),
+                                    stringResource(R.string.oss_lib_media3),
+                                    stringResource(R.string.oss_lib_coil),
+                                    stringResource(R.string.oss_lib_hilt),
+                                    stringResource(R.string.oss_lib_testing)
                                 )
                                 libs.forEach { lib ->
                                     Text(

@@ -4,6 +4,7 @@ import android.content.IntentSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.AlbumSortOrder
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.database.entity.ExcludedFolderEntity
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
@@ -15,6 +16,7 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -36,11 +38,11 @@ data class AlbumsUiState(
     val excludedFolders: List<ExcludedFolderEntity> = emptyList(),
     val searchQuery: String = "",
     val preferences: UserPreferences = UserPreferences(),
-    val processingMessage: String? = null
+    val processingMessage: UiText? = null
 )
 
 sealed interface AlbumsEvent {
-    data class ShowMessage(val message: String) : AlbumsEvent
+    data class ShowMessage(val message: UiText) : AlbumsEvent
     data class LaunchIntentSender(val intentSender: IntentSender) : AlbumsEvent
 }
 
@@ -52,7 +54,7 @@ class AlbumsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
-    private val processingMessage = MutableStateFlow<String?>(null)
+    private val processingMessage = MutableStateFlow<UiText?>(null)
     private val _events = MutableSharedFlow<AlbumsEvent>()
     val events = _events.asSharedFlow()
 
@@ -138,7 +140,7 @@ class AlbumsViewModel @Inject constructor(
         if (name.isBlank()) return
         viewModelScope.launch {
             mediaRepository.createCustomAlbum(name, parentAlbumId)
-            _events.emit(AlbumsEvent.ShowMessage("Album \"$name\" created"))
+            _events.emit(AlbumsEvent.ShowMessage(UiText.StringResource(UiR.string.album_created, name)))
         }
     }
 
@@ -191,7 +193,7 @@ class AlbumsViewModel @Inject constructor(
     fun addMediaToCustomAlbum(customAlbumId: Long, items: List<MediaItem>) {
         viewModelScope.launch {
             mediaRepository.addMediaToCustomAlbum(customAlbumId, items)
-            _events.emit(AlbumsEvent.ShowMessage("Added ${items.size} item(s) to album"))
+            _events.emit(AlbumsEvent.ShowMessage(UiText.StringResource(UiR.string.added_to_album_count, items.size)))
         }
     }
 
@@ -199,9 +201,19 @@ class AlbumsViewModel @Inject constructor(
         viewModelScope.launch {
             val res = mediaRepository.copyMediaToFolder(items, folderName)
             res.onSuccess { count ->
-                _events.emit(AlbumsEvent.ShowMessage("Copied $count item(s) to $folderName"))
+                _events.emit(
+                    AlbumsEvent.ShowMessage(
+                        UiText.StringResource(UiR.string.copied_to_folder_count, count, folderName)
+                    )
+                )
             }.onFailure { err ->
-                _events.emit(AlbumsEvent.ShowMessage(err.message ?: "Copy failed"))
+                val detail = err.message
+                _events.emit(
+                    AlbumsEvent.ShowMessage(
+                        if (detail != null) UiText.DynamicString(detail)
+                        else UiText.StringResource(UiR.string.copy_failed)
+                    )
+                )
             }
         }
     }
@@ -210,14 +222,22 @@ class AlbumsViewModel @Inject constructor(
         viewModelScope.launch {
             when (val outcome = mediaRepository.moveMediaToFolder(items, folderName)) {
                 is MoveOutcome.Completed -> {
-                    _events.emit(AlbumsEvent.ShowMessage("Moved ${outcome.movedCount} item(s)"))
+                    _events.emit(
+                        AlbumsEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.moved_items_count, outcome.movedCount)
+                        )
+                    )
                 }
                 is MoveOutcome.CopiedPendingSourceDelete -> {
                     val sender = outcome.deleteIntentSender
                     if (sender != null) {
                         _events.emit(AlbumsEvent.LaunchIntentSender(sender))
                     } else {
-                        _events.emit(AlbumsEvent.ShowMessage("Copied ${outcome.copiedCount} item(s)"))
+                        _events.emit(
+                            AlbumsEvent.ShowMessage(
+                                UiText.StringResource(UiR.string.copied_items_count, outcome.copiedCount)
+                            )
+                        )
                     }
                 }
                 is MoveOutcome.Failed -> {
@@ -241,9 +261,9 @@ class AlbumsViewModel @Inject constructor(
                 }
                 is DeleteRequestOutcome.Completed -> {
                     val msg = if (moveToTrash) {
-                        "Moved ${outcome.deletedCount} item(s) to Recycle Bin"
+                        UiText.StringResource(UiR.string.moved_to_trash_count, outcome.deletedCount)
                     } else {
-                        "Permanently deleted ${outcome.deletedCount} item(s)"
+                        UiText.StringResource(UiR.string.permanently_deleted_count, outcome.deletedCount)
                     }
                     _events.emit(AlbumsEvent.ShowMessage(msg))
                 }
@@ -258,14 +278,14 @@ class AlbumsViewModel @Inject constructor(
         if (items.isEmpty()) return
         viewModelScope.launch {
             mediaRepository.setMediaHidden(items, false)
-            _events.emit(AlbumsEvent.ShowMessage("Unhid ${items.size} item(s)"))
+            _events.emit(AlbumsEvent.ShowMessage(UiText.StringResource(UiR.string.unhid_items_count, items.size)))
         }
     }
 
     fun moveMediaToVault(items: List<MediaItem>) {
         if (items.isEmpty()) return
         viewModelScope.launch {
-            processingMessage.value = "Encrypting ${items.size} file(s), please wait…"
+            processingMessage.value = UiText.StringResource(UiR.string.encrypting_please_wait, items.size)
             val descriptors = items.map { item ->
                 VaultSourceDescriptor(
                     sourceUri = item.uri,
@@ -287,9 +307,9 @@ class AlbumsViewModel @Inject constructor(
                 _events.emit(
                     AlbumsEvent.ShowMessage(
                         if (reason != null) {
-                            "Vault verification failed; originals kept: $reason"
+                            UiText.StringResource(UiR.string.vault_verification_failed_reason, reason)
                         } else {
-                            "Failed to encrypt selected file(s)"
+                            UiText.StringResource(UiR.string.vault_encrypt_failed_selected)
                         }
                     )
                 )
@@ -299,7 +319,7 @@ class AlbumsViewModel @Inject constructor(
             if (batch.failures.isNotEmpty()) {
                 _events.emit(
                     AlbumsEvent.ShowMessage(
-                        "${batch.failures.size} item(s) failed archive verification and were kept in gallery"
+                        UiText.StringResource(UiR.string.vault_partial_verification_failed, batch.failures.size)
                     )
                 )
             }
@@ -312,16 +332,27 @@ class AlbumsViewModel @Inject constructor(
             ) {
                 is DeleteRequestOutcome.RequiresConfirmation -> {
                     _events.emit(
-                        AlbumsEvent.ShowMessage("Encrypted ${encryptedItems.size} item(s). Confirm removing public copy.")
+                        AlbumsEvent.ShowMessage(
+                            UiText.StringResource(
+                                UiR.string.vault_encrypted_confirm_public_delete,
+                                encryptedItems.size
+                            )
+                        )
                     )
                     _events.emit(AlbumsEvent.LaunchIntentSender(outcome.intentSender))
                 }
                 is DeleteRequestOutcome.Completed -> {
                     mediaRepository.refreshMedia()
-                    _events.emit(AlbumsEvent.ShowMessage("Moved ${encryptedItems.size} item(s) to Private Vault"))
+                    _events.emit(
+                        AlbumsEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.moved_to_vault_count, encryptedItems.size)
+                        )
+                    )
                 }
                 is DeleteRequestOutcome.Failed -> {
-                    _events.emit(AlbumsEvent.ShowMessage("Encrypted in Vault (public copies kept)"))
+                    _events.emit(
+                        AlbumsEvent.ShowMessage(UiText.StringResource(UiR.string.vault_encrypted_public_kept))
+                    )
                 }
             }
         }

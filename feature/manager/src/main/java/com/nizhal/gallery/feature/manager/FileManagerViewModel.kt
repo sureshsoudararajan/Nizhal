@@ -10,6 +10,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.IoDispatcher
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.media.model.Album
@@ -25,6 +26,7 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -81,13 +83,13 @@ data class FileManagerUiState(
     val hashInspectName: String? = null,
     val activeFileHashes: FileHashInfo? = null,
     val isComputingHashes: Boolean = false,
-    val hashError: String? = null,
+    val hashError: UiText? = null,
     val isScanningUtilities: Boolean = false,
     val isBusy: Boolean = false
 )
 
 sealed interface ManagerEvent {
-    data class ShowMessage(val message: String) : ManagerEvent
+    data class ShowMessage(val message: UiText) : ManagerEvent
     data class LaunchIntentSender(val intentSender: IntentSender) : ManagerEvent
     data class ShareUris(val uris: List<Uri>) : ManagerEvent
 }
@@ -117,7 +119,7 @@ class FileManagerViewModel @Inject constructor(
     private val hashInspectName = MutableStateFlow<String?>(null)
     private val activeFileHashes = MutableStateFlow<FileHashInfo?>(null)
     private val isComputingHashes = MutableStateFlow(false)
-    private val hashError = MutableStateFlow<String?>(null)
+    private val hashError = MutableStateFlow<UiText?>(null)
     private val isScanningUtilities = MutableStateFlow(false)
     private val isBusy = MutableStateFlow(false)
     private var pendingDeleteToTrash: Boolean = true
@@ -186,7 +188,7 @@ class FileManagerViewModel @Inject constructor(
         val hName = hashMeta[0] as String?
         val hashes = hashMeta[1] as FileHashInfo?
         val hBusy = hashMeta[2] as Boolean
-        val hErr = hashMeta[3] as String?
+        val hErr = hashMeta[3] as UiText?
 
         val folders = items.mapNotNull { item ->
             item.bucketName.takeIf { it.isNotBlank() }
@@ -257,7 +259,7 @@ class FileManagerViewModel @Inject constructor(
         val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager ?: return emptyList()
         return sm.storageVolumes.map { vol ->
             StorageVolumeUi(
-                description = vol.getDescription(context) ?: "Storage",
+                description = vol.getDescription(context) ?: context.getString(UiR.string.storage_default_label),
                 isRemovable = vol.isRemovable,
                 state = vol.state
             )
@@ -344,9 +346,9 @@ class FileManagerViewModel @Inject constructor(
             }
             if (deleted) {
                 loadSafEntries(treeUri)
-                _events.emit(ManagerEvent.ShowMessage("Deleted ${entry.name}"))
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_deleted_msg, entry.name)))
             } else {
-                _events.emit(ManagerEvent.ShowMessage("Could not delete ${entry.name}"))
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_delete_failed_msg, entry.name)))
             }
         }
     }
@@ -359,10 +361,20 @@ class FileManagerViewModel @Inject constructor(
             mediaRepository.copyMediaToFolder(items, targetFolder)
                 .onSuccess { count ->
                     selectedIds.value = emptySet()
-                    _events.emit(ManagerEvent.ShowMessage("Copied $count file(s) to $targetFolder"))
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.copied_to_folder_count, count, targetFolder)
+                        )
+                    )
                 }
                 .onFailure { err ->
-                    _events.emit(ManagerEvent.ShowMessage(err.message ?: "Copy failed"))
+                    val detail = err.message
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            if (detail != null) UiText.DynamicString(detail)
+                            else UiText.StringResource(UiR.string.copy_failed)
+                        )
+                    )
                 }
             isBusy.value = false
         }
@@ -376,7 +388,11 @@ class FileManagerViewModel @Inject constructor(
             when (val outcome = mediaRepository.moveMediaToFolder(items, targetFolder)) {
                 is MoveOutcome.Completed -> {
                     selectedIds.value = emptySet()
-                    _events.emit(ManagerEvent.ShowMessage("Moved ${outcome.movedCount} file(s)"))
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.moved_files_count, outcome.movedCount)
+                        )
+                    )
                 }
                 is MoveOutcome.CopiedPendingSourceDelete -> {
                     selectedIds.value = emptySet()
@@ -384,7 +400,11 @@ class FileManagerViewModel @Inject constructor(
                     if (sender != null) {
                         _events.emit(ManagerEvent.LaunchIntentSender(sender))
                     } else {
-                        _events.emit(ManagerEvent.ShowMessage("Copied ${outcome.copiedCount} file(s)"))
+                        _events.emit(
+                            ManagerEvent.ShowMessage(
+                                UiText.StringResource(UiR.string.copied_files_count, outcome.copiedCount)
+                            )
+                        )
                     }
                 }
                 is MoveOutcome.Failed -> {
@@ -402,7 +422,7 @@ class FileManagerViewModel @Inject constructor(
             when (val outcome = mediaRepository.renameMediaItem(item, newName)) {
                 is RenameOutcome.Success -> {
                     selectedIds.value = emptySet()
-                    _events.emit(ManagerEvent.ShowMessage("Renamed successfully"))
+                    _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
                 }
                 is RenameOutcome.RequiresWritePermission -> {
                     _events.emit(ManagerEvent.LaunchIntentSender(outcome.intentSender))
@@ -430,7 +450,11 @@ class FileManagerViewModel @Inject constructor(
             }
             selectedIds.value = emptySet()
             isBusy.value = false
-            _events.emit(ManagerEvent.ShowMessage("Renamed $successCount of ${items.size} file(s)"))
+            _events.emit(
+                ManagerEvent.ShowMessage(
+                    UiText.StringResource(UiR.string.renamed_partial_count, successCount, items.size)
+                )
+            )
         }
     }
 
@@ -452,9 +476,9 @@ class FileManagerViewModel @Inject constructor(
                 is DeleteRequestOutcome.Completed -> {
                     selectedIds.value = emptySet()
                     val msg = if (moveToTrash) {
-                        "Moved ${outcome.deletedCount} item(s) to Recycle Bin"
+                        UiText.StringResource(UiR.string.moved_to_trash_count, outcome.deletedCount)
                     } else {
-                        "Permanently deleted ${outcome.deletedCount} item(s)"
+                        UiText.StringResource(UiR.string.permanently_deleted_count, outcome.deletedCount)
                     }
                     _events.emit(ManagerEvent.ShowMessage(msg))
                 }
@@ -477,7 +501,7 @@ class FileManagerViewModel @Inject constructor(
             if (uris.isNotEmpty()) {
                 _events.emit(ManagerEvent.ShareUris(uris))
             } else {
-                _events.emit(ManagerEvent.ShowMessage("Unable to prepare selected items for sharing"))
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.unable_to_share_selected)))
             }
             selectedIds.value = emptySet()
         }
@@ -496,10 +520,20 @@ class FileManagerViewModel @Inject constructor(
             isBusy.value = true
             mediaRepository.restoreFromLocalTrash(entity)
                 .onSuccess {
-                    _events.emit(ManagerEvent.ShowMessage("Restored ${entity.displayName}"))
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.restored_file_msg, entity.displayName)
+                        )
+                    )
                 }
                 .onFailure { err ->
-                    _events.emit(ManagerEvent.ShowMessage(err.message ?: "Restore failed"))
+                    val detail = err.message
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            if (detail != null) UiText.DynamicString(detail)
+                            else UiText.StringResource(UiR.string.restore_failed_msg)
+                        )
+                    )
                 }
             isBusy.value = false
         }
@@ -508,14 +542,18 @@ class FileManagerViewModel @Inject constructor(
     fun permanentlyDeleteTrashItem(entity: RecentlyDeletedEntity) {
         viewModelScope.launch {
             mediaRepository.permanentlyRemoveTrashItem(entity)
-            _events.emit(ManagerEvent.ShowMessage("Permanently deleted ${entity.displayName}"))
+            _events.emit(
+                ManagerEvent.ShowMessage(
+                    UiText.StringResource(UiR.string.permanently_deleted_file_msg, entity.displayName)
+                )
+            )
         }
     }
 
     fun emptyTrash() {
         viewModelScope.launch {
             uiState.value.trashItems.forEach { mediaRepository.permanentlyRemoveTrashItem(it) }
-            _events.emit(ManagerEvent.ShowMessage("Trash emptied"))
+            _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.trash_emptied_msg)))
         }
     }
 
@@ -532,7 +570,7 @@ class FileManagerViewModel @Inject constructor(
             similarImages.value = utilitiesManager.findSimilarImages(items)
             statsSummary.value = utilitiesManager.computeStatisticsSummary(items, albums)
             isScanningUtilities.value = false
-            _events.emit(ManagerEvent.ShowMessage("Local scan completed"))
+            _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.local_scan_completed_msg)))
         }
     }
 
@@ -546,7 +584,7 @@ class FileManagerViewModel @Inject constructor(
             activeFileHashes.value = computed
             isComputingHashes.value = false
             if (computed == null) {
-                hashError.value = "Unable to read file stream to compute checksums"
+                hashError.value = UiText.StringResource(UiR.string.hash_unavailable)
             }
         }
     }
@@ -567,7 +605,7 @@ class FileManagerViewModel @Inject constructor(
             selectedIds.value = emptySet()
             isBusy.value = false
             mediaRepository.refreshMedia()
-            _events.emit(ManagerEvent.ShowMessage("Saved $count GPS-free copy(s) in Pictures/NizhalSafe"))
+            _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saved_gps_free_copies_count, count)))
         }
     }
 
@@ -575,7 +613,7 @@ class FileManagerViewModel @Inject constructor(
         val images = uiState.value.allItems.filter { it.id in selectedIds.value && it.isImage }.take(9)
         if (images.size < 2) {
             viewModelScope.launch {
-                _events.emit(ManagerEvent.ShowMessage("Select 2 to 9 images first"))
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.select_2_to_9_images)))
             }
             return
         }
@@ -584,10 +622,16 @@ class FileManagerViewModel @Inject constructor(
             utilitiesManager.createPhotoCollage(images)
                 .onSuccess {
                     selectedIds.value = emptySet()
-                    _events.emit(ManagerEvent.ShowMessage("Collage saved to Pictures/Nizhal"))
+                    _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.collage_saved_msg)))
                 }
                 .onFailure { err ->
-                    _events.emit(ManagerEvent.ShowMessage(err.message ?: "Collage creation failed"))
+                    val detail = err.message
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            if (detail != null) UiText.DynamicString(detail)
+                            else UiText.StringResource(UiR.string.collage_failed_msg)
+                        )
+                    )
                 }
             isBusy.value = false
         }
@@ -600,9 +644,9 @@ class FileManagerViewModel @Inject constructor(
             brokenFiles.value = found
             isScanningUtilities.value = false
             val msg = if (found.isEmpty()) {
-                "No 0-byte or broken media files found"
+                UiText.StringResource(UiR.string.no_broken_media_found)
             } else {
-                "Found ${found.size} 0-byte or unreadable item(s)"
+                UiText.StringResource(UiR.string.broken_media_found_count, found.size)
             }
             _events.emit(ManagerEvent.ShowMessage(msg))
         }
@@ -621,7 +665,7 @@ class FileManagerViewModel @Inject constructor(
             }
             selectedIds.value = emptySet()
             isBusy.value = false
-            _events.emit(ManagerEvent.ShowMessage("Saved $count converted/compressed copy(s) in Pictures/Nizhal"))
+            _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.compressed_saved_count, count)))
         }
     }
 
@@ -636,7 +680,7 @@ class FileManagerViewModel @Inject constructor(
             }
             selectedIds.value = emptySet()
             isBusy.value = false
-            _events.emit(ManagerEvent.ShowMessage("Extracted $count video frame(s) to Pictures/Nizhal"))
+            _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.extracted_frames_count, count)))
         }
     }
 
@@ -648,10 +692,16 @@ class FileManagerViewModel @Inject constructor(
             utilitiesManager.exportImagesToPdf(images, pdfName)
                 .onSuccess {
                     selectedIds.value = emptySet()
-                    _events.emit(ManagerEvent.ShowMessage("PDF saved to Documents/Nizhal"))
+                    _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.pdf_saved_msg)))
                 }
                 .onFailure { err ->
-                    _events.emit(ManagerEvent.ShowMessage(err.message ?: "PDF export failed"))
+                    val detail = err.message
+                    _events.emit(
+                        ManagerEvent.ShowMessage(
+                            if (detail != null) UiText.DynamicString(detail)
+                            else UiText.StringResource(UiR.string.pdf_export_failed_msg)
+                        )
+                    )
                 }
             isBusy.value = false
         }
@@ -673,9 +723,9 @@ class FileManagerViewModel @Inject constructor(
                 is DeleteRequestOutcome.Completed -> {
                     scanAllUtilities()
                     val msg = if (moveToTrash) {
-                        "Moved ${outcome.deletedCount} item(s) to Recycle Bin"
+                        UiText.StringResource(UiR.string.moved_to_trash_count, outcome.deletedCount)
                     } else {
-                        "Permanently deleted ${outcome.deletedCount} item(s)"
+                        UiText.StringResource(UiR.string.permanently_deleted_count, outcome.deletedCount)
                     }
                     _events.emit(ManagerEvent.ShowMessage(msg))
                 }

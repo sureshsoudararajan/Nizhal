@@ -43,8 +43,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -57,7 +57,11 @@ import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.formatFileSize
+import com.nizhal.gallery.core.datastore.BottomNavTab
+import com.nizhal.gallery.core.datastore.ColorPreset
+import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.NizhalDivider
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SupportDeveloperCard
@@ -75,6 +79,7 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.preferences
+    val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -84,7 +89,7 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(uiState.statusMessage) {
-        val msg = uiState.statusMessage
+        val msg = uiState.statusMessage?.asString(context)
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearMessage()
@@ -122,8 +127,10 @@ fun SettingsScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(stringResource(R.string.appearance), style = MaterialTheme.typography.titleMedium)
+                            val themeLabel = stringResource(themeModeLabelRes(prefs.themeMode))
+                            val presetLabel = stringResource(colorPresetLabelRes(prefs.colorPreset))
                             Text(
-                                "${prefs.themeMode.name} • ${prefs.colorPreset.key}",
+                                "$themeLabel • $presetLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -179,7 +186,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = prefs.mediaSortOrder == order,
                                     onClick = { viewModel.setMediaSortOrder(order) },
-                                    label = { Text(order.name.replace('_', ' ')) }
+                                    label = { Text(stringResource(mediaSortOrderLabelRes(order))) }
                                 )
                             }
                         }
@@ -193,7 +200,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = prefs.albumSortOrder == order,
                                     onClick = { viewModel.setAlbumSortOrder(order) },
-                                    label = { Text(order.name.replace('_', ' ')) }
+                                    label = { Text(stringResource(albumSortOrderLabelRes(order))) }
                                 )
                             }
                         }
@@ -207,7 +214,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = prefs.dateFormat == fmt,
                                     onClick = { viewModel.setDateFormat(fmt) },
-                                    label = { Text(fmt.name) }
+                                    label = { Text(stringResource(dateFormatOptionLabelRes(fmt))) }
                                 )
                             }
                         }
@@ -218,7 +225,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = prefs.timeFormat == fmt,
                                     onClick = { viewModel.setTimeFormat(fmt) },
-                                    label = { Text(fmt.name.replace('_', ' ')) }
+                                    label = { Text(stringResource(timeFormatOptionLabelRes(fmt))) }
                                 )
                             }
                         }
@@ -329,7 +336,11 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("${idx + 1}. ${tab.name}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "${idx + 1}. ${stringResource(bottomNavTabLabelRes(tab))}",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
                                 if (idx > 0) {
                                     IconButton(onClick = { viewModel.moveNavTabUp(tab) }) {
                                         Icon(Icons.Filled.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -478,4 +489,71 @@ private fun SettingSwitchRow(
         Text(text = title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+private fun themeModeLabelRes(mode: ThemeMode): Int = when (mode) {
+    ThemeMode.SYSTEM -> R.string.system_default
+    ThemeMode.LIGHT -> R.string.light_theme
+    ThemeMode.DARK -> R.string.dark_theme
+    ThemeMode.AMOLED -> R.string.amoled_black
+    ThemeMode.CUSTOM -> R.string.custom_theme
+}
+
+private fun colorPresetLabelRes(preset: ColorPreset): Int = when (preset) {
+    ColorPreset.MATERIAL_PURPLE -> R.string.material_purple
+    ColorPreset.OCEAN_BLUE -> R.string.ocean_blue
+    ColorPreset.EMERALD_GREEN -> R.string.emerald_green
+    ColorPreset.SUNSET_ORANGE -> R.string.sunset_orange
+    ColorPreset.ROSE_PINK -> R.string.rose_pink
+    ColorPreset.MONOCHROME -> R.string.monochrome
+    ColorPreset.CRIMSON_RED -> R.string.crimson_red
+    ColorPreset.CORAL_BLOSSOM -> R.string.coral_blossom
+    ColorPreset.AMBER_GOLD -> R.string.amber_gold
+    ColorPreset.LIME_MOSS -> R.string.lime_moss
+    ColorPreset.TEAL_CYAN -> R.string.teal_cyan
+    ColorPreset.SKY_AZURE -> R.string.sky_azure
+    ColorPreset.INDIGO_NIGHT -> R.string.indigo_night
+    ColorPreset.LAVENDER_MIST -> R.string.lavender_mist
+    ColorPreset.PLUM_BERRY -> R.string.plum_berry
+    ColorPreset.CHOCOLATE_ESPRESSO -> R.string.chocolate_espresso
+    ColorPreset.SLATE_GRAPHITE -> R.string.slate_graphite
+    ColorPreset.DYNAMIC -> R.string.dynamic_color
+}
+
+private fun mediaSortOrderLabelRes(order: MediaSortOrder): Int = when (order) {
+    MediaSortOrder.DATE_DESC -> R.string.sort_order_date_desc
+    MediaSortOrder.DATE_ASC -> R.string.sort_order_date_asc
+    MediaSortOrder.NAME_ASC -> R.string.sort_order_name_asc
+    MediaSortOrder.NAME_DESC -> R.string.sort_order_name_desc
+    MediaSortOrder.SIZE_DESC -> R.string.sort_order_size_desc
+    MediaSortOrder.SIZE_ASC -> R.string.sort_order_size_asc
+}
+
+private fun albumSortOrderLabelRes(order: AlbumSortOrder): Int = when (order) {
+    AlbumSortOrder.NAME_ASC -> R.string.sort_order_name_asc
+    AlbumSortOrder.NAME_DESC -> R.string.sort_order_name_desc
+    AlbumSortOrder.COUNT_DESC -> R.string.album_sort_count_desc
+    AlbumSortOrder.DATE_DESC -> R.string.sort_order_date_desc
+}
+
+private fun dateFormatOptionLabelRes(option: DateFormatOption): Int = when (option) {
+    DateFormatOption.SYSTEM -> R.string.date_format_system
+    DateFormatOption.ISO -> R.string.date_format_iso
+    DateFormatOption.US -> R.string.date_format_mdy
+    DateFormatOption.EU -> R.string.date_format_dmy
+    DateFormatOption.READABLE -> R.string.date_format_readable
+}
+
+private fun timeFormatOptionLabelRes(option: TimeFormatOption): Int = when (option) {
+    TimeFormatOption.SYSTEM -> R.string.time_format_system
+    TimeFormatOption.TWELVE_HOUR -> R.string.time_format_12h
+    TimeFormatOption.TWENTY_FOUR_HOUR -> R.string.time_format_24h
+}
+
+private fun bottomNavTabLabelRes(tab: BottomNavTab): Int = when (tab) {
+    BottomNavTab.PHOTOS -> R.string.nav_photos
+    BottomNavTab.ALBUMS -> R.string.nav_albums
+    BottomNavTab.VAULT -> R.string.nav_vault
+    BottomNavTab.FILES -> R.string.nav_manage
+    BottomNavTab.SETTINGS -> R.string.nav_settings
 }

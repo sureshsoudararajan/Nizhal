@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="repo_copy_step_failed">நகல் படி தோல்வியுற்றது; அசல் கோப்புகள் மாற்றப்படவில்லை</string>
+    <string name="repo_filename_empty">கோப்பு பெயர் காலியாக இருக்கக் கூடாது</string>
+    <string name="repo_invalid_parent_dir">தவறான தாய் கோப்புறை</string>
+    <string name="repo_rename_rejected">MediaStore மறுபெயரிடுதலை நிராகரித்தது</string>
+    <string name="repo_rename_permission">பெயர் மாற்ற அனுமதி தேவை</string>
+    <string name="repo_rename_failed">பெயர் மாற்ற முடியவில்லை</string>
+    <string name="repo_trash_quota_exceeded">மறுசுழற்சி தொட்டி அளவு அல்லது காலி இடம் நிரம்பிவிட்டது; முதலில் உருப்படிகளை நிரந்தரமாக நீக்கவும் அல்லது காலி செய்யவும்.</string>
+    <string name="repo_trash_encrypt_failed">தேர்ந்தெடுத்த ஊடகத்தை மறுசுழற்சி தொட்டியில் மறையாக்க முடியவில்லை%s; அசல் கோப்புகள் தக்கவைக்கப்பட்டன.</string>
+    <string name="repo_delete_failed_type">தேர்ந்தெடுத்த ஊடகத்தை நீக்க முடியவில்லை (%s)</string>
+    <string name="repo_delete_failed">தேர்ந்தெடுத்த ஊடகத்தை நீக்க முடியவில்லை</string>
+</resources>

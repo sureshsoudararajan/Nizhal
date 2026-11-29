@@ -45,7 +45,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 
 /**
  * Prompts the user to choose between moving selected media to Recycle Bin
@@ -160,7 +162,7 @@ fun HashVerificationCard(
     sha256: String?,
     sha512: String?,
     isComputing: Boolean,
-    errorMessage: String? = null,
+    errorMessage: UiText? = null,
     onGenerateClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -221,9 +223,9 @@ fun HashVerificationCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else if (!errorMessage.isNullOrBlank()) {
+            } else if (errorMessage != null) {
                 Text(
-                    text = errorMessage,
+                    text = errorMessage.asString(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -290,9 +292,9 @@ fun HashVerificationCard(
                     }
                 }
 
-                if (copiedLabel != null) {
+                copiedLabel?.let { label ->
                     Text(
-                        text = "${copiedLabel} copied",
+                        text = stringResource(R.string.copied_with_label, label),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -367,7 +369,7 @@ fun HashVerificationDialog(
     sha256: String?,
     sha512: String?,
     isComputing: Boolean,
-    errorMessage: String? = null,
+    errorMessage: UiText? = null,
     onDismiss: () -> Unit
 ) {
     AlertDialog(

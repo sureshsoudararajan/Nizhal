@@ -128,6 +128,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.formatDuration
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
@@ -137,6 +138,7 @@ import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.security.VaultThumbnailRequest
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SecureScreenEffect as SharedSecureScreenEffect
@@ -232,7 +234,7 @@ fun AppLockScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    (lockoutDisplay ?: uiState.pinError)?.let { err ->
+                    (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
                         Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -301,7 +303,7 @@ fun AppLockScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    (lockoutDisplay ?: uiState.pinError)?.let { err ->
+                    (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
                         Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -410,7 +412,7 @@ fun AppLockScreen(
                 }
             }
 
-            (lockoutDisplay ?: uiState.pinError)?.let { err ->
+            (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = err,
@@ -583,14 +585,11 @@ fun VaultScreen(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) {}
 
-    val resources = LocalResources.current
+    val context = LocalContext.current
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             when (event) {
-                is PrivacyEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
-                is PrivacyEvent.ShowResourceMessage -> snackbarHostState.showSnackbar(
-                    resources.getString(event.resId, *event.args.toTypedArray())
-                )
+                is PrivacyEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message.asString(context))
                 is PrivacyEvent.LaunchIntentSender -> deleteConfirmLauncher.launch(
                     IntentSenderRequest.Builder(event.intentSender).build()
                 )
@@ -754,7 +753,7 @@ fun VaultScreen(
             topBar = {
                 NizhalTopBar(
                     title = if (inSelection) {
-                        "${uiState.selectedVaultIds.size} selected"
+                        stringResource(R.string.items_selected, uiState.selectedVaultIds.size)
                     } else {
                         stringResource(R.string.private_vault)
                     },
@@ -766,7 +765,7 @@ fun VaultScreen(
                     actions = {
                         if (inSelection) {
                             IconButton(onClick = viewModel::selectAllVault) {
-                                Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+                                Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                             }
                             IconButton(
                                 onClick = viewModel::restoreSelectedFromVault,
@@ -787,7 +786,7 @@ fun VaultScreen(
                         } else {
                             if (uiState.vaultItems.isNotEmpty()) {
                                 IconButton(onClick = viewModel::selectAllVault) {
-                                    Icon(Icons.Filled.SelectAll, contentDescription = "Select")
+                                    Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.cd_select))
                                 }
                             }
                             IconButton(onClick = viewModel::rebuildVaultIndex) {
@@ -864,7 +863,7 @@ fun VaultScreen(
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                             Text(
-                                text = status,
+                                text = status.asString(),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -1049,7 +1048,7 @@ private fun FullScreenVaultImportDialog(
                         title = if (selectedIds.isEmpty()) {
                             stringResource(R.string.select_files_to_hide)
                         } else {
-                            "${selectedIds.size} selected"
+                            stringResource(R.string.items_selected, selectedIds.size)
                         },
                         onNavigateBack = onDismiss,
                         actions = {
@@ -1059,7 +1058,7 @@ private fun FullScreenVaultImportDialog(
                                 }
                             } else if (filtered.isNotEmpty()) {
                                 IconButton(onClick = { onSelectAll(filtered) }) {
-                                    Icon(Icons.Filled.SelectAll, contentDescription = "Select all")
+                                    Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                                 }
                             }
                         }
@@ -1080,7 +1079,7 @@ private fun FullScreenVaultImportDialog(
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("${stringResource(R.string.add_to_vault)} (${selectedIds.size})")
+                            Text(stringResource(R.string.add_to_vault_count, selectedIds.size))
                         }
                     }
                 }
@@ -1099,7 +1098,7 @@ private fun FullScreenVaultImportDialog(
                         FilterChip(
                             selected = filter == MediaFilter.ALL,
                             onClick = { filter = MediaFilter.ALL },
-                            label = { Text("All (${publicMedia.size})") }
+                            label = { Text(stringResource(R.string.all_with_count, publicMedia.size)) }
                         )
                         FilterChip(
                             selected = filter == MediaFilter.PHOTOS,
@@ -1197,9 +1196,9 @@ private fun VaultPagerViewerDialog(
     items: List<VaultMediaEntity>,
     initialItem: VaultMediaEntity,
     fullPreviewFiles: Map<Long, File>,
-    previewErrors: Map<Long, String>,
+    previewErrors: Map<Long, UiText>,
     decryptingItemIds: Set<Long>,
-    globalProcessingMessage: String?,
+    globalProcessingMessage: UiText?,
     canStreamDirectly: (VaultMediaEntity) -> Boolean,
     onOpenStreamReader: (VaultMediaEntity) -> VaultRandomAccessReader?,
     onRequestDecrypt: (VaultMediaEntity, Boolean) -> Unit,
@@ -1357,7 +1356,7 @@ private fun VaultPagerViewerDialog(
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Text(
-                                    text = previewError,
+                                    text = previewError.asString(),
                                     color = Color.White,
                                     style = MaterialTheme.typography.bodyMedium,
                                     textAlign = TextAlign.Center
@@ -1408,7 +1407,13 @@ private fun VaultPagerViewerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${safeIndex + 1} / ${items.size} • ${currentItem.sizeBytes.formatFileSize()} • ${currentItem.mimeType}",
+                            text = stringResource(
+                                R.string.vault_pager_meta,
+                                safeIndex + 1,
+                                items.size,
+                                currentItem.sizeBytes.formatFileSize(),
+                                currentItem.mimeType
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.78f),
                             maxLines = 1,
@@ -1700,7 +1705,7 @@ internal fun RecoveryCodeDialog(
                         modifier = Modifier.padding(14.dp)
                     ) {
                         Text(
-                            text = "Nizhal • ${stringResource(R.string.recovery_code)}",
+                            text = stringResource(R.string.nizhal_bullet_prefix, stringResource(R.string.recovery_code)),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -1757,7 +1762,7 @@ internal suspend fun writeRecoveryBitmapToDocument(
     uri: Uri,
     code: String
 ): Boolean = withContext(Dispatchers.IO) {
-    val bmp = renderFallbackRecoveryBitmap(code)
+    val bmp = renderFallbackRecoveryBitmap(context, code)
     try {
         runCatching {
             context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -1770,7 +1775,7 @@ internal suspend fun writeRecoveryBitmapToDocument(
     }
 }
 
-private fun renderFallbackRecoveryBitmap(code: String): Bitmap {
+private fun renderFallbackRecoveryBitmap(context: Context, code: String): Bitmap {
     val bmp = Bitmap.createBitmap(960, 480, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bmp)
     canvas.drawColor(android.graphics.Color.WHITE)
@@ -1791,9 +1796,9 @@ private fun renderFallbackRecoveryBitmap(code: String): Bitmap {
         textSize = 26f
         textAlign = Paint.Align.CENTER
     }
-    canvas.drawText("Nizhal Private Vault Recovery Code", 480f, 120f, titlePaint)
+    canvas.drawText(context.getString(R.string.recovery_bitmap_title), 480f, 120f, titlePaint)
     canvas.drawText(code, 480f, 240f, codePaint)
-    canvas.drawText("Keep this code offline in a safe place.", 480f, 340f, notePaint)
+    canvas.drawText(context.getString(R.string.recovery_bitmap_note), 480f, 340f, notePaint)
     return bmp
 }
 
@@ -1830,6 +1835,7 @@ private fun IdentityVerificationBlock(
     isDestructiveConfirm: Boolean = false,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var mode by remember { mutableStateOf(IdentityVerifyMode.PIN) }
     var currentPin by remember { mutableStateOf("") }
     var recoveryCode by remember { mutableStateOf("") }
@@ -1962,9 +1968,9 @@ private fun IdentityVerificationBlock(
                             onVerified()
                         } else {
                             errorMsg = when (mode) {
-                                IdentityVerifyMode.PIN -> "Current PIN is incorrect"
-                                IdentityVerifyMode.RECOVERY_CODE -> "Invalid recovery code"
-                                IdentityVerifyMode.SECURITY_QUESTIONS -> "Security answers do not match"
+                                IdentityVerifyMode.PIN -> context.getString(R.string.current_pin_incorrect)
+                                IdentityVerifyMode.RECOVERY_CODE -> context.getString(R.string.recovery_code_invalid)
+                                IdentityVerifyMode.SECURITY_QUESTIONS -> context.getString(R.string.security_answers_mismatch)
                             }
                         }
                     }
@@ -2434,7 +2440,7 @@ fun PrivacySecuritySettingsCard(
                         }
                         showSecurityQuestionsDialog = true
                     }) {
-                        Text(if (uiState.hasSecurityQuestions) "Update" else "Set")
+                        Text(stringResource(if (uiState.hasSecurityQuestions) R.string.update_label else R.string.set_label))
                     }
                 }
             }

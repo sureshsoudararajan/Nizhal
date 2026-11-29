@@ -2,9 +2,11 @@ package com.nizhal.gallery.feature.metadata
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
 import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,8 +20,8 @@ data class MediaInfoUiState(
     val info: MediaMetadataInfo? = null,
     val hashes: FileHashInfo? = null,
     val isHashing: Boolean = false,
-    val hashError: String? = null,
-    val message: String? = null
+    val hashError: UiText? = null,
+    val message: UiText? = null
 )
 
 @HiltViewModel
@@ -52,7 +54,7 @@ class MediaInfoViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(
                 hashes = computed,
                 isHashing = false,
-                hashError = if (computed == null) "Unable to read file stream to compute checksums" else null
+                hashError = if (computed == null) UiText.StringResource(UiR.string.hash_unavailable) else null
             )
         }
     }
@@ -62,10 +64,19 @@ class MediaInfoViewModel @Inject constructor(
         viewModelScope.launch {
             mediaRepository.createGpsStrippedCopy(item)
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(message = "Saved GPS-free copy in Pictures/NizhalSafe")
+                    _uiState.value = _uiState.value.copy(
+                        message = UiText.StringResource(UiR.string.gps_stripped_safe_folder)
+                    )
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(message = err.message ?: "Failed to strip GPS")
+                    val detail = err.message
+                    _uiState.value = _uiState.value.copy(
+                        message = if (detail != null) {
+                            UiText.DynamicString(detail)
+                        } else {
+                            UiText.StringResource(UiR.string.gps_strip_failed)
+                        }
+                    )
                 }
         }
     }

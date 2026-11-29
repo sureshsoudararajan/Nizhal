@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.LayoutType
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.TimelineGrouping
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.formatGroupHeader
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
@@ -18,6 +19,7 @@ import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -40,8 +42,8 @@ data class HomeUiState(
     val allItems: List<MediaItem> = emptyList(),
     val selectedIds: Set<Long> = emptySet(),
     val preferences: UserPreferences = UserPreferences(),
-    val processingMessage: String? = null,
-    val errorMessage: String? = null
+    val processingMessage: UiText? = null,
+    val errorMessage: UiText? = null
 ) {
     val inSelectionMode: Boolean get() = selectedIds.isNotEmpty()
     val selectedItems: List<MediaItem> get() = allItems.filter { it.id in selectedIds }
@@ -50,7 +52,7 @@ data class HomeUiState(
 sealed interface HomeEvent {
     data class LaunchIntentSender(val intentSender: IntentSender) : HomeEvent
     data class ShareUris(val uris: List<Uri>) : HomeEvent
-    data class ShowMessage(val message: String) : HomeEvent
+    data class ShowMessage(val message: UiText) : HomeEvent
 }
 
 @HiltViewModel
@@ -65,8 +67,8 @@ class HomeViewModel @Inject constructor(
     private val isSearchActive = MutableStateFlow(false)
     private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     private val isLoading = MutableStateFlow(true)
-    private val processingMessage = MutableStateFlow<String?>(null)
-    private val errorMessage = MutableStateFlow<String?>(null)
+    private val processingMessage = MutableStateFlow<UiText?>(null)
+    private val errorMessage = MutableStateFlow<UiText?>(null)
 
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
@@ -96,7 +98,7 @@ class HomeViewModel @Inject constructor(
         val query = values[3] as String
         val searchOn = values[4] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val selPair = values[5] as Pair<Set<Long>, String?>
+        val selPair = values[5] as Pair<Set<Long>, UiText?>
         val selected = selPair.first
         val statusMsg = selPair.second
 
@@ -240,7 +242,7 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             val items = uiState.value.selectedItems
             if (items.isEmpty()) return@launch
-            processingMessage.value = "Encrypting ${items.size} file(s), please wait…"
+            processingMessage.value = UiText.StringResource(UiR.string.encrypting_please_wait, items.size)
             val descriptors = items.map { item ->
                 VaultSourceDescriptor(
                     sourceUri = item.uri,
@@ -262,9 +264,9 @@ class HomeViewModel @Inject constructor(
                 _events.emit(
                     HomeEvent.ShowMessage(
                         if (reason != null) {
-                            "Vault verification failed; originals kept: $reason"
+                            UiText.StringResource(UiR.string.vault_verification_failed_reason, reason)
                         } else {
-                            "Failed to encrypt selected file(s)"
+                            UiText.StringResource(UiR.string.vault_encrypt_failed_selected)
                         }
                     )
                 )
@@ -274,7 +276,7 @@ class HomeViewModel @Inject constructor(
             if (batch.failures.isNotEmpty()) {
                 _events.emit(
                     HomeEvent.ShowMessage(
-                        "${batch.failures.size} item(s) failed archive verification and were kept in gallery"
+                        UiText.StringResource(UiR.string.vault_partial_verification_failed, batch.failures.size)
                     )
                 )
             }
@@ -289,7 +291,10 @@ class HomeViewModel @Inject constructor(
                     clearSelection()
                     _events.emit(
                         HomeEvent.ShowMessage(
-                            "Encrypted ${encryptedItems.size} item(s). Confirm removing public copy."
+                            UiText.StringResource(
+                                UiR.string.vault_encrypted_confirm_public_delete,
+                                encryptedItems.size
+                            )
                         )
                     )
                     _events.emit(HomeEvent.LaunchIntentSender(outcome.intentSender))
@@ -297,11 +302,19 @@ class HomeViewModel @Inject constructor(
                 is DeleteRequestOutcome.Completed -> {
                     clearSelection()
                     mediaRepository.refreshMedia()
-                    _events.emit(HomeEvent.ShowMessage("Moved ${encryptedItems.size} item(s) to Private Vault"))
+                    _events.emit(
+                        HomeEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.moved_to_vault_count, encryptedItems.size)
+                        )
+                    )
                 }
                 is DeleteRequestOutcome.Failed -> {
                     clearSelection()
-                    _events.emit(HomeEvent.ShowMessage("Encrypted in Vault (public copies kept)"))
+                    _events.emit(
+                        HomeEvent.ShowMessage(
+                            UiText.StringResource(UiR.string.vault_encrypted_public_kept)
+                        )
+                    )
                 }
             }
         }
@@ -319,7 +332,11 @@ class HomeViewModel @Inject constructor(
             if (uris.isNotEmpty()) {
                 _events.emit(HomeEvent.ShareUris(uris))
             } else {
-                _events.emit(HomeEvent.ShowMessage("Unable to prepare selected items for sharing"))
+                _events.emit(
+                    HomeEvent.ShowMessage(
+                        UiText.StringResource(UiR.string.unable_to_share_selected)
+                    )
+                )
             }
             clearSelection()
         }
@@ -344,9 +361,9 @@ class HomeViewModel @Inject constructor(
                 is DeleteRequestOutcome.Completed -> {
                     clearSelection()
                     val msg = if (moveToTrash) {
-                        "Moved ${outcome.deletedCount} item(s) to Recycle Bin"
+                        UiText.StringResource(UiR.string.moved_to_trash_count, outcome.deletedCount)
                     } else {
-                        "Permanently deleted ${outcome.deletedCount} item(s)"
+                        UiText.StringResource(UiR.string.permanently_deleted_count, outcome.deletedCount)
                     }
                     _events.emit(HomeEvent.ShowMessage(msg))
                 }

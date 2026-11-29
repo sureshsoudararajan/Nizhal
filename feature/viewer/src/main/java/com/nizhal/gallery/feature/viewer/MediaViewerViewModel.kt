@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.IoDispatcher
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.model.MediaFilter
@@ -18,6 +19,7 @@ import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.security.VaultManager
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -49,7 +51,7 @@ data class MediaViewerUiState(
 sealed interface ViewerEvent {
     data class LaunchIntentSender(val intentSender: IntentSender) : ViewerEvent
     data class ShareUri(val uri: Uri, val mimeType: String) : ViewerEvent
-    data class ShowMessage(val message: String) : ViewerEvent
+    data class ShowMessage(val message: UiText) : ViewerEvent
     data object AdvanceSlideshow : ViewerEvent
     data object CloseViewer : ViewerEvent
 }
@@ -125,7 +127,7 @@ class MediaViewerViewModel @Inject constructor(
             if (uriToShare != null) {
                 _events.emit(ViewerEvent.ShareUri(uriToShare, item.mimeType))
             } else {
-                _events.emit(ViewerEvent.ShowMessage("Unable to prepare item for sharing"))
+                _events.emit(ViewerEvent.ShowMessage(UiText.StringResource(UiR.string.unable_to_share_item)))
             }
         }
     }
@@ -149,9 +151,15 @@ class MediaViewerViewModel @Inject constructor(
                 }
             }
             result.onSuccess {
-                _events.emit(ViewerEvent.ShowMessage("Wallpaper updated"))
+                _events.emit(ViewerEvent.ShowMessage(UiText.StringResource(UiR.string.wallpaper_success)))
             }.onFailure { err ->
-                _events.emit(ViewerEvent.ShowMessage(err.message ?: "Could not update wallpaper"))
+                val detail = err.message
+                _events.emit(
+                    ViewerEvent.ShowMessage(
+                        if (detail != null) UiText.DynamicString(detail)
+                        else UiText.StringResource(UiR.string.wallpaper_failed)
+                    )
+                )
             }
         }
     }
@@ -170,18 +178,32 @@ class MediaViewerViewModel @Inject constructor(
             result.onSuccess {
                 when (val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = false)) {
                     is DeleteRequestOutcome.RequiresConfirmation -> {
-                        _events.emit(ViewerEvent.ShowMessage("Encrypted in Vault. Confirm removing public copy."))
+                        _events.emit(
+                            ViewerEvent.ShowMessage(
+                                UiText.StringResource(UiR.string.vault_encrypted_single_confirm_public_delete)
+                            )
+                        )
                         _events.emit(ViewerEvent.LaunchIntentSender(outcome.intentSender))
                     }
                     is DeleteRequestOutcome.Completed -> {
-                        _events.emit(ViewerEvent.ShowMessage("Moved to Private Vault"))
+                        _events.emit(
+                            ViewerEvent.ShowMessage(UiText.StringResource(UiR.string.vault_moved_single))
+                        )
                     }
                     is DeleteRequestOutcome.Failed -> {
-                        _events.emit(ViewerEvent.ShowMessage("Encrypted in Vault (public copy kept)"))
+                        _events.emit(
+                            ViewerEvent.ShowMessage(UiText.StringResource(UiR.string.vault_encrypted_single_public_kept))
+                        )
                     }
                 }
             }.onFailure { err ->
-                _events.emit(ViewerEvent.ShowMessage(err.message ?: "Vault encryption failed"))
+                val detail = err.message
+                _events.emit(
+                    ViewerEvent.ShowMessage(
+                        if (detail != null) UiText.DynamicString(detail)
+                        else UiText.StringResource(UiR.string.vault_encrypt_failed)
+                    )
+                )
             }
         }
     }
@@ -196,7 +218,11 @@ class MediaViewerViewModel @Inject constructor(
                     _events.emit(ViewerEvent.LaunchIntentSender(outcome.intentSender))
                 }
                 is DeleteRequestOutcome.Completed -> {
-                    val msg = if (moveToTrash) "Moved to Recycle Bin" else "Permanently deleted"
+                    val msg = if (moveToTrash) {
+                        UiText.StringResource(UiR.string.moved_to_trash_single)
+                    } else {
+                        UiText.StringResource(UiR.string.permanently_deleted_single)
+                    }
                     _events.emit(ViewerEvent.ShowMessage(msg))
                     if (uiState.value.items.size <= 1) {
                         _events.emit(ViewerEvent.CloseViewer)
@@ -212,7 +238,11 @@ class MediaViewerViewModel @Inject constructor(
     fun onDeleteConfirmedBySystem() {
         viewModelScope.launch {
             mediaRepository.refreshMedia()
-            val msg = if (pendingDeleteToTrash) "Moved to Recycle Bin" else "Permanently deleted"
+            val msg = if (pendingDeleteToTrash) {
+                UiText.StringResource(UiR.string.moved_to_trash_single)
+            } else {
+                UiText.StringResource(UiR.string.permanently_deleted_single)
+            }
             _events.emit(ViewerEvent.ShowMessage(msg))
             if (uiState.value.items.size <= 1) {
                 _events.emit(ViewerEvent.CloseViewer)

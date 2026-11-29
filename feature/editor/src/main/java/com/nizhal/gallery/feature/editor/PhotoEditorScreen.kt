@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.ConfirmDialog
 import com.nizhal.gallery.core.ui.components.ErrorState
 import com.nizhal.gallery.core.ui.components.LoadingState
@@ -104,6 +106,7 @@ fun PhotoEditorScreen(
     viewModel: EditorViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -136,7 +139,7 @@ fun PhotoEditorScreen(
     }
 
     LaunchedEffect(uiState.savedMessage, uiState.errorMessage) {
-        val msg = uiState.savedMessage ?: uiState.errorMessage
+        val msg = (uiState.savedMessage ?: uiState.errorMessage)?.asString(context)
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearMessages()
@@ -206,7 +209,7 @@ fun PhotoEditorScreen(
         when {
             uiState.isLoading -> LoadingState(modifier = Modifier.padding(innerPadding))
             currentPreview == null -> ErrorState(
-                message = uiState.errorMessage ?: "Image unavailable",
+                message = uiState.errorMessage?.asString() ?: stringResource(R.string.editor_source_unavailable),
                 modifier = Modifier.padding(innerPadding)
             )
             else -> {
@@ -339,7 +342,7 @@ fun PhotoEditorScreen(
                                             FilterChip(
                                                 selected = uiState.params.cropAspect == aspect,
                                                 onClick = { viewModel.setCrop(aspect) },
-                                                label = { Text(aspect.label) }
+                                                label = { Text(stringResource(aspect.labelRes)) }
                                             )
                                         }
                                     }
@@ -456,7 +459,7 @@ fun PhotoEditorScreen(
                                             FilterChip(
                                                 selected = uiState.params.filter == filter,
                                                 onClick = { viewModel.setFilter(filter) },
-                                                label = { Text(filter.label) }
+                                                label = { Text(stringResource(filter.labelRes)) }
                                             )
                                         }
                                     }
@@ -513,7 +516,7 @@ fun PhotoEditorScreen(
                                                 FilterChip(
                                                     selected = uiState.params.frameStyle == style,
                                                     onClick = { viewModel.setFrame(frameStyle = style) },
-                                                    label = { Text(style.label) }
+                                                    label = { Text(stringResource(style.labelRes)) }
                                                 )
                                             }
                                         }
@@ -618,7 +621,7 @@ fun PhotoEditorScreen(
                                     val targetHLabel = uiState.params.targetHeight ?: uiState.sourceHeight
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            text = "Output size: ${targetWLabel} × ${targetHLabel} px",
+                                            text = stringResource(R.string.editor_output_size, targetWLabel, targetHLabel),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -646,7 +649,7 @@ fun PhotoEditorScreen(
                                                     heightInput = uiState.sourceHeight.takeIf { it > 0 }?.toString().orEmpty()
                                                     viewModel.setResizeDimensions(null, null)
                                                 },
-                                                label = { Text("Original") }
+                                                label = { Text(stringResource(R.string.filter_original)) }
                                             )
                                         }
                                         Row(

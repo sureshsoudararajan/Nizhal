@@ -23,7 +23,9 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.IoDispatcher
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,35 +41,35 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class CropAspect(val label: String, val ratio: Float?) {
-    FREE("Free", null),
-    SQUARE("1:1", 1f),
-    FOUR_THREE("4:3", 4f / 3f),
-    SIXTEEN_NINE("16:9", 16f / 9f),
-    THREE_TWO("3:2", 3f / 2f)
+enum class CropAspect(@param:androidx.annotation.StringRes val labelRes: Int, val label: String, val ratio: Float?) {
+    FREE(UiR.string.crop_free, "Free", null),
+    SQUARE(UiR.string.crop_square, "1:1", 1f),
+    FOUR_THREE(UiR.string.crop_4_3, "4:3", 4f / 3f),
+    SIXTEEN_NINE(UiR.string.crop_16_9, "16:9", 16f / 9f),
+    THREE_TWO(UiR.string.crop_3_2, "3:2", 3f / 2f)
 }
 
-enum class EditorFilter(val label: String) {
-    ORIGINAL("Original"),
-    WARM("Warm"),
-    COOL("Cool"),
-    GOLDEN("Golden"),
-    VINTAGE("Vintage"),
-    FADED("Faded"),
-    BW("B&W"),
-    NOIR("Noir"),
-    SEPIA("Sepia"),
-    VIVID("Vivid"),
-    DRAMATIC("Dramatic"),
-    NEGATIVE("Negative")
+enum class EditorFilter(@param:androidx.annotation.StringRes val labelRes: Int, val label: String) {
+    ORIGINAL(UiR.string.filter_original, "Original"),
+    WARM(UiR.string.filter_warm, "Warm"),
+    COOL(UiR.string.filter_cool, "Cool"),
+    GOLDEN(UiR.string.editor_filter_golden, "Golden"),
+    VINTAGE(UiR.string.filter_vintage, "Vintage"),
+    FADED(UiR.string.editor_filter_faded, "Faded"),
+    BW(UiR.string.filter_bw, "B&W"),
+    NOIR(UiR.string.editor_filter_noir, "Noir"),
+    SEPIA(UiR.string.filter_sepia, "Sepia"),
+    VIVID(UiR.string.filter_vivid, "Vivid"),
+    DRAMATIC(UiR.string.filter_dramatic, "Dramatic"),
+    NEGATIVE(UiR.string.editor_filter_negative, "Negative")
 }
 
-enum class EditorFrameStyle(val label: String) {
-    NONE("None"),
-    THIN("Thin"),
-    MEDIUM("Medium"),
-    WIDE("Wide"),
-    POLAROID("Polaroid")
+enum class EditorFrameStyle(@param:androidx.annotation.StringRes val labelRes: Int, val label: String) {
+    NONE(UiR.string.editor_frame_none, "None"),
+    THIN(UiR.string.editor_frame_thin, "Thin"),
+    MEDIUM(UiR.string.editor_frame_medium, "Medium"),
+    WIDE(UiR.string.editor_frame_wide, "Wide"),
+    POLAROID(UiR.string.editor_frame_polaroid, "Polaroid")
 }
 
 data class StrokePath(
@@ -121,8 +123,8 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val hasChanges: Boolean = false,
-    val savedMessage: String? = null,
-    val errorMessage: String? = null
+    val savedMessage: UiText? = null,
+    val errorMessage: UiText? = null
 )
 
 @HiltViewModel
@@ -143,7 +145,10 @@ class EditorViewModel @Inject constructor(
 
     fun loadImage(uriString: String) {
         if (uriString.isBlank()) {
-            _uiState.value = EditorUiState(isLoading = false, errorMessage = "Invalid image URI")
+            _uiState.value = EditorUiState(
+                isLoading = false,
+                errorMessage = UiText.StringResource(UiR.string.editor_invalid_uri)
+            )
             return
         }
         val uri = Uri.parse(uriString)
@@ -154,7 +159,10 @@ class EditorViewModel @Inject constructor(
             _uiState.value = EditorUiState(isLoading = true)
             val decoded = withContext(ioDispatcher) { decodeSampled(uri, 1600) }
             if (decoded == null || decoded.isRecycled) {
-                _uiState.value = EditorUiState(isLoading = false, errorMessage = "Unable to decode image")
+                _uiState.value = EditorUiState(
+                    isLoading = false,
+                    errorMessage = UiText.StringResource(UiR.string.editor_unable_to_decode)
+                )
                 return@launch
             }
             baseBitmap = decoded
@@ -324,7 +332,9 @@ class EditorViewModel @Inject constructor(
     private fun updateRenderedPreview(params: EditorParams) {
         val base = baseBitmap ?: return
         if (base.isRecycled) {
-            _uiState.value = _uiState.value.copy(errorMessage = "Image source is unavailable")
+            _uiState.value = _uiState.value.copy(
+                errorMessage = UiText.StringResource(UiR.string.editor_source_unavailable)
+            )
             return
         }
         previewJob?.cancel()
@@ -347,8 +357,13 @@ class EditorViewModel @Inject constructor(
                     hasChanges = params != EditorParams()
                 )
             }.onFailure { err ->
+                val detail = err.message
                 _uiState.value = _uiState.value.copy(
-                    errorMessage = err.message ?: "Failed to render preview"
+                    errorMessage = if (detail != null) {
+                        UiText.DynamicString(detail)
+                    } else {
+                        UiText.StringResource(UiR.string.editor_render_failed)
+                    }
                 )
             }
         }
@@ -399,12 +414,17 @@ class EditorViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(
                     isSaving = false,
                     hasChanges = false,
-                    savedMessage = "Saved copy to Pictures/NizhalEdited"
+                    savedMessage = UiText.StringResource(UiR.string.editor_saved_copy)
                 )
             }.onFailure { err ->
+                val detail = err.message
                 _uiState.value = _uiState.value.copy(
                     isSaving = false,
-                    errorMessage = err.message ?: "Save failed"
+                    errorMessage = if (detail != null) {
+                        UiText.DynamicString(detail)
+                    } else {
+                        UiText.StringResource(UiR.string.editor_save_failed)
+                    }
                 )
             }
         }

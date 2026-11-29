@@ -33,11 +33,17 @@ data class MediaMetadataInfo(
     val audioSampleRate: String? = null,
 )
 
+enum class DuplicateMatchKind {
+    EXACT_SHA256,
+    SIMILAR_DHASH
+}
+
 data class DuplicateGroup(
     val key: String,
     val items: List<MediaItem>,
     val wastedBytes: Long,
-    val matchReason: String
+    val matchReason: String,
+    val matchKind: DuplicateMatchKind = DuplicateMatchKind.EXACT_SHA256
 )
 
 data class StorageStats(

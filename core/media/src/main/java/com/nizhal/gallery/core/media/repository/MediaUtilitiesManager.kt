@@ -21,6 +21,7 @@ import com.nizhal.gallery.core.database.dao.FavoriteDao
 import com.nizhal.gallery.core.database.dao.HiddenMediaDao
 import com.nizhal.gallery.core.media.model.Album
 import com.nizhal.gallery.core.media.model.DuplicateGroup
+import com.nizhal.gallery.core.media.model.DuplicateMatchKind
 import com.nizhal.gallery.core.media.model.ExportImageFormat
 import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaItem
@@ -63,7 +64,8 @@ class MediaUtilitiesManager @Inject constructor(
                 key = hash,
                 items = sorted,
                 wastedBytes = sorted.drop(1).sumOf { it.size },
-                matchReason = "Identical SHA-256 checksum"
+                matchReason = "Identical SHA-256 checksum",
+                matchKind = DuplicateMatchKind.EXACT_SHA256
             )
         }.sortedByDescending { it.wastedBytes }
     }
@@ -100,7 +102,8 @@ class MediaUtilitiesManager @Inject constructor(
                             key = "dhash_${baseItem.id}",
                             items = cluster,
                             wastedBytes = cluster.drop(1).sumOf { it.size },
-                            matchReason = "Visually similar (dHash)"
+                            matchReason = "Visually similar (dHash)",
+                            matchKind = DuplicateMatchKind.SIMILAR_DHASH
                         )
                     )
                 }

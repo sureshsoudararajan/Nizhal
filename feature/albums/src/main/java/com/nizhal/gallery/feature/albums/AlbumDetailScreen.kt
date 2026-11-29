@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -57,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.media.repository.HIDDEN_FILES_ALBUM_ID
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.DeleteChoiceDialog
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.MediaThumbnail
@@ -75,6 +77,7 @@ fun AlbumDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val album by viewModel.observeAlbum(albumId).collectAsStateWithLifecycle(initialValue = null)
     val mediaItems by viewModel.observeAlbumMedia(albumId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -96,7 +99,7 @@ fun AlbumDetailScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             when (event) {
-                is AlbumsEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is AlbumsEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message.asString(context))
                 is AlbumsEvent.LaunchIntentSender -> intentSenderLauncher.launch(
                     IntentSenderRequest.Builder(event.intentSender).build()
                 )
@@ -170,7 +173,7 @@ fun AlbumDetailScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             NizhalTopBar(
-                title = album?.name ?: albumName,
+                title = if (isHiddenAlbum) stringResource(R.string.hidden_files_album) else (album?.name ?: albumName),
                 onNavigateBack = onBack,
                 selectionCount = selectedIds.size,
                 onClearSelection = { selectedIds = emptySet() },
@@ -298,7 +301,7 @@ fun AlbumDetailScreen(
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(
-                            text = status,
+                            text = status.asString(),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )

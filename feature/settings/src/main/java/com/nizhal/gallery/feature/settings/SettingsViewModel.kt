@@ -12,12 +12,14 @@ import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.datastore.BottomNavTab
 import com.nizhal.gallery.core.datastore.ColorPreset
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +33,7 @@ import javax.inject.Inject
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val cacheSizeBytes: Long = 0L,
-    val statusMessage: String? = null
+    val statusMessage: UiText? = null
 )
 
 @HiltViewModel
@@ -42,7 +44,7 @@ class SettingsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
-    private val statusMessage = MutableStateFlow<String?>(null)
+    private val statusMessage = MutableStateFlow<UiText?>(null)
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.userPreferences,
@@ -167,7 +169,7 @@ class SettingsViewModel @Inject constructor(
     fun clearCache() {
         utilitiesManager.clearAppCache()
         cacheSizeBytes.value = utilitiesManager.getAppCacheSizeBytes()
-        statusMessage.value = "Cache cleared"
+        statusMessage.value = UiText.StringResource(UiR.string.cache_cleared)
     }
 
     fun refreshCacheSize() {

@@ -4,6 +4,7 @@ import android.content.IntentSender
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
@@ -48,11 +49,11 @@ data class PrivacyUiState(
     val publicMedia: List<MediaItem> = emptyList(),
     val generatedRecoveryCode: String? = null,
     val fullPreviewFiles: Map<Long, File> = emptyMap(),
-    val previewErrors: Map<Long, String> = emptyMap(),
+    val previewErrors: Map<Long, UiText> = emptyMap(),
     val selectedVaultIds: Set<Long> = emptySet(),
     val decryptingItemIds: Set<Long> = emptySet(),
-    val processingMessage: String? = null,
-    val pinError: String? = null,
+    val processingMessage: UiText? = null,
+    val pinError: UiText? = null,
     val isLockedOut: Boolean = false,
     val lockoutRemainingSeconds: Long = 0L,
     val lockResetRequiredNotice: Boolean = false
@@ -62,8 +63,7 @@ data class PrivacyUiState(
 }
 
 sealed interface PrivacyEvent {
-    data class ShowMessage(val message: String) : PrivacyEvent
-    data class ShowResourceMessage(@param:StringRes val resId: Int, val args: List<Any> = emptyList()) : PrivacyEvent
+    data class ShowMessage(val message: UiText) : PrivacyEvent
     data class LaunchIntentSender(val intentSender: IntentSender) : PrivacyEvent
 }
 
@@ -78,11 +78,11 @@ class PrivacyViewModel @Inject constructor(
 
     private val generatedRecoveryCode = MutableStateFlow<String?>(null)
     private val fullPreviewFiles = MutableStateFlow<Map<Long, File>>(emptyMap())
-    private val previewErrors = MutableStateFlow<Map<Long, String>>(emptyMap())
+    private val previewErrors = MutableStateFlow<Map<Long, UiText>>(emptyMap())
     private val selectedVaultIds = MutableStateFlow<Set<Long>>(emptySet())
     private val decryptingItemIds = MutableStateFlow<Set<Long>>(emptySet())
-    private val processingMessage = MutableStateFlow<String?>(null)
-    private val pinError = MutableStateFlow<String?>(null)
+    private val processingMessage = MutableStateFlow<UiText?>(null)
+    private val pinError = MutableStateFlow<UiText?>(null)
     private val securityRevision = MutableStateFlow(0)
 
     private val _events = MutableSharedFlow<PrivacyEvent>()
@@ -204,7 +204,12 @@ class PrivacyViewModel @Inject constructor(
                 pinError.value = null
                 securityRevision.value += 1
             }.onFailure { err ->
-                pinError.value = err.message ?: "PIN must be 4 or 6 digits"
+                val detail = err.message
+                pinError.value = if (detail != null) {
+                    UiText.DynamicString(detail)
+                } else {
+                    UiText.StringResource(com.nizhal.gallery.core.ui.R.string.pin_rule_4_or_6)
+                }
             }
         }
     }
@@ -223,19 +228,22 @@ class PrivacyViewModel @Inject constructor(
 
     suspend fun checkCurrentPin(pin: String): Boolean {
         val ok = appLockManager.checkCurrentPinOffMain(pin)
-        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Current PIN is incorrect"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null
+        else UiText.StringResource(com.nizhal.gallery.core.ui.R.string.current_pin_incorrect)
         return ok
     }
 
     suspend fun checkRecoveryCodeOnly(code: String): Boolean {
         val ok = appLockManager.checkRecoveryCodeOffMain(code)
-        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Invalid recovery code"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null
+        else UiText.StringResource(com.nizhal.gallery.core.ui.R.string.recovery_code_invalid)
         return ok
     }
 
     suspend fun checkSecurityAnswersOnly(a1: String, a2: String): Boolean {
         val ok = appLockManager.checkSecurityAnswersOffMain(a1, a2)
-        pinError.value = if (ok || appLockManager.isLockedOut()) null else "One or both security answers do not match"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null
+        else UiText.StringResource(com.nizhal.gallery.core.ui.R.string.security_answers_mismatch)
         return ok
     }
 
@@ -244,9 +252,17 @@ class PrivacyViewModel @Inject constructor(
             appLockManager.setAppLockEnabled(enabled)
             preferencesRepository.updateAppLockEnabled(enabled)
             if (enabled) {
-                _events.emit(PrivacyEvent.ShowMessage("App lock on launch enabled"))
+                _events.emit(
+                    PrivacyEvent.ShowMessage(
+                        UiText.StringResource(com.nizhal.gallery.core.ui.R.string.app_lock_enabled_msg)
+                    )
+                )
             } else {
-                _events.emit(PrivacyEvent.ShowMessage("Only Private Folder lock active"))
+                _events.emit(
+                    PrivacyEvent.ShowMessage(
+                        UiText.StringResource(com.nizhal.gallery.core.ui.R.string.vault_lock_only_msg)
+                    )
+                )
             }
         }
     }
@@ -268,7 +284,7 @@ class PrivacyViewModel @Inject constructor(
                     else -> false
                 }
                 if (!verified) {
-                    pinError.value = "Verification failed"
+                    pinError.value = UiText.StringResource(com.nizhal.gallery.core.ui.R.string.verification_failed_msg)
                     return@launch
                 }
             }
@@ -277,7 +293,11 @@ class PrivacyViewModel @Inject constructor(
             preferencesRepository.updateBiometricEnabled(false)
             pinError.value = null
             securityRevision.value += 1
-            _events.emit(PrivacyEvent.ShowMessage("Security PIN disabled"))
+            _events.emit(
+                PrivacyEvent.ShowMessage(
+                    UiText.StringResource(com.nizhal.gallery.core.ui.R.string.security_pin_disabled_msg)
+                )
+            )
         }
     }
 
@@ -336,7 +356,11 @@ class PrivacyViewModel @Inject constructor(
         viewModelScope.launch {
             appLockManager.setSecurityQuestionsOffMain(question1, answer1, question2, answer2)
             securityRevision.value += 1
-            _events.emit(PrivacyEvent.ShowResourceMessage(com.nizhal.gallery.core.ui.R.string.security_questions_saved))
+            _events.emit(
+                PrivacyEvent.ShowMessage(
+                    UiText.StringResource(com.nizhal.gallery.core.ui.R.string.security_questions_saved)
+                )
+            )
         }
         return true
     }
@@ -347,19 +371,22 @@ class PrivacyViewModel @Inject constructor(
         target: LockTarget = LockTarget.VAULT
     ): Boolean {
         val ok = appLockManager.verifySecurityAnswersOffMain(answer1, answer2, target)
-        pinError.value = if (ok || appLockManager.isLockedOut()) null else "One or both security answers do not match"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null
+        else UiText.StringResource(com.nizhal.gallery.core.ui.R.string.security_answers_mismatch)
         return ok
     }
 
     suspend fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val ok = appLockManager.verifyPinOffMain(pin, target)
-        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Incorrect PIN"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null
+        else UiText.StringResource(com.nizhal.gallery.core.ui.R.string.pin_incorrect)
         return ok
     }
 
     suspend fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val ok = appLockManager.verifyRecoveryCodeOffMain(code, target)
-        pinError.value = if (ok || appLockManager.isLockedOut()) null else "Invalid recovery code"
+        pinError.value = if (ok || appLockManager.isLockedOut()) null
+        else UiText.StringResource(com.nizhal.gallery.core.ui.R.string.recovery_code_invalid)
         return ok
     }
 
@@ -402,14 +429,22 @@ class PrivacyViewModel @Inject constructor(
         viewModelScope.launch {
             previewErrors.value = previewErrors.value - item.id
             decryptingItemIds.value = decryptingItemIds.value + item.id
-            processingMessage.value = "Decrypting ${item.displayName}, please wait…"
+            processingMessage.value = UiText.StringResource(
+                com.nizhal.gallery.core.ui.R.string.decrypting_item_please_wait,
+                item.displayName
+            )
             try {
                 vaultManager.decryptToPreviewFile(item)
                     .onSuccess { file ->
                         fullPreviewFiles.value = fullPreviewFiles.value + (item.id to file)
                     }
                     .onFailure { err ->
-                        val msg = err.message ?: "Failed to decrypt preview"
+                        val detail = err.message
+                        val msg = if (detail != null) {
+                            UiText.DynamicString(detail)
+                        } else {
+                            UiText.StringResource(com.nizhal.gallery.core.ui.R.string.failed_to_decrypt_preview)
+                        }
                         previewErrors.value = previewErrors.value + (item.id to msg)
                         _events.emit(PrivacyEvent.ShowMessage(msg))
                     }
@@ -438,7 +473,10 @@ class PrivacyViewModel @Inject constructor(
     fun importMediaToVault(items: List<MediaItem>) {
         if (items.isEmpty()) return
         viewModelScope.launch {
-            processingMessage.value = "Encrypting ${items.size} file(s), please wait…"
+            processingMessage.value = UiText.StringResource(
+                com.nizhal.gallery.core.ui.R.string.encrypting_please_wait,
+                items.size
+            )
             val descriptors = items.map { item ->
                 VaultSourceDescriptor(
                     sourceUri = item.uri,
@@ -458,7 +496,10 @@ class PrivacyViewModel @Inject constructor(
             if (batch.failures.isNotEmpty() && successfullyEncrypted.isNotEmpty()) {
                 _events.emit(
                     PrivacyEvent.ShowMessage(
-                        "${batch.failures.size} item(s) failed archive verification and were kept in gallery"
+                        UiText.StringResource(
+                            com.nizhal.gallery.core.ui.R.string.vault_partial_verification_failed,
+                            batch.failures.size
+                        )
                     )
                 )
             }
@@ -473,16 +514,30 @@ class PrivacyViewModel @Inject constructor(
                     is DeleteRequestOutcome.RequiresConfirmation -> {
                         _events.emit(
                             PrivacyEvent.ShowMessage(
-                                "Encrypted ${successfullyEncrypted.size} item(s). Confirm removing public copy."
+                                UiText.StringResource(
+                                    com.nizhal.gallery.core.ui.R.string.vault_encrypted_confirm_public_delete,
+                                    successfullyEncrypted.size
+                                )
                             )
                         )
                         _events.emit(PrivacyEvent.LaunchIntentSender(outcome.intentSender))
                     }
                     is DeleteRequestOutcome.Completed -> {
-                        _events.emit(PrivacyEvent.ShowMessage("Encrypted ${successfullyEncrypted.size} file(s) in Private Vault"))
+                        _events.emit(
+                            PrivacyEvent.ShowMessage(
+                                UiText.StringResource(
+                                    com.nizhal.gallery.core.ui.R.string.encrypted_files_in_vault_count,
+                                    successfullyEncrypted.size
+                                )
+                            )
+                        )
                     }
                     is DeleteRequestOutcome.Failed -> {
-                        _events.emit(PrivacyEvent.ShowMessage("Encrypted in Vault (public copies kept)"))
+                        _events.emit(
+                            PrivacyEvent.ShowMessage(
+                                UiText.StringResource(com.nizhal.gallery.core.ui.R.string.vault_encrypted_public_kept)
+                            )
+                        )
                     }
                 }
             } else {
@@ -490,9 +545,12 @@ class PrivacyViewModel @Inject constructor(
                 _events.emit(
                     PrivacyEvent.ShowMessage(
                         if (reason != null) {
-                            "Vault verification failed; originals kept: $reason"
+                            UiText.StringResource(
+                                com.nizhal.gallery.core.ui.R.string.vault_verification_failed_reason,
+                                reason
+                            )
                         } else {
-                            "Failed to encrypt selected file(s)"
+                            UiText.StringResource(com.nizhal.gallery.core.ui.R.string.vault_encrypt_failed_selected)
                         }
                     )
                 )
@@ -515,11 +573,16 @@ class PrivacyViewModel @Inject constructor(
         viewModelScope.launch {
             if (decryptingItemIds.value.isNotEmpty() || processingMessage.value != null) {
                 _events.emit(
-                    PrivacyEvent.ShowMessage("Decrypting media, please wait… Restore is allowed only after decryption finishes.")
+                    PrivacyEvent.ShowMessage(
+                        UiText.StringResource(com.nizhal.gallery.core.ui.R.string.wait_decrypt_before_restore)
+                    )
                 )
                 return@launch
             }
-            processingMessage.value = "Decrypting and restoring ${items.size} file(s), please wait…"
+            processingMessage.value = UiText.StringResource(
+                com.nizhal.gallery.core.ui.R.string.restoring_please_wait,
+                items.size
+            )
             var successCount = 0
             var firstFailureMessage: String? = null
             items.forEach { item ->
@@ -540,10 +603,23 @@ class PrivacyViewModel @Inject constructor(
             selectedVaultIds.value = emptySet()
             processingMessage.value = null
             if (successCount == items.size) {
-                _events.emit(PrivacyEvent.ShowMessage("Restored $successCount file(s) to gallery"))
+                _events.emit(
+                    PrivacyEvent.ShowMessage(
+                        UiText.StringResource(com.nizhal.gallery.core.ui.R.string.restored_files_count, successCount)
+                    )
+                )
             } else {
                 val detail = firstFailureMessage?.let { ": $it" }.orEmpty()
-                _events.emit(PrivacyEvent.ShowMessage("Restored $successCount of ${items.size} file(s)$detail"))
+                _events.emit(
+                    PrivacyEvent.ShowMessage(
+                        UiText.StringResource(
+                            com.nizhal.gallery.core.ui.R.string.restored_partial_count,
+                            successCount,
+                            items.size,
+                            detail
+                        )
+                    )
+                )
             }
         }
     }
@@ -562,22 +638,28 @@ class PrivacyViewModel @Inject constructor(
     fun rebuildVaultIndex() {
         if (processingMessage.value != null) return
         viewModelScope.launch {
-            processingMessage.value = "Scanning encrypted vault archives…"
+            processingMessage.value = UiText.StringResource(com.nizhal.gallery.core.ui.R.string.rebuilding_vault_index)
             val result = vaultManager.rebuildVaultIndex()
             processingMessage.value = null
             result
                 .onSuccess { summary ->
                     _events.emit(
-                        PrivacyEvent.ShowResourceMessage(
-                            resId = com.nizhal.gallery.core.ui.R.string.rebuild_vault_index_result,
-                            args = listOf(summary.scannedArchives, summary.restoredCount, summary.alreadyIndexedCount)
+                        PrivacyEvent.ShowMessage(
+                            UiText.StringResource(
+                                resId = com.nizhal.gallery.core.ui.R.string.rebuild_vault_index_result,
+                                summary.scannedArchives,
+                                summary.restoredCount,
+                                summary.alreadyIndexedCount
+                            )
                         )
                     )
                 }
                 .onFailure {
                     _events.emit(
-                        PrivacyEvent.ShowResourceMessage(
-                            resId = com.nizhal.gallery.core.ui.R.string.rebuild_vault_index_failed
+                        PrivacyEvent.ShowMessage(
+                            UiText.StringResource(
+                                resId = com.nizhal.gallery.core.ui.R.string.rebuild_vault_index_failed
+                            )
                         )
                     )
                 }
@@ -586,7 +668,10 @@ class PrivacyViewModel @Inject constructor(
 
     private fun deleteItemsFromVault(items: List<VaultMediaEntity>) {
         viewModelScope.launch {
-            processingMessage.value = "Removing ${items.size} encrypted file(s), please wait…"
+            processingMessage.value = UiText.StringResource(
+                com.nizhal.gallery.core.ui.R.string.removing_encrypted_files_wait,
+                items.size
+            )
             var deletedCount = 0
             items.forEach { item ->
                 if (vaultManager.deleteVaultItem(item.id)) {
@@ -596,24 +681,28 @@ class PrivacyViewModel @Inject constructor(
             }
             selectedVaultIds.value = emptySet()
             processingMessage.value = null
-            _events.emit(PrivacyEvent.ShowMessage("Permanently deleted $deletedCount file(s) from Vault"))
+            _events.emit(
+                PrivacyEvent.ShowMessage(
+                    UiText.StringResource(com.nizhal.gallery.core.ui.R.string.deleted_from_vault_count, deletedCount)
+                )
+            )
         }
     }
 }
 
 private data class QuadMeta(
     val first: Set<Long>,
-    val second: Map<Long, String>,
+    val second: Map<Long, UiText>,
     val third: LockoutState,
     val fourth: Boolean
 )
 
 private data class TransientMeta(
-    val msg: String?,
-    val err: String?,
+    val msg: UiText?,
+    val err: UiText?,
     val rev: Int,
     val decryptIds: Set<Long>,
-    val previewErrors: Map<Long, String>,
+    val previewErrors: Map<Long, UiText>,
     val lockoutState: LockoutState,
     val lockResetRequiredNotice: Boolean
 )
@@ -621,10 +710,10 @@ private data class TransientMeta(
 private data class TransientPrivacyState(
     val recoveryCode: String?,
     val fulls: Map<Long, File>,
-    val previewErrors: Map<Long, String>,
+    val previewErrors: Map<Long, UiText>,
     val selectedIds: Set<Long>,
-    val processingMessage: String?,
-    val pinError: String?,
+    val processingMessage: UiText?,
+    val pinError: UiText?,
     val revision: Int,
     val decryptingItemIds: Set<Long>,
     val lockoutState: LockoutState,

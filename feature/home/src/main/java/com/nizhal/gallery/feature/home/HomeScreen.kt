@@ -88,6 +88,7 @@ import com.nizhal.gallery.core.common.formatTimestamp
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.ConfirmDialog
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.LoadingState
@@ -149,7 +150,7 @@ fun HomeScreen(
                     context.startActivity(Intent.createChooser(shareIntent, null))
                 }
                 is HomeEvent.ShowMessage -> {
-                    snackbarHostState.showSnackbar(event.message)
+                    snackbarHostState.showSnackbar(event.message.asString(context))
                 }
             }
         }
@@ -175,7 +176,7 @@ fun HomeScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             NizhalTopBar(
-                title = "Nizhal",
+                title = stringResource(R.string.app_display_name),
                 selectionCount = uiState.selectedIds.size,
                 onClearSelection = viewModel::clearSelection,
                 actions = {
@@ -307,7 +308,7 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(
-                            text = status,
+                            text = status.asString(),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )

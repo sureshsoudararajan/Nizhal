@@ -811,7 +811,8 @@ fun VideoPlayerView(
                                     ) {
                                         audioGroups.forEachIndexed { index, group ->
                                             val isSelected = isGroupSelected(group)
-                                            val label = formatTrackDisplayName(group, index, prefix = "Audio")
+                                            val fallbackName = stringResource(R.string.viewer_audio_track_default, index + 1)
+                                            val label = formatTrackDisplayName(group, fallbackName)
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
@@ -911,7 +912,8 @@ fun VideoPlayerView(
                                         )
                                         textGroups.forEachIndexed { index, group ->
                                             val isSelected = !subtitlesDisabled && isGroupSelected(group)
-                                            val label = formatTrackDisplayName(group, index, prefix = "Subtitle")
+                                            val fallbackName = stringResource(R.string.viewer_subtitle_track_default, index + 1)
+                                            val label = formatTrackDisplayName(group, fallbackName)
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
@@ -1223,7 +1225,7 @@ private fun isGroupSelected(group: Tracks.Group): Boolean {
     return false
 }
 
-private fun formatTrackDisplayName(group: Tracks.Group, index: Int, prefix: String): String {
+private fun formatTrackDisplayName(group: Tracks.Group, fallbackName: String): String {
     val fmt = group.getTrackFormat(0)
     val rawLang = fmt.language?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
     val friendlyLang = rawLang?.let { code ->
@@ -1236,7 +1238,7 @@ private fun formatTrackDisplayName(group: Tracks.Group, index: Int, prefix: Stri
             "$rawLabel ($friendlyLang)"
         rawLabel != null -> rawLabel
         friendlyLang != null -> friendlyLang
-        else -> "$prefix ${index + 1}"
+        else -> fallbackName
     }
     val channels = if (fmt.channelCount > 0 && group.type == C.TRACK_TYPE_AUDIO) " • ${fmt.channelCount}ch" else ""
     return "$base$channels"

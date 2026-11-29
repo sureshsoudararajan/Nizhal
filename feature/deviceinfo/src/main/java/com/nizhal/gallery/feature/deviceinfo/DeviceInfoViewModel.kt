@@ -28,6 +28,7 @@ import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.IoDispatcher
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.common.formatTimestamp
+import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -80,7 +81,7 @@ class DeviceInfoViewModel @Inject constructor(
 
     fun buildFullReportText(): String {
         return buildString {
-            appendLine("=== Nizhal Device Diagnostic Report ===")
+            appendLine(context.getString(UiR.string.device_diagnostic_report_header))
             _uiState.value.categories.forEach { cat ->
                 appendLine()
                 appendLine("[${cat.title}]")
@@ -114,7 +115,7 @@ class DeviceInfoViewModel @Inject constructor(
         val deviceType = if (isTablet) "Tablet / Large Screen" else "Phone / Handheld"
         return DiagnosticCategory(
             id = "overview",
-            title = "Device Overview",
+            title = context.getString(UiR.string.device_overview),
             entries = listOf(
                 InfoEntry("Manufacturer", Build.MANUFACTURER),
                 InfoEntry("Brand", Build.BRAND),
@@ -146,7 +147,7 @@ class DeviceInfoViewModel @Inject constructor(
             add(InfoEntry("Supported ABIs", Build.SUPPORTED_ABIS.joinToString(", "), monospace = true))
             add(InfoEntry("Target SDK", context.applicationInfo.targetSdkVersion.toString(), monospace = true))
         }
-        return DiagnosticCategory("android", "Android Information", entries)
+        return DiagnosticCategory("android", context.getString(UiR.string.android_info), entries)
     }
 
     private fun collectProcessorInfo(): DiagnosticCategory {
@@ -162,7 +163,7 @@ class DeviceInfoViewModel @Inject constructor(
                 add(InfoEntry("Processor Info", cpuHardware))
             }
         }
-        return DiagnosticCategory("processor", "Processor Information", entries)
+        return DiagnosticCategory("processor", context.getString(UiR.string.processor_info), entries)
     }
 
     private fun readCpuHardwareHint(): String? = runCatching {
@@ -192,7 +193,7 @@ class DeviceInfoViewModel @Inject constructor(
 
         return DiagnosticCategory(
             id = "memory",
-            title = "Memory Information",
+            title = context.getString(UiR.string.memory_info),
             entries = listOf(
                 InfoEntry("Device Total RAM", totalRam.formatFileSize()),
                 InfoEntry("Device Available RAM", availRam.formatFileSize()),
@@ -236,7 +237,7 @@ class DeviceInfoViewModel @Inject constructor(
                 }
             }
         }
-        return DiagnosticCategory("storage", "Storage Information", entries)
+        return DiagnosticCategory("storage", context.getString(UiR.string.storage_info), entries)
     }
 
     @Suppress("DEPRECATION")
@@ -280,7 +281,7 @@ class DeviceInfoViewModel @Inject constructor(
 
         return DiagnosticCategory(
             id = "display",
-            title = "Display Information",
+            title = context.getString(UiR.string.display_info),
             entries = listOf(
                 InfoEntry("Resolution", "$widthPx × $heightPx px", monospace = true),
                 InfoEntry("Density Scale", String.format(Locale.US, "%.2fx", metrics.density)),
@@ -349,7 +350,7 @@ class DeviceInfoViewModel @Inject constructor(
                 add(InfoEntry("Remaining Charge Counter", "${chargeUah / 1000} mAh"))
             }
         }
-        return DiagnosticCategory("battery", "Battery Information", entries)
+        return DiagnosticCategory("battery", context.getString(UiR.string.battery_info), entries)
     }
 
     private fun collectNetworkInfo(): DiagnosticCategory {
@@ -374,7 +375,7 @@ class DeviceInfoViewModel @Inject constructor(
 
         return DiagnosticCategory(
             id = "network",
-            title = "Network Information",
+            title = context.getString(UiR.string.network_info),
             entries = listOf(
                 InfoEntry("Wi-Fi State", if (hasWifi) "Connected" else "Not active"),
                 InfoEntry("Active Transport", transport),
@@ -401,7 +402,11 @@ class DeviceInfoViewModel @Inject constructor(
                 monospace = false
             )
         }
-        return DiagnosticCategory("sensors", "Hardware Sensors (${sensors.size})", entries)
+        return DiagnosticCategory(
+            "sensors",
+            context.getString(UiR.string.device_info_hardware_sensors_count, sensors.size),
+            entries
+        )
     }
 
     private fun collectCameraInfo(): DiagnosticCategory {
@@ -442,7 +447,7 @@ class DeviceInfoViewModel @Inject constructor(
                 )
             }
         }
-        return DiagnosticCategory("camera", "Camera Information", entries)
+        return DiagnosticCategory("camera", context.getString(UiR.string.camera_info), entries)
     }
 
     private fun collectGraphicsInfo(): DiagnosticCategory {
@@ -461,7 +466,7 @@ class DeviceInfoViewModel @Inject constructor(
 
         return DiagnosticCategory(
             id = "graphics",
-            title = "Graphics Information",
+            title = context.getString(UiR.string.graphics_info),
             entries = listOf(
                 InfoEntry("OpenGL ES Version", glEsVersion, monospace = true),
                 InfoEntry("Vulkan Support", if (hasVulkan) "Supported ($vulkanVersion)" else "Not reported"),
@@ -498,7 +503,7 @@ class DeviceInfoViewModel @Inject constructor(
 
         return DiagnosticCategory(
             id = "app",
-            title = "Application Information",
+            title = context.getString(UiR.string.app_info),
             entries = listOf(
                 InfoEntry("Version", "$versionName ($versionCode)"),
                 InfoEntry("Package Name", context.packageName, monospace = true),

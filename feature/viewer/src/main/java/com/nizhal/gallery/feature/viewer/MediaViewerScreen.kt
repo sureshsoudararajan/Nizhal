@@ -190,7 +190,7 @@ fun MediaViewerScreen(
                     }
                     context.startActivity(Intent.createChooser(intent, null))
                 }
-                is ViewerEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is ViewerEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message.asString(context))
                 ViewerEvent.AdvanceSlideshow -> {
                     val nextPage = pagerState.currentPage + 1
                     if (nextPage < uiState.items.size) {

@@ -101,8 +101,9 @@ fun DeviceInfoScreen(
                 title = stringResource(R.string.device_information),
                 onNavigateBack = onBack,
                 actions = {
+                    val reportTitle = stringResource(R.string.nizhal_device_report_title)
                     IconButton(onClick = {
-                        copyText("Nizhal Device Report", viewModel.buildFullReportText())
+                        copyText(reportTitle, viewModel.buildFullReportText())
                     }) {
                         Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.copy_report))
                     }

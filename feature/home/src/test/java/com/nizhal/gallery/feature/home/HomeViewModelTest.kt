@@ -177,7 +177,7 @@ class HomeViewModelTest {
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
             vm.events.collect { event ->
                 if (event is HomeEvent.ShowMessage && !firstError.isCompleted) {
-                    firstError.complete(event.message)
+                    firstError.complete(event.message.asString(context))
                 }
             }
         }

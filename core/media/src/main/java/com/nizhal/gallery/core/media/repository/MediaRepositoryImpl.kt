@@ -24,11 +24,13 @@ import com.nizhal.gallery.core.common.AppLogger
 import com.nizhal.gallery.core.common.IoDispatcher
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.ShareFileHelper
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.aspectRatioLabel
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.common.resolveSafeChildFile
 import com.nizhal.gallery.core.common.sanitizeFileName
 import com.nizhal.gallery.core.common.suspendRunCatching
+import com.nizhal.gallery.core.media.R
 import com.nizhal.gallery.core.database.dao.AlbumDao
 import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
 import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
@@ -701,8 +703,10 @@ class MediaRepositoryImpl @Inject constructor(
     ): MoveOutcome = withContext(ioDispatcher) {
         val copyResult = copyMediaToFolder(items, targetRelativeFolder, stripGps = false)
         if (copyResult.isFailure) {
+            val detail = copyResult.exceptionOrNull()?.message
             return@withContext MoveOutcome.Failed(
-                copyResult.exceptionOrNull()?.message ?: "Copy step failed; originals untouched"
+                if (detail != null) UiText.DynamicString(detail)
+                else UiText.StringResource(R.string.repo_copy_step_failed)
             )
         }
         val copiedCount = copyResult.getOrDefault(0)
@@ -730,7 +734,9 @@ class MediaRepositoryImpl @Inject constructor(
 
     override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = withContext(ioDispatcher) {
         val rawTrimmed = newName.trim()
-        if (rawTrimmed.isBlank()) return@withContext RenameOutcome.Failed("Filename cannot be empty")
+        if (rawTrimmed.isBlank()) {
+            return@withContext RenameOutcome.Failed(UiText.StringResource(R.string.repo_filename_empty))
+        }
         val ext = item.name.getFileExtension()
         val withExt = if (rawTrimmed.contains('.') || ext.isBlank()) rawTrimmed else "$rawTrimmed.$ext"
         val finalName = sanitizeFileName(withExt, fallback = "renamed_media")
@@ -744,17 +750,18 @@ class MediaRepositoryImpl @Inject constructor(
                 RenameOutcome.Success
             } else if (hasAllFilesAccess() && item.path.isNotBlank()) {
                 val src = File(item.path)
-                val parent = src.parentFile ?: return@withContext RenameOutcome.Failed("Invalid parent directory")
+                val parent = src.parentFile
+                    ?: return@withContext RenameOutcome.Failed(UiText.StringResource(R.string.repo_invalid_parent_dir))
                 val dst = resolveSafeChildFile(parent, finalName)
                 if (src.exists() && src.renameTo(dst)) {
                     MediaScannerConnection.scanFile(context, arrayOf(src.absolutePath, dst.absolutePath), null, null)
                     refreshMedia()
                     RenameOutcome.Success
                 } else {
-                    RenameOutcome.Failed("MediaStore rejected rename")
+                    RenameOutcome.Failed(UiText.StringResource(R.string.repo_rename_rejected))
                 }
             } else {
-                RenameOutcome.Failed("MediaStore rejected rename")
+                RenameOutcome.Failed(UiText.StringResource(R.string.repo_rename_rejected))
             }
         } catch (se: SecurityException) {
             if (hasAllFilesAccess() && item.path.isNotBlank()) {
@@ -771,13 +778,21 @@ class MediaRepositoryImpl @Inject constructor(
                 val pi = MediaStore.createWriteRequest(context.contentResolver, listOf(item.uri))
                 RenameOutcome.RequiresWritePermission(pi.intentSender)
             } else {
-                RenameOutcome.Failed(se.message ?: "Permission required to rename")
+                val detail = se.message
+                RenameOutcome.Failed(
+                    if (detail != null) UiText.DynamicString(detail)
+                    else UiText.StringResource(R.string.repo_rename_permission)
+                )
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             AppLogger.w("MediaRepo", "renameMediaItem failed", e)
-            RenameOutcome.Failed(e.message ?: "Rename failed")
+            val detail = e.message
+            RenameOutcome.Failed(
+                if (detail != null) UiText.DynamicString(detail)
+                else UiText.StringResource(R.string.repo_rename_failed)
+            )
         }
     }
 
@@ -801,7 +816,7 @@ class MediaRepositoryImpl @Inject constructor(
                     availableBytes < batchEstimatedBytes + 524_288L
                 ) {
                     return@withContext DeleteRequestOutcome.Failed(
-                        "Recycle Bin storage quota or free space exceeded; delete items forever or empty Recycle Bin first."
+                        UiText.StringResource(R.string.repo_trash_quota_exceeded)
                     )
                 }
 
@@ -850,7 +865,7 @@ class MediaRepositoryImpl @Inject constructor(
                 if (backedUpItems.isEmpty()) {
                     val detail = lastBackupError?.message?.let { ": $it" }.orEmpty()
                     return@withContext DeleteRequestOutcome.Failed(
-                        "Could not encrypt selected media into Recycle Bin$detail; originals kept."
+                        UiText.StringResource(R.string.repo_trash_encrypt_failed, detail)
                     )
                 }
                 deleteCandidates = backedUpItems
@@ -885,8 +900,9 @@ class MediaRepositoryImpl @Inject constructor(
                 refreshMedia()
                 if (deletedCount > 0) DeleteRequestOutcome.Completed(deletedCount)
                 else DeleteRequestOutcome.Failed(
-                    lastDeleteError?.let { "Could not delete selected media (${it.javaClass.simpleName})" }
-                        ?: "Could not delete selected media"
+                    lastDeleteError?.let {
+                        UiText.StringResource(R.string.repo_delete_failed_type, it.javaClass.simpleName)
+                    } ?: UiText.StringResource(R.string.repo_delete_failed)
                 )
             }
         }

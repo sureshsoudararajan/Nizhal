@@ -96,8 +96,10 @@ import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.common.formatTimestamp
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.media.model.DuplicateGroup
+import com.nizhal.gallery.core.media.model.DuplicateMatchKind
 import com.nizhal.gallery.core.media.model.ExportImageFormat
 import com.nizhal.gallery.core.ui.R
+import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.ConfirmDialog
 import com.nizhal.gallery.core.ui.components.DeleteChoiceDialog
 import com.nizhal.gallery.core.ui.components.EmptyState
@@ -147,7 +149,7 @@ fun FileManagerScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             when (event) {
-                is ManagerEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is ManagerEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message.asString(context))
                 is ManagerEvent.LaunchIntentSender -> intentSenderLauncher.launch(
                     IntentSenderRequest.Builder(event.intentSender).build()
                 )
@@ -528,8 +530,16 @@ private fun FilesTabContent(
                         }
                     }
                     uiState.storageVolumes.forEach { vol ->
+                        val typeLabel = stringResource(
+                            if (vol.isRemovable) R.string.storage_type_removable else R.string.storage_type_internal
+                        )
                         Text(
-                            text = "${vol.description} (${if (vol.isRemovable) "Removable" else "Internal"} • ${vol.state})",
+                            text = stringResource(
+                                R.string.storage_volume_summary,
+                                vol.description,
+                                typeLabel,
+                                vol.state
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -799,14 +809,29 @@ private fun UtilitiesTabContent(
                     }
 
                     Text(
-                        text = "${stringResource(R.string.all_media)}: ${uiState.allItems.size} • ${stringResource(R.string.large_files)}: ${uiState.largeFiles.size} • Selected: ${uiState.selectedIds.size}",
+                        text = stringResource(
+                            R.string.utilities_counts_line,
+                            stringResource(R.string.all_media),
+                            uiState.allItems.size,
+                            stringResource(R.string.large_files),
+                            uiState.largeFiles.size,
+                            stringResource(R.string.selected_label),
+                            uiState.selectedIds.size
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     uiState.statsSummary?.let { sum ->
                         Text(
-                            text = "Photos: ${sum.totalPhotos} • Videos: ${sum.totalVideos} • Favorites: ${sum.favoriteCount} • Hidden: ${sum.hiddenCount} • Albums: ${sum.albumCount}",
+                            text = stringResource(
+                                R.string.utilities_summary_line,
+                                sum.totalPhotos,
+                                sum.totalVideos,
+                                sum.favoriteCount,
+                                sum.hiddenCount,
+                                sum.albumCount
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1011,9 +1036,21 @@ private fun DuplicateGroupCard(
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(group.matchReason, style = MaterialTheme.typography.labelLarge)
                     Text(
-                        "${group.items.size} files • ${group.wastedBytes.formatFileSize()} recoverable",
+                        text = stringResource(
+                            when (group.matchKind) {
+                                DuplicateMatchKind.EXACT_SHA256 -> R.string.duplicate_match_exact
+                                DuplicateMatchKind.SIMILAR_DHASH -> R.string.duplicate_match_similar
+                            }
+                        ),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.duplicate_recoverable_summary,
+                            group.items.size,
+                            group.wastedBytes.formatFileSize()
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

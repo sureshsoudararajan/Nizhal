@@ -4,6 +4,7 @@ import android.content.IntentSender
 import android.net.Uri
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.database.entity.ExcludedFolderEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.media.model.Album
@@ -84,17 +85,17 @@ interface MediaRepository {
 sealed interface DeleteRequestOutcome {
     data class RequiresConfirmation(val intentSender: IntentSender) : DeleteRequestOutcome
     data class Completed(val deletedCount: Int) : DeleteRequestOutcome
-    data class Failed(val error: String) : DeleteRequestOutcome
+    data class Failed(val error: UiText) : DeleteRequestOutcome
 }
 
 sealed interface MoveOutcome {
     data class CopiedPendingSourceDelete(val copiedCount: Int, val deleteIntentSender: IntentSender?) : MoveOutcome
     data class Completed(val movedCount: Int) : MoveOutcome
-    data class Failed(val error: String) : MoveOutcome
+    data class Failed(val error: UiText) : MoveOutcome
 }
 
 sealed interface RenameOutcome {
     data object Success : RenameOutcome
     data class RequiresWritePermission(val intentSender: IntentSender) : RenameOutcome
-    data class Failed(val error: String) : RenameOutcome
+    data class Failed(val error: UiText) : RenameOutcome
 }

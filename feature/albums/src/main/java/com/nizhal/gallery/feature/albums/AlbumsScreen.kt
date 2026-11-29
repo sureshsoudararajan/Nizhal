@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +78,7 @@ fun AlbumsScreen(
     viewModel: AlbumsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -94,7 +96,7 @@ fun AlbumsScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             if (event is AlbumsEvent.ShowMessage) {
-                snackbarHostState.showSnackbar(event.message)
+                snackbarHostState.showSnackbar(event.message.asString(context))
             }
         }
     }
@@ -272,14 +274,14 @@ fun AlbumsScreen(
                             containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainer
                         ) {
                             DropdownMenuItem(
-                                text = { Text("${stringResource(R.string.sort_name)} (A–Z)") },
+                                text = { Text(stringResource(R.string.sort_name_az)) },
                                 onClick = {
                                     viewModel.setAlbumSortOrder(AlbumSortOrder.NAME_ASC)
                                     showSortMenu = false
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("${stringResource(R.string.sort_name)} (Z–A)") },
+                                text = { Text(stringResource(R.string.sort_name_za)) },
                                 onClick = {
                                     viewModel.setAlbumSortOrder(AlbumSortOrder.NAME_DESC)
                                     showSortMenu = false
@@ -432,7 +434,11 @@ private fun HiddenFilesBannerAlbumCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${album.mediaCount} item(s) • ${album.totalSizeBytes.formatFileSize()}",
+                    text = stringResource(
+                        R.string.album_stats_summary_compact,
+                        album.mediaCount,
+                        album.totalSizeBytes.formatFileSize()
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
