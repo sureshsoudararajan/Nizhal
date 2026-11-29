@@ -2,6 +2,7 @@ package com.nizhal.gallery.core.common
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.FileProvider
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -18,6 +19,14 @@ object ShareFileHelper {
 
     const val SHARE_DIR_NAME = "share"
     const val DEFAULT_MAX_SHARE_AGE_MS = 30L * 60L * 1000L
+
+    @Volatile
+    private var testUriProvider: ((Context, String, File) -> Uri)? = null
+
+    @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+    fun setUriProviderForTesting(provider: ((Context, String, File) -> Uri)?) {
+        testUriProvider = provider
+    }
 
     fun shareDirectory(context: Context): File =
         File(context.cacheDir, SHARE_DIR_NAME).apply { mkdirs() }
@@ -91,6 +100,11 @@ object ShareFileHelper {
             targetFile.delete()
             throw t
         }
-        return FileProvider.getUriForFile(context, "${context.packageName}.provider", targetFile)
+        val provider = testUriProvider
+        return if (provider != null) {
+            provider(context, "${context.packageName}.provider", targetFile)
+        } else {
+            FileProvider.getUriForFile(context, "${context.packageName}.provider", targetFile)
+        }
     }
 }

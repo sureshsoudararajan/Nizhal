@@ -782,6 +782,14 @@ class VaultManager internal constructor(
                     val totalPlainSize = raf.readLong()
                     require(totalPlainSize >= 0L) { "Invalid plaintext size" }
                     val headerLength = raf.filePointer
+                    val fileLength = raf.length()
+                    val availablePayloadBytes = fileLength - headerLength
+                    require(availablePayloadBytes >= 0L && totalPlainSize <= availablePayloadBytes) {
+                        "Corrupt or truncated v3 payload length"
+                    }
+                    val chunkCount = if (totalPlainSize == 0L) 0L else ((totalPlainSize - 1L) / chunkPlainSize.toLong()) + 1L
+                    val expectedLength = headerLength + totalPlainSize + (chunkCount * 16L)
+                    require(fileLength == expectedLength) { "Corrupt or truncated v3 archive length" }
 
                     VaultRandomAccessReader(
                         raf = raf,
@@ -801,21 +809,17 @@ class VaultManager internal constructor(
     }
 
     private fun unwrapEnvelopeDataKey(wrapIv: ByteArray, wrappedKey: ByteArray): SecretKeySpec {
+        val v2Key = if (keyOverride != null) keyOverride else masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)
+        val legacyKey = getLegacyMasterKeyOrNull()
+        val primaryKey = v2Key ?: legacyKey ?: getOrCreateMasterKey()
         val rawDataKey = try {
-            val v2Key = if (keyOverride != null) keyOverride else masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)
-            val legacyKey = getLegacyMasterKeyOrNull()
-            val primaryKey = v2Key ?: legacyKey ?: getOrCreateMasterKey()
-            try {
-                unwrapWithKey(primaryKey, wrapIv, wrappedKey)
-            } catch (e: AEADBadTagException) {
-                if (v2Key != null && legacyKey != null && v2Key !== legacyKey) {
-                    unwrapWithKey(legacyKey, wrapIv, wrappedKey)
-                } else {
-                    throw e
-                }
+            unwrapWithKey(primaryKey, wrapIv, wrappedKey)
+        } catch (e: AEADBadTagException) {
+            if (v2Key != null && legacyKey != null && v2Key !== legacyKey) {
+                unwrapWithKey(legacyKey, wrapIv, wrappedKey)
+            } else {
+                throw e
             }
-        } catch (e: Throwable) {
-            throw e
         }
         return try {
             SecretKeySpec(rawDataKey, "AES")

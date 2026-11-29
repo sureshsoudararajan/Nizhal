@@ -698,35 +698,51 @@ class AppLockManager @VisibleForTesting internal constructor(
         }
     }
 
-    internal companion object {
-        const val HASH_FORMAT_VERSION = "v2"
-        const val LEGACY_PBKDF2_ITERATIONS = 65_536
-        const val CURRENT_PBKDF2_ITERATIONS = 600_000
-        const val MIN_SECURITY_ANSWER_LENGTH = 6
-        const val LOCKOUT_THRESHOLD = 5
-        const val NO_BOOT_COUNT = -1
-        const val UNSET_TIMESTAMP = -1L
+    companion object {
+        @JvmStatic
+        @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+        fun createForTesting(
+            context: Context,
+            overridePrefs: SharedPreferences,
+            elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() },
+            bootCountProvider: () -> Int = { readDeviceBootCount(context) },
+            targetPbkdf2Iterations: Int = 10_000
+        ): AppLockManager = AppLockManager(
+            context = context,
+            overridePrefs = overridePrefs,
+            elapsedRealtimeProvider = elapsedRealtimeProvider,
+            bootCountProvider = bootCountProvider,
+            targetPbkdf2Iterations = targetPbkdf2Iterations
+        )
 
-        const val KEY_PIN_SALT = "pin_salt"
-        const val KEY_PIN_HASH = "pin_hash"
-        const val KEY_PIN_LENGTH = "pin_length"
-        const val KEY_RECOVERY_SALT = "recovery_salt"
-        const val KEY_RECOVERY_HASH = "recovery_hash"
-        const val KEY_SQ_Q1 = "sq_q1"
-        const val KEY_SQ_A1_SALT = "sq_a1_salt"
-        const val KEY_SQ_A1_HASH = "sq_a1_hash"
-        const val KEY_SQ_Q2 = "sq_q2"
-        const val KEY_SQ_A2_SALT = "sq_a2_salt"
-        const val KEY_SQ_A2_HASH = "sq_a2_hash"
+        internal const val HASH_FORMAT_VERSION = "v2"
+        internal const val LEGACY_PBKDF2_ITERATIONS = 65_536
+        internal const val CURRENT_PBKDF2_ITERATIONS = 600_000
+        internal const val MIN_SECURITY_ANSWER_LENGTH = 6
+        internal const val LOCKOUT_THRESHOLD = 5
+        internal const val NO_BOOT_COUNT = -1
+        internal const val UNSET_TIMESTAMP = -1L
 
-        const val KEY_FAILED_ATTEMPTS = "failed_attempts"
-        const val KEY_LOCKED_UNTIL_ELAPSED_MS = "locked_until_elapsed_ms"
-        const val KEY_LOCKOUT_STARTED_ELAPSED_MS = "lockout_started_elapsed_ms"
-        const val KEY_LOCKOUT_DURATION_MS = "lockout_duration_ms"
-        const val KEY_LOCKOUT_BOOT_COUNT = "lockout_boot_count"
-        const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        internal const val KEY_PIN_SALT = "pin_salt"
+        internal const val KEY_PIN_HASH = "pin_hash"
+        internal const val KEY_PIN_LENGTH = "pin_length"
+        internal const val KEY_RECOVERY_SALT = "recovery_salt"
+        internal const val KEY_RECOVERY_HASH = "recovery_hash"
+        internal const val KEY_SQ_Q1 = "sq_q1"
+        internal const val KEY_SQ_A1_SALT = "sq_a1_salt"
+        internal const val KEY_SQ_A1_HASH = "sq_a1_hash"
+        internal const val KEY_SQ_Q2 = "sq_q2"
+        internal const val KEY_SQ_A2_SALT = "sq_a2_salt"
+        internal const val KEY_SQ_A2_HASH = "sq_a2_hash"
 
-        fun readDeviceBootCount(context: Context): Int = runCatching {
+        internal const val KEY_FAILED_ATTEMPTS = "failed_attempts"
+        internal const val KEY_LOCKED_UNTIL_ELAPSED_MS = "locked_until_elapsed_ms"
+        internal const val KEY_LOCKOUT_STARTED_ELAPSED_MS = "lockout_started_elapsed_ms"
+        internal const val KEY_LOCKOUT_DURATION_MS = "lockout_duration_ms"
+        internal const val KEY_LOCKOUT_BOOT_COUNT = "lockout_boot_count"
+        internal const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+
+        internal fun readDeviceBootCount(context: Context): Int = runCatching {
             Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, NO_BOOT_COUNT)
         }.getOrDefault(NO_BOOT_COUNT)
     }

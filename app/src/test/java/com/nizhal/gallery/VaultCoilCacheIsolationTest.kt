@@ -2,24 +2,32 @@ package com.nizhal.gallery
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import coil.ImageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.request.ImageResult
 import coil.request.SuccessResult
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultThumbnailRequest
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import java.io.ByteArrayOutputStream
 import java.io.File
 import javax.crypto.KeyGenerator
@@ -44,6 +52,25 @@ class VaultCoilCacheIsolationTest {
             items.removeAll { it.id == id }
             flow.value = items.toList()
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun executeWhilePumpingLooper(
+        imageLoader: ImageLoader,
+        request: ImageRequest
+    ): ImageResult {
+        val result = CompletableDeferred<Result<ImageResult>>()
+        CoroutineScope(Dispatchers.IO).launch {
+            result.complete(runCatching { imageLoader.execute(request) })
+        }
+        val looperShadow = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 30_000L
+        while (!result.isCompleted && System.currentTimeMillis() < deadline) {
+            looperShadow.idle()
+            Thread.sleep(5L)
+        }
+        require(result.isCompleted) { "Timed out waiting for Coil ImageRequest execution" }
+        return result.getCompleted().getOrThrow()
     }
 
     @Test
@@ -80,7 +107,7 @@ class VaultCoilCacheIsolationTest {
             .data(VaultThumbnailRequest(stored))
             .diskCachePolicy(CachePolicy.DISABLED)
             .build()
-        val thumbResult = imageLoader.execute(thumbReq)
+        val thumbResult = executeWhilePumpingLooper(imageLoader, thumbReq)
         assertTrue("Expected thumbnail load success but was $thumbResult", thumbResult is SuccessResult)
 
         val previewFile = vault.decryptToPreviewFile(stored).getOrThrow()
@@ -89,7 +116,7 @@ class VaultCoilCacheIsolationTest {
             .diskCachePolicy(CachePolicy.DISABLED)
             .memoryCachePolicy(CachePolicy.DISABLED)
             .build()
-        val previewResult = imageLoader.execute(previewReq)
+        val previewResult = executeWhilePumpingLooper(imageLoader, previewReq)
         assertTrue("Expected preview load success but was $previewResult", previewResult is SuccessResult)
 
         assertEquals(0L, imageLoader.diskCache?.size ?: 0L)
@@ -99,9 +126,11 @@ class VaultCoilCacheIsolationTest {
         assertTrue("Expected zero vault files in Coil image_cache, found: $nonJournalFiles", nonJournalFiles.isEmpty())
 
         app.appLockManager.lockVault()
-        for (i in 0 until 20) {
+        val looperShadow = Shadows.shadowOf(Looper.getMainLooper())
+        for (i in 0 until 40) {
+            looperShadow.idle()
             if ((imageLoader.memoryCache?.size ?: 0) == 0) break
-            delay(25L)
+            Thread.sleep(25L)
         }
         assertEquals(0, imageLoader.memoryCache?.size ?: 0)
 
