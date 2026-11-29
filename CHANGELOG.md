@@ -31,7 +31,7 @@ Maintenance and media-playback release for **Nizhal** (`com.nizhal.gallery`).
   - Hides top bar, action icons (`Share`, `Favorite`, `Rotate`, `Info`, `Delete`), and player control bars in PiP mode so only clean video and OS fullscreen controls remain visible.
 - **GitHub Sponsors Integration:**
   - Added `.github/FUNDING.yml` enabling the repository Sponsor button for `@sureshsoudararajan`.
-  - Updated the Developer Support card in Settings & About to keep **Copy UPI ID** (`sureshsoundararajan18@ptyes`) alongside a direct **Sponsor** button linking to GitHub Sponsors (replacing the direct UPI app launch button).
+  - Updated the Developer Support card in Settings & About alongside a direct **Sponsor** button linking to GitHub Sponsors.
 
 ### Fixed
 - **Clean Video Playback Chrome (Portrait & Landscape):** Removed the gallery bottom action bar (`Share`, `Rotate`, `Favorite`, `Info`, `Delete`) and Vault bottom action bar during video playback in both portrait and landscape (moving video actions cleanly to the top-right overflow menu / top bar), and added automatic 2.5s control chrome hiding once playback starts.
@@ -66,7 +66,7 @@ Initial stable open-source release of **Nizhal** (`com.nizhal.gallery`).
 - **Personalization & Bilingual Support:**
   - `SYSTEM`, `LIGHT`, `DARK`, OLED `AMOLED`, and `CUSTOM` theme modes, **18 color presets** (17 curated palettes + Android 12+ Material You Dynamic Color), custom HSV accent color wheel, live font scale slider, and Reduced Animations accessibility toggle.
   - Full **English** and **Tamil (தமிழ்)** localizations (`values/strings_v2.xml` & `values-ta/strings_v2.xml`).
-  - **Support the Developer Section:** Built-in developer support card in Settings and About (`sureshsoundararajan18@ptyes` UPI copy and quick pay action).
+  - **Support the Developer Section:** Built-in developer support card in Settings and About (configurable via `BuildConfig`).
   - Offline Hardware & Device Info inspector.
 - **CI/CD & Signed Release Artifacts:**
   - GitHub Actions CI ([android-ci.yml](.github/workflows/android-ci.yml)) running unit tests, debug build, and Lint.

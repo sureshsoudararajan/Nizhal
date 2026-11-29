@@ -2,10 +2,13 @@ package com.nizhal.gallery.core.common
 
 /**
  * Project metadata and links for Nizhal.
+ * Donation handles can be injected at build time via `-PnizhalDeveloperUpiId=...`
+ * or the `NIZHAL_DEVELOPER_UPI_ID` environment variable so forks do not inherit
+ * another maintainer's payment address.
  */
 object ProjectMetadata {
     const val DEVELOPER_NAME = "Suresh Soundararajan"
-    const val DEVELOPER_UPI_ID = "sureshsoundararajan18@ptyes"
+    val DEVELOPER_UPI_ID: String = BuildConfig.DEVELOPER_UPI_ID
     const val SPONSOR_URL = "https://github.com/sponsors/sureshsoudararajan"
     const val REPOSITORY_GIT_URL = "git@github.com:sureshsoudararajan/Nizhal.git"
     const val REPOSITORY_URL = "https://github.com/sureshsoudararajan/Nizhal"

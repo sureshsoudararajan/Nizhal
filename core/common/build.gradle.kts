@@ -15,6 +15,15 @@ android {
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val developerUpiId = (
+            project.findProperty("nizhalDeveloperUpiId")?.toString()
+                ?: System.getenv("NIZHAL_DEVELOPER_UPI_ID")
+                ?: ""
+            )
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "DEVELOPER_UPI_ID", "\"$developerUpiId\"")
     }
 
     compileOptions {

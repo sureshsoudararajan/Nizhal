@@ -309,7 +309,7 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Developer:** Suresh Soundararajan
 - **GitHub Sponsors:** [https://github.com/sponsors/sureshsoudararajan](https://github.com/sponsors/sureshsoudararajan)
-- **UPI ID:** `sureshsoundararajan18@ptyes`
+- **Fork / Custom Donation Handle:** Forks can inject their own optional UPI ID at build time via `-PnizhalDeveloperUpiId=<your-upi-id>` or `NIZHAL_DEVELOPER_UPI_ID` (defaults to empty so downstream forks never inherit another maintainer's address).
 
 ---
 
