@@ -118,9 +118,7 @@ fun MediaViewerScreen(
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.onDeleteConfirmedBySystem()
-        }
+        viewModel.onSystemConfirmResult(result.resultCode == Activity.RESULT_OK)
     }
 
     LaunchedEffect(mediaId) {

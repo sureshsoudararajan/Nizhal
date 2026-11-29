@@ -365,6 +365,26 @@ class AlbumsViewModel @Inject constructor(
         }
     }
 
+    fun onSystemConfirmResult(confirmed: Boolean) {
+        if (!confirmed) {
+            mediaRepository.clearPendingSystemConfirmation()
+            return
+        }
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(AlbumsEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    mediaRepository.refreshMedia()
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(AlbumsEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
+
     fun refresh() {
         viewModelScope.launch { mediaRepository.refreshMedia() }
     }

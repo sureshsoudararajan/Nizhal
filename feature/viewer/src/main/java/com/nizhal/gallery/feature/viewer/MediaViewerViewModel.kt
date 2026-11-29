@@ -235,17 +235,33 @@ class MediaViewerViewModel @Inject constructor(
         }
     }
 
-    fun onDeleteConfirmedBySystem() {
+    fun onDeleteConfirmedBySystem() = onSystemConfirmResult(true)
+
+    fun onSystemConfirmResult(confirmed: Boolean) {
+        if (!confirmed) {
+            mediaRepository.clearPendingSystemConfirmation()
+            return
+        }
         viewModelScope.launch {
-            mediaRepository.refreshMedia()
-            val msg = if (pendingDeleteToTrash) {
-                UiText.StringResource(UiR.string.moved_to_trash_single)
-            } else {
-                UiText.StringResource(UiR.string.permanently_deleted_single)
-            }
-            _events.emit(ViewerEvent.ShowMessage(msg))
-            if (uiState.value.items.size <= 1) {
-                _events.emit(ViewerEvent.CloseViewer)
+            when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(ViewerEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    mediaRepository.refreshMedia()
+                    val msg = if (pendingDeleteToTrash) {
+                        UiText.StringResource(UiR.string.moved_to_trash_single)
+                    } else {
+                        UiText.StringResource(UiR.string.permanently_deleted_single)
+                    }
+                    _events.emit(ViewerEvent.ShowMessage(msg))
+                    if (uiState.value.items.size <= 1) {
+                        _events.emit(ViewerEvent.CloseViewer)
+                    }
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(ViewerEvent.ShowMessage(outcome.error))
+                }
             }
         }
     }

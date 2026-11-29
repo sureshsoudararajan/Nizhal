@@ -688,6 +688,26 @@ class PrivacyViewModel @Inject constructor(
             )
         }
     }
+
+    fun onSystemConfirmResult(confirmed: Boolean) {
+        if (!confirmed) {
+            mediaRepository.clearPendingSystemConfirmation()
+            return
+        }
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(PrivacyEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    mediaRepository.refreshMedia()
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(PrivacyEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
 }
 
 private data class QuadMeta(

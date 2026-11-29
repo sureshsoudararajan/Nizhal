@@ -588,7 +588,9 @@ fun VaultScreen(
 
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) {}
+    ) { result ->
+        viewModel.onSystemConfirmResult(result.resultCode == android.app.Activity.RESULT_OK)
+    }
 
     val context = LocalContext.current
     LaunchedEffect(Unit) {

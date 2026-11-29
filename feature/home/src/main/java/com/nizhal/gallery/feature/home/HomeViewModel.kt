@@ -376,6 +376,22 @@ class HomeViewModel @Inject constructor(
 
     fun onDeleteConfirmedBySystem() {
         clearSelection()
-        refresh()
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(HomeEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    refresh()
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(HomeEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
+
+    fun onSystemConfirmCancelled() {
+        mediaRepository.clearPendingSystemConfirmation()
     }
 }

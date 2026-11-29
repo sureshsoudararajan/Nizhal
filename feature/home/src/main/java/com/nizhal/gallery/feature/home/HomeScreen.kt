@@ -121,6 +121,8 @@ fun HomeScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             viewModel.onDeleteConfirmedBySystem()
+        } else {
+            viewModel.onSystemConfirmCancelled()
         }
     }
 

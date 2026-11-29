@@ -507,11 +507,27 @@ class FileManagerViewModel @Inject constructor(
         }
     }
 
-    fun onSystemConfirmCompleted() {
+    fun onSystemConfirmCompleted() = onSystemConfirmResult(true)
+
+    fun onSystemConfirmResult(confirmed: Boolean) {
+        if (!confirmed) {
+            mediaRepository.clearPendingSystemConfirmation()
+            return
+        }
         selectedIds.value = emptySet()
         viewModelScope.launch {
-            mediaRepository.refreshMedia()
-            refreshStorageAnalysis()
+            when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
+                is DeleteRequestOutcome.RequiresConfirmation -> {
+                    _events.emit(ManagerEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is DeleteRequestOutcome.Completed -> {
+                    mediaRepository.refreshMedia()
+                    refreshStorageAnalysis()
+                }
+                is DeleteRequestOutcome.Failed -> {
+                    _events.emit(ManagerEvent.ShowMessage(outcome.error))
+                }
+            }
         }
     }
 

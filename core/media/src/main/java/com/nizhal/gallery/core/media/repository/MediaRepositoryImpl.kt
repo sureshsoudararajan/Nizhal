@@ -1,6 +1,7 @@
 package com.nizhal.gallery.core.media.repository
 
 import android.Manifest
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -106,6 +107,12 @@ class MediaRepositoryImpl @Inject constructor(
 
     @androidx.annotation.VisibleForTesting
     internal var availableTrashStorageProvider: (() -> Long)? = null
+
+    @Volatile
+    private var pendingApi29DeleteUris: List<Uri> = emptyList()
+
+    @Volatile
+    private var pendingRenameRequest: Pair<Uri, String>? = null
 
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -665,9 +672,13 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun hasAllFilesAccess(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+    private fun hasAllFilesAccess(): Boolean = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
             runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
+            runCatching { Environment.isExternalStorageLegacy() }.getOrDefault(false)
+        else -> true
+    }
 
     private fun deleteDirectOrCollectRemaining(items: List<MediaItem>): Pair<Int, List<MediaItem>> {
         var deleted = 0
@@ -679,9 +690,13 @@ class MediaRepositoryImpl @Inject constructor(
                     val f = File(item.path)
                     !f.exists() || f.delete()
                 } else false
-                val resolverRows = runCatching {
+                val resolverRows = try {
                     context.contentResolver.delete(item.uri, null, null)
-                }.getOrDefault(0)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    0
+                }
                 if (fileRemoved || resolverRows > 0) {
                     removed = true
                     deleted++
@@ -695,6 +710,40 @@ class MediaRepositoryImpl @Inject constructor(
             }
         }
         return deleted to remaining
+    }
+
+    private suspend fun processApi29UriDeletes(
+        uris: List<Uri>,
+        initialDeletedCount: Int = 0
+    ): DeleteRequestOutcome {
+        var deletedCount = initialDeletedCount
+        var lastDeleteError: Throwable? = null
+        for (index in uris.indices) {
+            val uri = uris[index]
+            try {
+                val rows = context.contentResolver.delete(uri, null, null)
+                if (rows > 0) deletedCount++
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && t is RecoverableSecurityException) {
+                    pendingApi29DeleteUris = uris.drop(index)
+                    pendingRenameRequest = null
+                    return DeleteRequestOutcome.RequiresConfirmation(t.userAction.actionIntent.intentSender)
+                }
+                lastDeleteError = t
+                AppLogger.w("MediaRepo", "Fallback media delete failed", t)
+            }
+        }
+        pendingApi29DeleteUris = emptyList()
+        refreshMedia()
+        return if (deletedCount > 0 || lastDeleteError == null) {
+            DeleteRequestOutcome.Completed(deletedCount)
+        } else {
+            DeleteRequestOutcome.Failed(
+                UiText.StringResource(R.string.repo_delete_failed_type, lastDeleteError.javaClass.simpleName)
+            )
+        }
     }
 
     override suspend fun moveMediaToFolder(
@@ -712,23 +761,26 @@ class MediaRepositoryImpl @Inject constructor(
         val copiedCount = copyResult.getOrDefault(0)
         val (directDeleted, remaining) = deleteDirectOrCollectRemaining(items)
         if (remaining.isEmpty()) {
+            clearPendingSystemConfirmation()
             refreshMedia()
             return@withContext MoveOutcome.Completed(directDeleted.coerceAtLeast(copiedCount))
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            clearPendingSystemConfirmation()
             val pendingIntent = MediaStore.createDeleteRequest(
                 context.contentResolver,
                 remaining.map { it.uri }
             )
             MoveOutcome.CopiedPendingSourceDelete(copiedCount, pendingIntent.intentSender)
         } else {
-            var deleted = directDeleted
-            remaining.forEach { item ->
-                val rows = runCatching { context.contentResolver.delete(item.uri, null, null) }.getOrDefault(0)
-                if (rows > 0) deleted++
+            when (val step = processApi29UriDeletes(remaining.map { it.uri }, directDeleted)) {
+                is DeleteRequestOutcome.RequiresConfirmation ->
+                    MoveOutcome.CopiedPendingSourceDelete(copiedCount, step.intentSender)
+                is DeleteRequestOutcome.Completed ->
+                    MoveOutcome.Completed(step.deletedCount.coerceAtLeast(copiedCount))
+                is DeleteRequestOutcome.Failed ->
+                    MoveOutcome.CopiedPendingSourceDelete(copiedCount, null)
             }
-            refreshMedia()
-            MoveOutcome.Completed(deleted)
         }
     }
 
@@ -775,8 +827,14 @@ class MediaRepositoryImpl @Inject constructor(
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pendingApi29DeleteUris = emptyList()
+                pendingRenameRequest = item.uri to finalName
                 val pi = MediaStore.createWriteRequest(context.contentResolver, listOf(item.uri))
                 RenameOutcome.RequiresWritePermission(pi.intentSender)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && se is RecoverableSecurityException) {
+                pendingApi29DeleteUris = emptyList()
+                pendingRenameRequest = item.uri to finalName
+                RenameOutcome.RequiresWritePermission(se.userAction.actionIntent.intentSender)
             } else {
                 val detail = se.message
                 RenameOutcome.Failed(
@@ -873,39 +931,69 @@ class MediaRepositoryImpl @Inject constructor(
 
             val (directDeleted, remaining) = deleteDirectOrCollectRemaining(deleteCandidates)
             if (remaining.isEmpty()) {
+                clearPendingSystemConfirmation()
                 refreshMedia()
                 return@withContext DeleteRequestOutcome.Completed(directDeleted)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                clearPendingSystemConfirmation()
                 val pi = MediaStore.createDeleteRequest(
                     context.contentResolver,
                     remaining.map { it.uri }
                 )
                 DeleteRequestOutcome.RequiresConfirmation(pi.intentSender)
             } else {
-                var deletedCount = directDeleted
-                var lastDeleteError: Throwable? = null
-                remaining.forEach { item ->
-                    try {
-                        val rows = context.contentResolver.delete(item.uri, null, null)
-                        if (rows > 0) deletedCount++
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        lastDeleteError = t
-                        AppLogger.w("MediaRepo", "Fallback media delete failed", t)
-                    }
-                }
-                refreshMedia()
-                if (deletedCount > 0) DeleteRequestOutcome.Completed(deletedCount)
-                else DeleteRequestOutcome.Failed(
-                    lastDeleteError?.let {
-                        UiText.StringResource(R.string.repo_delete_failed_type, it.javaClass.simpleName)
-                    } ?: UiText.StringResource(R.string.repo_delete_failed)
-                )
+                processApi29UriDeletes(remaining.map { it.uri }, directDeleted)
             }
         }
+
+    override suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome =
+        withContext(ioDispatcher) {
+            val renameReq = pendingRenameRequest
+            if (renameReq != null) {
+                pendingRenameRequest = null
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, renameReq.second)
+                }
+                return@withContext try {
+                    val updated = context.contentResolver.update(renameReq.first, values, null, null)
+                    if (updated > 0) {
+                        refreshMedia()
+                        DeleteRequestOutcome.Completed(updated)
+                    } else {
+                        DeleteRequestOutcome.Failed(UiText.StringResource(R.string.repo_rename_rejected))
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (se: SecurityException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && se is RecoverableSecurityException) {
+                        pendingRenameRequest = renameReq
+                        DeleteRequestOutcome.RequiresConfirmation(se.userAction.actionIntent.intentSender)
+                    } else {
+                        val detail = se.message
+                        DeleteRequestOutcome.Failed(
+                            if (detail != null) UiText.DynamicString(detail)
+                            else UiText.StringResource(R.string.repo_rename_permission)
+                        )
+                    }
+                }
+            }
+
+            val queuedUris = pendingApi29DeleteUris
+            if (queuedUris.isNotEmpty()) {
+                pendingApi29DeleteUris = emptyList()
+                return@withContext processApi29UriDeletes(queuedUris)
+            }
+
+            refreshMedia()
+            DeleteRequestOutcome.Completed(0)
+        }
+
+    override fun clearPendingSystemConfirmation() {
+        pendingApi29DeleteUris = emptyList()
+        pendingRenameRequest = null
+    }
 
     override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> =
         withContext(ioDispatcher) {

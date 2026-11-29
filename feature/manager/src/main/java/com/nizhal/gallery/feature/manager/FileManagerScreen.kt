@@ -136,9 +136,7 @@ fun FileManagerScreen(
     val intentSenderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.onSystemConfirmCompleted()
-        }
+        viewModel.onSystemConfirmResult(result.resultCode == Activity.RESULT_OK)
     }
 
     val safTreeLauncher = rememberLauncherForActivityResult(

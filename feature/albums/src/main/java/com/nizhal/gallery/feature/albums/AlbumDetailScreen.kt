@@ -92,7 +92,9 @@ fun AlbumDetailScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             selectedIds = emptySet()
-            viewModel.refresh()
+            viewModel.onSystemConfirmResult(true)
+        } else {
+            viewModel.onSystemConfirmResult(false)
         }
     }
 

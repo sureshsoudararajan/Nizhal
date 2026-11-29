@@ -80,6 +80,9 @@ interface MediaRepository {
     suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri>
     suspend fun createShareableUri(item: MediaItem, stripGps: Boolean = false): Result<Uri>
     suspend fun computeFileHashes(uri: Uri): FileHashInfo?
+    suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome =
+        DeleteRequestOutcome.Completed(0)
+    fun clearPendingSystemConfirmation() {}
 }
 
 sealed interface DeleteRequestOutcome {
