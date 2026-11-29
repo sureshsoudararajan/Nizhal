@@ -369,4 +369,14 @@
     <string name="state_not_selected">தேர்ந்தெடுக்கப்படவில்லை</string>
     <string name="state_expanded">விரிவாக்கப்பட்டது</string>
     <string name="state_collapsed">சுருக்கப்பட்டது</string>
+
+    <!-- Blurry & Screenshot Cleanup Utilities -->
+    <string name="scan_blurry_images">மங்கலானதைக் கண்டறி</string>
+    <string name="utility_blurry_images_title">மங்கலான படங்கள்</string>
+    <string name="no_blurry_images_found">மங்கலான படங்கள் ஏதும் கண்டறியப்படவில்லை</string>
+    <string name="blurry_images_found_count">%d மங்கலான படம்(கள்) கண்டறியப்பட்டன</string>
+    <string name="utility_screenshots_title">திரைப்பிடிப்பு மேலாளர்</string>
+    <string name="delete_all_screenshots">அனைத்தையும் நீக்கு</string>
+    <string name="blur_score_label">கூர்மை மதிப்பீடு: %.1f</string>
+    <string name="cd_scan_blurry">மங்கலான படங்களைக் கண்டறி</string>
 </resources>

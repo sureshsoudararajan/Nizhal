@@ -378,4 +378,14 @@
     <string name="state_not_selected">Not selected</string>
     <string name="state_expanded">Expanded</string>
     <string name="state_collapsed">Collapsed</string>
+
+    <!-- Blurry & Screenshot Cleanup Utilities -->
+    <string name="scan_blurry_images">Detect Blurry</string>
+    <string name="utility_blurry_images_title">Blurry Images</string>
+    <string name="no_blurry_images_found">No blurry images detected</string>
+    <string name="blurry_images_found_count">Found %d blurry image(s)</string>
+    <string name="utility_screenshots_title">Screenshots Manager</string>
+    <string name="delete_all_screenshots">Clean All</string>
+    <string name="blur_score_label">Sharpness score: %.1f</string>
+    <string name="cd_scan_blurry">Detect blurry images</string>
 </resources>

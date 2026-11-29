@@ -166,4 +166,77 @@ class MediaUtilitiesTest {
         assertEquals("MD5", hashSample.verifyMatch(hashSample.md5))
         assertEquals(null, hashSample.verifyMatch("0000deadbeef"))
     }
+
+    @Test
+    fun `blurry detector separates uniform low-frequency image from sharp high-contrast image`() = runTest {
+        val blurryBmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        for (y in 0 until 64) {
+            for (x in 0 until 64) {
+                val v = 120 + ((x + y) / 16)
+                blurryBmp.setPixel(x, y, android.graphics.Color.rgb(v, v, v))
+            }
+        }
+        val blurryFile = File(context.cacheDir, "blurry_sample.png").apply {
+            outputStream().use { blurryBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        blurryBmp.recycle()
+
+        val sharpBmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        for (y in 0 until 64) {
+            for (x in 0 until 64) {
+                val c = if ((x + y) % 2 == 0) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                sharpBmp.setPixel(x, y, c)
+            }
+        }
+        val sharpFile = File(context.cacheDir, "sharp_sample.png").apply {
+            outputStream().use { sharpBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        sharpBmp.recycle()
+
+        val base = MediaItem(
+            id = 1L,
+            uri = Uri.fromFile(blurryFile),
+            name = "blurry.png",
+            path = blurryFile.absolutePath,
+            mimeType = "image/png",
+            dateAdded = 100L,
+            dateModified = 100L,
+            dateTaken = 100L,
+            size = blurryFile.length(),
+            width = 64,
+            height = 64
+        )
+        val sharpItem = base.copy(id = 2L, uri = Uri.fromFile(sharpFile), name = "sharp.png", path = sharpFile.absolutePath, size = sharpFile.length())
+        val videoItem = base.copy(id = 3L, name = "clip.mp4", mimeType = "video/mp4")
+
+        val blurryResults = utilities.findBlurryImages(listOf(base, sharpItem, videoItem), varianceThreshold = 45.0)
+        assertEquals(listOf(base.id), blurryResults.map { it.item.id })
+        assertTrue(blurryResults.single().sharpnessVariance < 45.0)
+    }
+
+    @Test
+    fun `screenshot manager filters screenshots across bucket relativePath and filename`() {
+        val base = MediaItem(
+            id = 1L,
+            uri = Uri.parse("content://media/1"),
+            name = "IMG_001.jpg",
+            path = "/sdcard/DCIM/Camera/IMG_001.jpg",
+            relativePath = "DCIM/Camera/",
+            mimeType = "image/jpeg",
+            dateAdded = 100L,
+            dateModified = 100L,
+            dateTaken = 100L,
+            size = 1024L,
+            width = 1000,
+            height = 1000,
+            bucketName = "Camera"
+        )
+        val ssBucket = base.copy(id = 2L, name = "capture.png", mimeType = "image/png", bucketName = "Screenshots", dateTaken = 200L)
+        val ssRel = base.copy(id = 3L, name = "img.png", mimeType = "image/png", relativePath = "Pictures/Screenshots/", dateTaken = 300L)
+        val ssName = base.copy(id = 4L, name = "Screenshot_20261129.png", mimeType = "image/png", dateTaken = 250L)
+        val ssVideo = base.copy(id = 5L, name = "Screenshot_record.mp4", mimeType = "video/mp4", bucketName = "Screenshots", dateTaken = 400L)
+
+        val found = utilities.findScreenshots(listOf(base, ssBucket, ssRel, ssName, ssVideo))
+        assertEquals(listOf(3L, 4L, 2L), found.map { it.id })
+    }
 }

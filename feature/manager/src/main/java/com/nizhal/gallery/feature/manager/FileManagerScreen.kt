@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
@@ -428,6 +429,7 @@ fun FileManagerScreen(
                     uiState = uiState,
                     onScan = viewModel::scanAllUtilities,
                     onScanBroken = viewModel::scanBrokenMedia,
+                    onScanBlurry = viewModel::scanBlurryImages,
                     onCompress = { showConvertDialog = true },
                     onExportPdf = { showPdfDialog = true },
                     onExtractFrames = viewModel::extractVideoFramesSelected,
@@ -693,6 +695,7 @@ private fun UtilitiesTabContent(
     uiState: FileManagerUiState,
     onScan: () -> Unit,
     onScanBroken: () -> Unit,
+    onScanBlurry: () -> Unit,
     onCompress: () -> Unit,
     onExportPdf: () -> Unit,
     onExtractFrames: () -> Unit,
@@ -877,6 +880,14 @@ private fun UtilitiesTabContent(
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.scan_broken_media))
                         }
+                        FilledTonalButton(
+                            onClick = onScanBlurry,
+                            enabled = !uiState.isScanningUtilities
+                        ) {
+                            Icon(Icons.Filled.BlurOn, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.scan_blurry_images))
+                        }
                     }
 
                     Row(
@@ -1015,6 +1026,98 @@ private fun UtilitiesTabContent(
                     ) {
                         Text(item.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(item.size.formatFileSize(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
+        if (uiState.blurryImages.isNotEmpty()) {
+            item {
+                Text(
+                    text = "${stringResource(R.string.utility_blurry_images_title)} (${uiState.blurryImages.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            items(uiState.blurryImages.take(20), key = { "blurry_${it.item.id}" }) { result ->
+                val item = result.item
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenMedia(item.id) }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${item.size.formatFileSize()} • ${stringResource(R.string.blur_score_label, result.sharpnessVariance)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onDeleteItems(listOf(item), true) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.screenshots.isNotEmpty()) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.utility_screenshots_title)} (${uiState.screenshots.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onDeleteItems(uiState.screenshots, true) }) {
+                        Text(stringResource(R.string.delete_all_screenshots), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            items(uiState.screenshots.take(20), key = { "screenshot_${it.id}" }) { item ->
+                Card(
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenMedia(item.id) }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                item.size.formatFileSize(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onDeleteItems(listOf(item), true) }) {
+                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }

@@ -46,6 +46,11 @@ data class DuplicateGroup(
     val matchKind: DuplicateMatchKind = DuplicateMatchKind.EXACT_SHA256
 )
 
+data class BlurryImageResult(
+    val item: MediaItem,
+    val sharpnessVariance: Double
+)
+
 data class StorageStats(
     val totalDeviceBytes: Long,
     val freeDeviceBytes: Long,

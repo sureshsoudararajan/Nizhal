@@ -14,6 +14,7 @@ import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.media.model.Album
+import com.nizhal.gallery.core.media.model.BlurryImageResult
 import com.nizhal.gallery.core.media.model.DuplicateGroup
 import com.nizhal.gallery.core.media.model.ExportImageFormat
 import com.nizhal.gallery.core.media.model.FileHashInfo
@@ -80,6 +81,8 @@ data class FileManagerUiState(
     val largeFiles: List<MediaItem> = emptyList(),
     val emptyAlbums: List<Album> = emptyList(),
     val brokenFiles: List<MediaItem> = emptyList(),
+    val blurryImages: List<BlurryImageResult> = emptyList(),
+    val screenshots: List<MediaItem> = emptyList(),
     val hashInspectName: String? = null,
     val activeFileHashes: FileHashInfo? = null,
     val isComputingHashes: Boolean = false,
@@ -116,6 +119,8 @@ class FileManagerViewModel @Inject constructor(
     private val largeFiles = MutableStateFlow<List<MediaItem>>(emptyList())
     private val emptyAlbums = MutableStateFlow<List<Album>>(emptyList())
     private val brokenFiles = MutableStateFlow<List<MediaItem>>(emptyList())
+    private val blurryImages = MutableStateFlow<List<BlurryImageResult>>(emptyList())
+    private val screenshots = MutableStateFlow<List<MediaItem>>(emptyList())
     private val hashInspectName = MutableStateFlow<String?>(null)
     private val activeFileHashes = MutableStateFlow<FileHashInfo?>(null)
     private val isComputingHashes = MutableStateFlow(false)
@@ -145,8 +150,8 @@ class FileManagerViewModel @Inject constructor(
         combine(safTreeUri, safEntries, exactDuplicates, similarImages, largeFiles) { safUri, saf, dup, sim, large ->
             listOf(safUri, saf, dup, sim, large)
         },
-        combine(emptyAlbums, brokenFiles, isScanningUtilities, isBusy) { emptyAlb, broken, scanning, busy ->
-            listOf(emptyAlb, broken, scanning, busy)
+        combine(emptyAlbums, brokenFiles, blurryImages, screenshots, isScanningUtilities, isBusy) { vals ->
+            vals.toList()
         },
         combine(hashInspectName, activeFileHashes, isComputingHashes, hashError) { hName, hashes, hBusy, hErr ->
             listOf(hName, hashes, hBusy, hErr)
@@ -182,8 +187,12 @@ class FileManagerViewModel @Inject constructor(
         val emptyAlb = flags[0] as List<Album>
         @Suppress("UNCHECKED_CAST")
         val broken = flags[1] as List<MediaItem>
-        val scanning = flags[2] as Boolean
-        val busy = flags[3] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val blurry = flags[2] as List<BlurryImageResult>
+        @Suppress("UNCHECKED_CAST")
+        val screenshotList = flags[3] as List<MediaItem>
+        val scanning = flags[4] as Boolean
+        val busy = flags[5] as Boolean
 
         val hName = hashMeta[0] as String?
         val hashes = hashMeta[1] as FileHashInfo?
@@ -232,6 +241,8 @@ class FileManagerViewModel @Inject constructor(
             largeFiles = large,
             emptyAlbums = emptyAlb,
             brokenFiles = broken,
+            blurryImages = blurry,
+            screenshots = screenshotList,
             hashInspectName = hName,
             activeFileHashes = hashes,
             isComputingHashes = hBusy,
@@ -251,6 +262,7 @@ class FileManagerViewModel @Inject constructor(
                 storageStats.value = utilitiesManager.computeStorageStats(items)
                 largeFiles.value = utilitiesManager.findLargeFiles(items)
                 brokenFiles.value = utilitiesManager.findZeroByteOrBrokenMedia(items)
+                screenshots.value = utilitiesManager.findScreenshots(items)
             }
         }
     }
@@ -581,9 +593,11 @@ class FileManagerViewModel @Inject constructor(
             storageStats.value = utilitiesManager.computeStorageStats(items)
             largeFiles.value = utilitiesManager.findLargeFiles(items)
             brokenFiles.value = utilitiesManager.findZeroByteOrBrokenMedia(items)
+            screenshots.value = utilitiesManager.findScreenshots(items)
             emptyAlbums.value = utilitiesManager.findEmptyAlbums(albums)
             exactDuplicates.value = utilitiesManager.findExactDuplicates(items)
             similarImages.value = utilitiesManager.findSimilarImages(items)
+            blurryImages.value = utilitiesManager.findBlurryImages(items)
             statsSummary.value = utilitiesManager.computeStatisticsSummary(items, albums)
             isScanningUtilities.value = false
             _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.local_scan_completed_msg)))
@@ -663,6 +677,21 @@ class FileManagerViewModel @Inject constructor(
                 UiText.StringResource(UiR.string.no_broken_media_found)
             } else {
                 UiText.StringResource(UiR.string.broken_media_found_count, found.size)
+            }
+            _events.emit(ManagerEvent.ShowMessage(msg))
+        }
+    }
+
+    fun scanBlurryImages() {
+        viewModelScope.launch {
+            isScanningUtilities.value = true
+            val found = utilitiesManager.findBlurryImages(uiState.value.allItems)
+            blurryImages.value = found
+            isScanningUtilities.value = false
+            val msg = if (found.isEmpty()) {
+                UiText.StringResource(UiR.string.no_blurry_images_found)
+            } else {
+                UiText.StringResource(UiR.string.blurry_images_found_count, found.size)
             }
             _events.emit(ManagerEvent.ShowMessage(msg))
         }

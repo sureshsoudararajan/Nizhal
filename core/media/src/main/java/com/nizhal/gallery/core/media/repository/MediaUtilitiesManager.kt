@@ -20,6 +20,7 @@ import com.nizhal.gallery.core.common.suspendRunCatching
 import com.nizhal.gallery.core.database.dao.FavoriteDao
 import com.nizhal.gallery.core.database.dao.HiddenMediaDao
 import com.nizhal.gallery.core.media.model.Album
+import com.nizhal.gallery.core.media.model.BlurryImageResult
 import com.nizhal.gallery.core.media.model.DuplicateGroup
 import com.nizhal.gallery.core.media.model.DuplicateMatchKind
 import com.nizhal.gallery.core.media.model.ExportImageFormat
@@ -123,6 +124,77 @@ class MediaUtilitiesManager @Inject constructor(
         return items.filter { it.size <= 0L || (it.isImage && (it.width <= 0 || it.height <= 0)) }
     }
 
+    /**
+     * Identifies screenshots using bucket, relative path, file path, and naming heuristics.
+     */
+    fun findScreenshots(items: List<MediaItem>): List<MediaItem> {
+        return items.filter { item ->
+            if (!item.isImage) return@filter false
+            val bucket = item.bucketName.lowercase()
+            val rel = item.relativePath.lowercase()
+            val path = item.path.lowercase()
+            val name = item.name.lowercase()
+            bucket.contains("screenshot") ||
+                rel.contains("screenshot") ||
+                path.contains("/screenshots/") ||
+                name.startsWith("screenshot")
+        }.sortedByDescending { it.effectiveTimestampMillis }
+    }
+
+    /**
+     * Detects potentially blurry images by computing the discrete Laplacian variance of luminance
+     * on downscaled copies (low variance indicates lack of sharp high-frequency edges).
+     */
+    suspend fun findBlurryImages(
+        items: List<MediaItem>,
+        varianceThreshold: Double = 45.0,
+        maxCandidates: Int = 500
+    ): List<BlurryImageResult> = withContext(ioDispatcher) {
+        val candidates = items.filter { it.isImage && it.size > 0L }.take(maxCandidates)
+        val results = mutableListOf<BlurryImageResult>()
+        for (item in candidates) {
+            val bmp = runCatching { decodeSampledBitmap(item.uri, maxDim = 160) }.getOrNull() ?: continue
+            try {
+                val variance = computeLaplacianVariance(bmp)
+                if (variance < varianceThreshold) {
+                    results.add(BlurryImageResult(item = item, sharpnessVariance = variance))
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
+        results.sortedBy { it.sharpnessVariance }
+    }
+
+    internal fun computeLaplacianVariance(bitmap: Bitmap): Double {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3) return 0.0
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val lum = DoubleArray(w * h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            lum[i] = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+        }
+        var sum = 0.0
+        var sumSq = 0.0
+        var count = 0
+        for (y in 1 until (h - 1)) {
+            val rowOffset = y * w
+            for (x in 1 until (w - 1)) {
+                val idx = rowOffset + x
+                val lap = lum[idx - w] + lum[idx + w] + lum[idx - 1] + lum[idx + 1] - 4.0 * lum[idx]
+                sum += lap
+                sumSq += lap * lap
+                count++
+            }
+        }
+        if (count == 0) return 0.0
+        val mean = sum / count
+        return (sumSq / count - mean * mean).coerceAtLeast(0.0)
+    }
+
     suspend fun computeFileHashes(uri: Uri): FileHashInfo? = mediaRepository.computeFileHashes(uri)
 
     suspend fun batchStripGpsMetadata(items: List<MediaItem>): Int = withContext(ioDispatcher) {
@@ -133,12 +205,18 @@ class MediaUtilitiesManager @Inject constructor(
         count
     }
 
-    suspend fun createPhotoCollage(items: List<MediaItem>, targetColumns: Int = 2): Result<Uri> =
+    suspend fun createPhotoCollage(items: List<MediaItem>, targetColumns: Int = 0): Result<Uri> =
         withContext(ioDispatcher) {
             suspendRunCatching {
                 val images = items.filter { it.isImage }.take(9)
                 require(images.size >= 2) { "Select 2 to 9 images for collage" }
-                val cols = if (images.size <= 4) 2 else 3
+                val cols = if (targetColumns > 0) {
+                    targetColumns.coerceIn(1, images.size)
+                } else if (images.size <= 4) {
+                    2
+                } else {
+                    3
+                }
                 val rows = (images.size + cols - 1) / cols
                 val cellSize = 600
                 val gap = 16
