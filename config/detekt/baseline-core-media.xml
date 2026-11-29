@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:MediaRepositoryImpl.kt:MediaRepositoryImpl$w != null &amp;&amp; h != null &amp;&amp; w > 0 &amp;&amp; h > 0</ID>
+    <ID>ComplexCondition:MediaUtilitiesManager.kt:MediaUtilitiesManager$targetWidth != null &amp;&amp; targetHeight != null &amp;&amp; targetWidth > 0 &amp;&amp; targetHeight > 0</ID>
+    <ID>EmptyFunctionBlock:MediaPagingBenchmarkTest.kt:MediaPagingBenchmarkTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:MediaRepositoryApi29ScopedStorageTest.kt:MediaRepositoryApi29ScopedStorageTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:MediaRepositoryImplTest.kt:MediaRepositoryImplTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:MediaUtilitiesTest.kt:MediaUtilitiesTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:RecoveryExclusionMediaTest.kt:RecoveryExclusionMediaTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:TrashStorageAndPurgeTest.kt:TrashStorageAndPurgeTest.&lt;no name provided>${}</ID>
+    <ID>LargeClass:MediaRepositoryImpl.kt:MediaRepositoryImpl : MediaRepository</ID>
+  </CurrentIssues>
+</SmellBaseline>

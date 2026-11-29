@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:MediaThumbnail.kt:showOverlayInfo &amp;&amp; (isFavorite || isPinned) &amp;&amp; !inSelectionMode</ID>
+    <ID>ComplexCondition:NizhalDialogs.kt:md5 == null &amp;&amp; sha1 == null &amp;&amp; sha256 == null &amp;&amp; sha512 == null</ID>
+    <ID>MatchingDeclarationName:SecureWindowEffect.kt:SecureWindowRegistry</ID>
+    <ID>MatchingDeclarationName:Theme.kt:NizhalExtendedColors</ID>
+  </CurrentIssues>
+</SmellBaseline>

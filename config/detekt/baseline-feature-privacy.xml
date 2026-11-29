@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:PrivacyScreens.kt:!currentItem.isVideo || isCurrentDecrypting || (!canStreamCurrent &amp;&amp; currentDecryptedFile == null)</ID>
+    <ID>ComplexCondition:PrivacyScreens.kt:(pin1.isNotEmpty() &amp;&amp; !exactLenOk) || (pin2.isNotEmpty() &amp;&amp; !matchOk)</ID>
+    <ID>EmptyFunctionBlock:PrivacyViewModelTest.kt:PrivacyViewModelTest.&lt;no name provided>${}</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:AppLockManager.kt:AppLockManager$normQ1.contains(cleanA1) || normQ2.contains(cleanA1) || normQ1.contains(cleanA2) || normQ2.contains(cleanA2)</ID>
+    <ID>ComplexCondition:SecureLockStore.kt:SecureLockStore$v != null &amp;&amp; (v is String || v is Int || v is Long || v is Boolean || v is Float)</ID>
+    <ID>EmptyFunctionBlock:AutoLockAndUpgradeSafetyTest.kt:AutoLockAndUpgradeSafetyTest.&lt;no name provided>${}</ID>
+    <ID>EmptyFunctionBlock:VaultCancellationTest.kt:VaultCancellationTest.&lt;no name provided>${}</ID>
+    <ID>LargeClass:VaultManager.kt:VaultManager</ID>
+  </CurrentIssues>
+</SmellBaseline>

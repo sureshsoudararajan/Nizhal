@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:PhotoEditorScreen.kt:h != null &amp;&amp; h > 0 &amp;&amp; (w == null || w &lt;= 0)</ID>
+    <ID>ComplexCondition:PhotoEditorScreen.kt:w != null &amp;&amp; w > 0 &amp;&amp; (h == null || h &lt;= 0)</ID>
+    <ID>EmptyFunctionBlock:EditorViewModelTest.kt:EditorViewModelTest.&lt;no name provided>${}</ID>
+    <ID>LargeClass:EditorViewModel.kt:EditorViewModel : ViewModel</ID>
+  </CurrentIssues>
+</SmellBaseline>

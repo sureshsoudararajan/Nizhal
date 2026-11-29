@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="src/main/java/com/nizhal/gallery/core/media/model/Album.kt">
+        <error line="20" column="34" source="standard:trailing-comma-on-declaration-site" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/model/MediaDetails.kt">
+        <error line="33" column="40" source="standard:trailing-comma-on-declaration-site" />
+        <error line="50" column="5" source="standard:class-signature" />
+        <error line="51" column="5" source="standard:class-signature" />
+        <error line="51" column="34" source="standard:class-signature" />
+        <error line="62" column="28" source="standard:trailing-comma-on-declaration-site" />
+        <error line="73" column="32" source="standard:trailing-comma-on-declaration-site" />
+        <error line="77" column="5" source="standard:class-signature" />
+        <error line="78" column="5" source="standard:class-signature" />
+        <error line="79" column="5" source="standard:class-signature" />
+        <error line="80" column="5" source="standard:class-signature" />
+        <error line="80" column="23" source="standard:trailing-comma-on-declaration-site" />
+        <error line="80" column="24" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/model/MediaFilter.kt">
+        <error line="10" column="20" source="standard:trailing-comma-on-declaration-site" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/model/MediaGroup.kt">
+        <error line="4" column="5" source="standard:class-signature" />
+        <error line="5" column="5" source="standard:class-signature" />
+        <error line="6" column="5" source="standard:class-signature" />
+        <error line="6" column="31" source="standard:trailing-comma-on-declaration-site" />
+        <error line="6" column="32" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/model/MediaItem.kt">
+        <error line="25" column="35" source="standard:trailing-comma-on-declaration-site" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/repository/MediaPagingSource.kt">
+        <error line="13" column="5" source="standard:class-signature" />
+        <error line="14" column="5" source="standard:class-signature" />
+        <error line="14" column="25" source="standard:class-signature" />
+        <error line="18" column="5" source="standard:class-signature" />
+        <error line="18" column="80" source="standard:class-signature" />
+        <error line="19" column="5" source="standard:class-signature" />
+        <error line="46" column="5" source="standard:class-signature" />
+        <error line="46" column="39" source="standard:class-signature" />
+        <error line="73" column="5" source="standard:class-signature" />
+        <error line="74" column="5" source="standard:class-signature" />
+        <error line="75" column="5" source="standard:class-signature" />
+        <error line="75" column="26" source="standard:class-signature" />
+        <error line="134" column="141" source="standard:max-line-length" />
+        <error line="135" column="141" source="standard:max-line-length" />
+        <error line="148" column="5" source="standard:function-signature" />
+        <error line="149" column="5" source="standard:function-signature" />
+        <error line="150" column="5" source="standard:function-signature" />
+        <error line="150" column="16" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/repository/MediaRepository.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="40" column="37" source="standard:function-signature" />
+        <error line="100" column="9" source="standard:function-signature" />
+        <error line="101" column="9" source="standard:function-signature" />
+        <error line="101" column="39" source="standard:function-signature" />
+        <error line="133" column="9" source="standard:function-signature" />
+        <error line="134" column="9" source="standard:function-signature" />
+        <error line="134" column="36" source="standard:function-signature" />
+        <error line="146" column="76" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/repository/MediaRepositoryImpl.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="107" column="55" source="standard:trailing-comma-on-declaration-site" />
+        <error line="198" column="20" source="standard:multiline-if-else" />
+        <error line="257" column="16" source="standard:multiline-if-else" />
+        <error line="351" column="49" source="standard:trailing-comma-on-call-site" />
+        <error line="407" column="9" source="standard:function-signature" />
+        <error line="408" column="9" source="standard:function-signature" />
+        <error line="409" column="9" source="standard:function-signature" />
+        <error line="409" column="31" source="standard:function-signature" />
+        <error line="687" column="9" source="standard:function-signature" />
+        <error line="688" column="9" source="standard:function-signature" />
+        <error line="689" column="9" source="standard:function-signature" />
+        <error line="689" column="31" source="standard:function-signature" />
+        <error line="713" column="46" source="standard:wrapping" />
+        <error line="746" column="9" source="standard:function-signature" />
+        <error line="747" column="9" source="standard:function-signature" />
+        <error line="748" column="9" source="standard:function-signature" />
+        <error line="748" column="31" source="standard:function-signature" />
+        <error line="774" column="30" source="standard:multiline-if-else" />
+        <error line="775" column="18" source="standard:multiline-if-else" />
+        <error line="993" column="9" source="standard:function-signature" />
+        <error line="994" column="9" source="standard:function-signature" />
+        <error line="995" column="9" source="standard:function-signature" />
+        <error line="995" column="26" source="standard:function-signature" />
+        <error line="996" column="22" source="standard:function-signature" />
+        <error line="1006" column="28" source="standard:multiline-if-else" />
+        <error line="1010" column="28" source="standard:multiline-if-else" />
+        <error line="1059" column="24" source="standard:multiline-if-else" />
+        <error line="1083" column="9" source="standard:function-signature" />
+        <error line="1084" column="9" source="standard:function-signature" />
+        <error line="1084" column="37" source="standard:function-signature" />
+        <error line="1117" column="9" source="standard:function-signature" />
+        <error line="1118" column="9" source="standard:function-signature" />
+        <error line="1118" column="37" source="standard:function-signature" />
+        <error line="1124" column="37" source="standard:multiline-if-else" />
+        <error line="1125" column="22" source="standard:multiline-if-else" />
+        <error line="1208" column="41" source="standard:multiline-if-else" />
+        <error line="1209" column="26" source="standard:multiline-if-else" />
+        <error line="1218" column="37" source="standard:multiline-if-else" />
+        <error line="1219" column="22" source="standard:multiline-if-else" />
+        <error line="1225" column="9" source="standard:function-signature" />
+        <error line="1226" column="9" source="standard:function-signature" />
+        <error line="1226" column="29" source="standard:function-signature" />
+        <error line="1318" column="85" source="standard:function-signature" />
+        <error line="1343" column="49" source="standard:multiline-if-else" />
+        <error line="1344" column="34" source="standard:multiline-if-else" />
+        <error line="1365" column="93" source="standard:function-signature" />
+        <error line="1381" column="32" source="standard:multiline-if-else" />
+        <error line="1385" column="32" source="standard:multiline-if-else" />
+        <error line="1428" column="9" source="standard:function-signature" />
+        <error line="1429" column="9" source="standard:function-signature" />
+        <error line="1429" column="24" source="standard:function-signature" />
+        <error line="1463" column="20" source="standard:multiline-if-else" />
+        <error line="1508" column="9" source="standard:function-signature" />
+        <error line="1509" column="9" source="standard:function-signature" />
+        <error line="1510" column="9" source="standard:function-signature" />
+        <error line="1511" column="9" source="standard:function-signature" />
+        <error line="1511" column="30" source="standard:function-signature" />
+        <error line="1598" column="39" source="standard:string-template" />
+        <error line="1684" column="16" source="standard:multiline-if-else" />
+        <error line="1698" column="100" source="standard:string-template" />
+        <error line="1705" column="32" source="standard:multiline-if-else" />
+        <error line="1710" column="31" source="standard:string-template" />
+        <error line="1823" column="13" source="standard:function-signature" />
+        <error line="1824" column="13" source="standard:function-signature" />
+        <error line="1825" column="13" source="standard:function-signature" />
+        <error line="1825" column="25" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/repository/MediaUtilitiesManager.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="46" column="47" source="standard:trailing-comma-on-declaration-site" />
+        <error line="77" column="111" source="standard:function-signature" />
+        <error line="208" column="98" source="standard:function-signature" />
+        <error line="275" column="112" source="standard:function-signature" />
+        <error line="319" column="97" source="standard:function-signature" />
+        <error line="341" column="94" source="standard:function-signature" />
+        <error line="399" column="9" source="standard:function-signature" />
+        <error line="400" column="9" source="standard:function-signature" />
+        <error line="401" column="9" source="standard:function-signature" />
+        <error line="402" column="9" source="standard:function-signature" />
+        <error line="402" column="21" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/core/media/repository/TrashPurgeWorker.kt">
+        <error line="22" column="5" source="standard:class-signature" />
+        <error line="23" column="5" source="standard:class-signature" />
+        <error line="23" column="35" source="standard:class-signature" />
+    </file>
+    <file name="src/test/java/com/nizhal/gallery/core/media/MediaPagingBenchmarkTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="60" column="9" source="standard:class-signature" />
+        <error line="60" column="36" source="standard:class-signature" />
+        <error line="309" column="20" source="standard:argument-list-wrapping" />
+        <error line="309" column="78" source="standard:argument-list-wrapping" />
+        <error line="309" column="104" source="standard:argument-list-wrapping" />
+        <error line="309" column="121" source="standard:argument-list-wrapping" />
+        <error line="309" column="141" source="standard:max-line-length" />
+        <error line="309" column="145" source="standard:argument-list-wrapping" />
+        <error line="309" column="156" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/test/java/com/nizhal/gallery/core/media/MediaRepositoryApi29ScopedStorageTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="60" column="9" source="standard:class-signature" />
+        <error line="61" column="9" source="standard:class-signature" />
+        <error line="61" column="37" source="standard:class-signature" />
+        <error line="108" column="13" source="standard:function-signature" />
+        <error line="109" column="13" source="standard:function-signature" />
+        <error line="110" column="13" source="standard:function-signature" />
+        <error line="111" column="13" source="standard:function-signature" />
+        <error line="111" column="46" source="standard:function-signature" />
+    </file>
+    <file name="src/test/java/com/nizhal/gallery/core/media/MediaRepositoryImplTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="38" column="1" source="standard:no-unused-imports" />
+        <error line="63" column="9" source="standard:class-signature" />
+        <error line="64" column="9" source="standard:class-signature" />
+        <error line="64" column="43" source="standard:class-signature" />
+        <error line="181" column="73" source="standard:statement-wrapping" />
+        <error line="181" column="137" source="standard:statement-wrapping" />
+        <error line="182" column="66" source="standard:statement-wrapping" />
+        <error line="182" column="126" source="standard:statement-wrapping" />
+        <error line="188" column="74" source="standard:statement-wrapping" />
+        <error line="188" column="136" source="standard:statement-wrapping" />
+        <error line="189" column="66" source="standard:statement-wrapping" />
+        <error line="189" column="126" source="standard:statement-wrapping" />
+        <error line="194" column="45" source="standard:parameter-list-wrapping" />
+        <error line="194" column="70" source="standard:parameter-list-wrapping" />
+        <error line="194" column="74" source="standard:statement-wrapping" />
+        <error line="194" column="141" source="standard:max-line-length" />
+        <error line="194" column="142" source="standard:statement-wrapping" />
+        <error line="195" column="66" source="standard:statement-wrapping" />
+        <error line="195" column="132" source="standard:statement-wrapping" />
+        <error line="215" column="62" source="standard:statement-wrapping" />
+        <error line="215" column="124" source="standard:statement-wrapping" />
+        <error line="221" column="77" source="standard:statement-wrapping" />
+        <error line="221" column="132" source="standard:statement-wrapping" />
+        <error line="222" column="48" source="standard:parameter-list-wrapping" />
+        <error line="222" column="83" source="standard:parameter-list-wrapping" />
+        <error line="222" column="87" source="standard:statement-wrapping" />
+        <error line="222" column="111" source="standard:binary-expression-wrapping" />
+        <error line="222" column="136" source="standard:binary-expression-wrapping" />
+        <error line="222" column="141" source="standard:max-line-length" />
+        <error line="222" column="143" source="standard:statement-wrapping" />
+        <error line="238" column="45" source="standard:parameter-list-wrapping" />
+        <error line="238" column="73" source="standard:parameter-list-wrapping" />
+        <error line="238" column="77" source="standard:statement-wrapping" />
+        <error line="238" column="98" source="standard:binary-expression-wrapping" />
+        <error line="238" column="141" source="standard:max-line-length" />
+        <error line="238" column="146" source="standard:statement-wrapping" />
+        <error line="239" column="67" source="standard:statement-wrapping" />
+        <error line="239" column="134" source="standard:statement-wrapping" />
+        <error line="247" column="51" source="standard:statement-wrapping" />
+        <error line="247" column="83" source="standard:statement-wrapping" />
+    </file>
+    <file name="src/test/java/com/nizhal/gallery/core/media/MediaUtilitiesTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="43" column="31" source="standard:parameter-list-wrapping" />
+        <error line="43" column="52" source="standard:parameter-list-wrapping" />
+        <error line="43" column="79" source="standard:parameter-list-wrapping" />
+        <error line="43" column="101" source="standard:parameter-list-wrapping" />
+        <error line="43" column="128" source="standard:function-signature" />
+        <error line="43" column="135" source="standard:argument-list-wrapping" />
+        <error line="43" column="141" source="standard:max-line-length" />
+        <error line="43" column="146" source="standard:argument-list-wrapping" />
+        <error line="45" column="38" source="standard:parameter-list-wrapping" />
+        <error line="45" column="55" source="standard:parameter-list-wrapping" />
+        <error line="45" column="82" source="standard:parameter-list-wrapping" />
+        <error line="45" column="104" source="standard:parameter-list-wrapping" />
+        <error line="45" column="131" source="standard:function-signature" />
+        <error line="45" column="138" source="standard:argument-list-wrapping" />
+        <error line="45" column="141" source="standard:max-line-length" />
+        <error line="45" column="149" source="standard:argument-list-wrapping" />
+        <error line="66" column="48" source="standard:parameter-list-wrapping" />
+        <error line="66" column="72" source="standard:parameter-list-wrapping" />
+        <error line="66" column="102" source="standard:parameter-list-wrapping" />
+        <error line="66" column="119" source="standard:parameter-list-wrapping" />
+        <error line="66" column="136" source="standard:function-signature" />
+        <error line="66" column="141" source="standard:max-line-length" />
+        <error line="66" column="151" source="standard:argument-list-wrapping" />
+        <error line="66" column="152" source="standard:argument-list-wrapping" />
+        <error line="69" column="70" source="standard:parameter-list-wrapping" />
+        <error line="69" column="94" source="standard:parameter-list-wrapping" />
+        <error line="69" column="114" source="standard:parameter-list-wrapping" />
+        <error line="69" column="140" source="standard:function-signature" />
+        <error line="69" column="141" source="standard:max-line-length" />
+        <error line="69" column="171" source="standard:argument-list-wrapping" />
+        <error line="69" column="172" source="standard:argument-list-wrapping" />
+        <error line="209" column="35" source="standard:argument-list-wrapping" />
+        <error line="209" column="44" source="standard:argument-list-wrapping" />
+        <error line="209" column="63" source="standard:argument-list-wrapping" />
+        <error line="209" column="72" source="standard:argument-list-wrapping" />
+        <error line="209" column="75" source="standard:argument-list-wrapping" />
+        <error line="209" column="95" source="standard:argument-list-wrapping" />
+        <error line="209" column="126" source="standard:argument-list-wrapping" />
+        <error line="209" column="141" source="standard:max-line-length" />
+        <error line="209" column="151" source="standard:argument-list-wrapping" />
+        <error line="237" column="33" source="standard:argument-list-wrapping" />
+        <error line="237" column="42" source="standard:argument-list-wrapping" />
+        <error line="237" column="74" source="standard:argument-list-wrapping" />
+        <error line="237" column="98" source="standard:argument-list-wrapping" />
+        <error line="237" column="126" source="standard:argument-list-wrapping" />
+        <error line="237" column="141" source="standard:max-line-length" />
+        <error line="237" column="142" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/test/java/com/nizhal/gallery/core/media/RecoveryExclusionMediaTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+    </file>
+    <file name="src/test/java/com/nizhal/gallery/core/media/TrashStorageAndPurgeTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="85" column="9" source="standard:function-signature" />
+        <error line="86" column="9" source="standard:function-signature" />
+        <error line="86" column="37" source="standard:function-signature" />
+    </file>
+</baseline>

@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:VideoPlayerView.kt:isActivePage &amp;&amp; !isInPipMode &amp;&amp; isPlaying &amp;&amp; controlsVisible &amp;&amp; !showSpeedMenu &amp;&amp; !showAudioMenu &amp;&amp; !showSubtitleMenu &amp;&amp; onAutoHideControls != null</ID>
+    <ID>UnusedParameter:VideoPlayerView.kt:mediaId: Long</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="build.gradle.kts">
+        <error line="57" column="1" source="standard:no-consecutive-blank-lines" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/feature/deviceinfo/DeviceInfoScreen.kt">
+        <error line="74" column="5" source="standard:function-signature" />
+        <error line="75" column="5" source="standard:function-signature" />
+        <error line="75" column="53" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/feature/deviceinfo/DeviceInfoViewModel.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="45" column="5" source="standard:class-signature" />
+        <error line="46" column="5" source="standard:class-signature" />
+        <error line="47" column="5" source="standard:class-signature" />
+        <error line="47" column="35" source="standard:class-signature" />
+        <error line="51" column="5" source="standard:class-signature" />
+        <error line="52" column="5" source="standard:class-signature" />
+        <error line="53" column="5" source="standard:class-signature" />
+        <error line="53" column="33" source="standard:class-signature" />
+        <error line="57" column="5" source="standard:class-signature" />
+        <error line="58" column="5" source="standard:class-signature" />
+        <error line="58" column="59" source="standard:class-signature" />
+        <error line="253" column="16" source="standard:multiline-if-else" />
+        <error line="256" column="16" source="standard:multiline-if-else" />
+        <error line="266" column="16" source="standard:multiline-if-else" />
+        <error line="270" column="16" source="standard:multiline-if-else" />
+        <error line="374" column="16" source="standard:multiline-if-else" />
+        <error line="459" column="16" source="standard:multiline-if-else" />
+        <error line="465" column="16" source="standard:multiline-if-else" />
+    </file>
+</baseline>

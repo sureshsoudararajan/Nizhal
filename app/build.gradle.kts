@@ -129,6 +129,25 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        lintConfig = rootProject.file("config/lint/lint.xml")
+        error += setOf(
+            "HardcodedDebugMode",
+            "SetJavaScriptEnabled",
+            "AllowBackup",
+            "ExportedContentProvider",
+            "ExportedService",
+            "ExportedActivity",
+            "ExportedReceiver",
+            "TrustAllX509TrustManager",
+            "BadHostnameVerifier",
+            "StringFormatInvalid",
+            "StringFormatCount"
+        )
+    }
 }
 
 dependencies {

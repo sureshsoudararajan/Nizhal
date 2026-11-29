@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="build.gradle.kts">
+        <error line="57" column="1" source="standard:no-consecutive-blank-lines" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/feature/about/AboutScreen.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="78" column="5" source="standard:function-signature" />
+        <error line="79" column="5" source="standard:function-signature" />
+        <error line="79" column="39" source="standard:function-signature" />
+        <error line="289" column="38" source="standard:argument-list-wrapping" />
+        <error line="289" column="62" source="standard:argument-list-wrapping" />
+        <error line="289" column="77" source="standard:argument-list-wrapping" />
+        <error line="289" column="101" source="standard:argument-list-wrapping" />
+        <error line="289" column="104" source="standard:argument-list-wrapping" />
+        <error line="289" column="139" source="standard:argument-list-wrapping" />
+        <error line="289" column="141" source="standard:max-line-length" />
+        <error line="401" column="5" source="standard:function-signature" />
+        <error line="402" column="5" source="standard:function-signature" />
+        <error line="403" column="5" source="standard:function-signature" />
+        <error line="404" column="5" source="standard:function-signature" />
+        <error line="404" column="24" source="standard:function-signature" />
+    </file>
+</baseline>

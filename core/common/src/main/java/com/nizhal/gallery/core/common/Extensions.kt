@@ -27,7 +27,7 @@ fun Long.formatDate(pattern: String = Constants.DATE_FORMAT_DEFAULT): String {
     return try {
         val sdf = SimpleDateFormat(pattern, Locale.getDefault())
         sdf.format(Date(this))
-    } catch (e: Exception) {
+    } catch (_: IllegalArgumentException) {
         ""
     }
 }
@@ -39,7 +39,7 @@ fun Long.formatTime(pattern: String = Constants.TIME_FORMAT_12H): String {
     return try {
         val sdf = SimpleDateFormat(pattern, Locale.getDefault())
         sdf.format(Date(this))
-    } catch (e: Exception) {
+    } catch (_: IllegalArgumentException) {
         ""
     }
 }

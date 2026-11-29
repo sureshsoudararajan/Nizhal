@@ -97,6 +97,17 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Check EN/TA i18n parity and no hardcoded UI literals
+        run: python3 scripts/check_i18n.py
+
+      - name: Run release script checks
+        run: |
+          chmod +x scripts/compute_version_code.sh scripts/test_version_code.sh
+          bash scripts/test_version_code.sh
+
+      - name: Run Detekt and ktlint
+        run: ./gradlew detekt ktlintCheck --max-workers=2
+
       - name: Run lint
         run: ./gradlew lint --max-workers=2
 

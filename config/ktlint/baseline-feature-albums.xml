@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="build.gradle.kts">
+        <error line="58" column="1" source="standard:no-consecutive-blank-lines" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/feature/albums/AlbumDetailScreen.kt">
+        <error line="156" column="45" source="standard:multiline-if-else" />
+        <error line="157" column="30" source="standard:multiline-if-else" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/feature/albums/AlbumsScreen.kt">
+        <error line="78" column="5" source="standard:function-signature" />
+        <error line="79" column="5" source="standard:function-signature" />
+        <error line="79" column="49" source="standard:function-signature" />
+        <error line="133" column="78" source="standard:multiline-if-else" />
+        <error line="134" column="42" source="standard:multiline-if-else" />
+        <error line="392" column="5" source="standard:function-signature" />
+        <error line="393" column="5" source="standard:function-signature" />
+        <error line="393" column="24" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/com/nizhal/gallery/feature/albums/AlbumsViewModel.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="84" column="41" source="standard:multiline-if-else" />
+        <error line="84" column="53" source="standard:multiline-if-else" />
+        <error line="117" column="68" source="standard:function-signature" />
+        <error line="120" column="54" source="standard:function-signature" />
+        <error line="213" column="45" source="standard:multiline-if-else" />
+        <error line="214" column="30" source="standard:multiline-if-else" />
+    </file>
+</baseline>
