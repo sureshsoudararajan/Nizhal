@@ -627,8 +627,12 @@ class EditorViewModel @Inject constructor(
         if (reqW != null || reqH != null) {
             val baseOutW = out.width.coerceAtLeast(1)
             val baseOutH = out.height.coerceAtLeast(1)
-            val fullW = reqW ?: ((reqH!!.toFloat() * baseOutW) / baseOutH).toInt().coerceIn(1, 8192)
-            val fullH = reqH ?: ((reqW!!.toFloat() * baseOutH) / baseOutW).toInt().coerceIn(1, 8192)
+            val (fullW, fullH) = when {
+                reqW != null && reqH != null -> reqW to reqH
+                reqW != null -> reqW to ((reqW.toFloat() * baseOutH) / baseOutW).toInt().coerceIn(1, 8192)
+                reqH != null -> ((reqH.toFloat() * baseOutW) / baseOutH).toInt().coerceIn(1, 8192) to reqH
+                else -> baseOutW to baseOutH
+            }
             val (finalW, finalH) = if (!forExport && (fullW > 1600 || fullH > 1600)) {
                 val scale = 1600f / maxOf(fullW, fullH).toFloat()
                 (fullW * scale).toInt().coerceAtLeast(1) to (fullH * scale).toInt().coerceAtLeast(1)

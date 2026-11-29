@@ -157,4 +157,39 @@ class EditorViewModelTest {
         assertEquals(100, vm.uiState.value.params.targetWidth)
         assertNull(vm.uiState.value.errorMessage)
     }
+
+    @Test
+    fun `resize preserves aspect ratio when only width, only height, or neither is provided`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val imgFile = File(context.cacheDir, "editor_resize_branch_test.png")
+        val srcBitmap = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+        imgFile.outputStream().use { out ->
+            srcBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        srcBitmap.recycle()
+
+        val vm = EditorViewModel(context, testDispatcher, stubRepo)
+        vm.loadImage(Uri.fromFile(imgFile).toString())
+
+        // Width-only resize: 60x? on 3:2 -> 60x40
+        vm.setResizeDimensions(width = 60, height = null)
+        val widthOnlyBmp = vm.uiState.value.previewBitmap
+        assertNotNull(widthOnlyBmp)
+        assertEquals(60, widthOnlyBmp?.width)
+        assertEquals(40, widthOnlyBmp?.height)
+
+        // Height-only resize: ?x20 on 3:2 -> 30x20
+        vm.setResizeDimensions(width = null, height = 20)
+        val heightOnlyBmp = vm.uiState.value.previewBitmap
+        assertNotNull(heightOnlyBmp)
+        assertEquals(30, heightOnlyBmp?.width)
+        assertEquals(20, heightOnlyBmp?.height)
+
+        // Neither provided: returns original 120x80
+        vm.setResizeDimensions(width = null, height = null)
+        val originalBmp = vm.uiState.value.previewBitmap
+        assertNotNull(originalBmp)
+        assertEquals(120, originalBmp?.width)
+        assertEquals(80, originalBmp?.height)
+    }
 }

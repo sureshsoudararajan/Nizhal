@@ -182,10 +182,12 @@ fun AlbumDetailScreen(
                         IconButton(onClick = { selectedIds = mediaItems.map { it.id }.toSet() }) {
                             Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                         }
-                        if (selectedItems.size == 1 && album != null) {
+                        val currentAlbum = album
+                        val singleSelected = selectedItems.singleOrNull()
+                        if (singleSelected != null && currentAlbum != null) {
                             IconButton(
                                 onClick = {
-                                    viewModel.setAlbumCover(album!!, selectedItems.first().uri.toString())
+                                    viewModel.setAlbumCover(currentAlbum, singleSelected.uri.toString())
                                     selectedIds = emptySet()
                                 }
                             ) {

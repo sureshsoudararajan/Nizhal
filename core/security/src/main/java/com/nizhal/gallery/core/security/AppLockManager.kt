@@ -90,7 +90,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     private val prefs: SharedPreferences
-        get() = overridePrefs ?: secureStore!!
+        get() = overridePrefs ?: checkNotNull(secureStore) { "AppLockManager requires overridePrefs or secureStore" }
 
     val lockResetRequiredNotice: StateFlow<Boolean>
         get() = secureStore?.lockResetRequiredNotice ?: noResetNoticeFlow
@@ -255,9 +255,8 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun setSecurityQuestions(q1: String, a1: String, q2: String, a2: String) {
-        val validationError = validateSecurityQuestions(q1, a1, q2, a2)
-        require(validationError == null) {
-            when (validationError!!) {
+        validateSecurityQuestions(q1, a1, q2, a2)?.let { error ->
+            val message = when (error) {
                 SecurityQuestionValidationError.EMPTY_QUESTIONS -> "Security questions cannot be empty"
                 SecurityQuestionValidationError.QUESTIONS_EQUAL -> "Security questions must be distinct"
                 SecurityQuestionValidationError.ANSWER_TOO_SHORT ->
@@ -266,6 +265,7 @@ class AppLockManager @VisibleForTesting internal constructor(
                 SecurityQuestionValidationError.ANSWER_IN_QUESTION ->
                     "Security answers must not match or appear inside the question text"
             }
+            throw IllegalArgumentException(message)
         }
         val cleanQ1 = q1.trim()
         val cleanQ2 = q2.trim()

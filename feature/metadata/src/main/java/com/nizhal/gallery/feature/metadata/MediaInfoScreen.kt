@@ -96,15 +96,16 @@ fun MediaInfoScreen(
             )
         }
     ) { innerPadding ->
+        val currentInfo = uiState.info
         when {
             uiState.isLoading -> LoadingState(modifier = Modifier.padding(innerPadding))
-            uiState.info == null -> EmptyState(
+            currentInfo == null -> EmptyState(
                 title = stringResource(R.string.no_media_title),
                 subtitle = stringResource(R.string.no_media_subtitle),
                 modifier = Modifier.padding(innerPadding)
             )
             else -> {
-                val info = uiState.info!!
+                val info = currentInfo
                 val item = info.mediaItem
                 val fileRows = buildList {
                     add(Triple(stringResource(R.string.meta_filename), item.name, false))
@@ -208,12 +209,12 @@ fun MediaInfoScreen(
                         }
                     }
 
-                    if (info.gpsCoordinates != null) {
-                        val locRows = buildList {
-                            add(Triple(stringResource(R.string.meta_gps_coordinates), info.gpsCoordinates!!, true))
-                            info.gpsAltitude?.let { add(Triple(stringResource(R.string.meta_gps_altitude), it, false)) }
-                        }
+                    info.gpsCoordinates?.let { coordinates ->
                         item {
+                            val locRows = buildList {
+                                add(Triple(stringResource(R.string.meta_gps_coordinates), coordinates, true))
+                                info.gpsAltitude?.let { add(Triple(stringResource(R.string.meta_gps_altitude), it, false)) }
+                            }
                             MetadataCard(
                                 title = stringResource(R.string.location_details),
                                 rows = locRows,
