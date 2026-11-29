@@ -26,6 +26,7 @@ exifinterface = "1.4.2"
 documentfile = "1.1.0"
 appcompat = "1.8.0"
 robolectric = "4.18.1"
+paging = "3.4.2"
 
 [libraries]
 # Core
@@ -83,6 +84,11 @@ media3-session = { group = "androidx.media3", name = "media3-session", version.r
 
 # WorkManager
 work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
+
+# Paging
+paging-runtime = { group = "androidx.paging", name = "paging-runtime", version.ref = "paging" }
+paging-compose = { group = "androidx.paging", name = "paging-compose", version.ref = "paging" }
+paging-testing = { group = "androidx.paging", name = "paging-testing", version.ref = "paging" }
 
 # Security
 biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }

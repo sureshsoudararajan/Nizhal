@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.database.Cursor
 import android.graphics.BitmapFactory
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -63,11 +64,22 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.PagingSource
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -97,6 +109,10 @@ class MediaRepositoryImpl @Inject constructor(
 
     private val repoScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val rawMediaFlow = MutableStateFlow<List<MediaItem>>(emptyList())
+    private val rawMediaLoaded = AtomicBoolean(false)
+    private val rawLoadMutex = Mutex()
+    private val pagingInvalidationSeq = MutableStateFlow(0L)
+    private val activePagingSources = CopyOnWriteArrayList<WeakReference<PagingSource<Int, MediaItem>>>()
 
     private val trashDir: File by lazy {
         File(context.filesDir, "nizhal_trash").apply { mkdirs() }
@@ -133,7 +149,41 @@ class MediaRepositoryImpl @Inject constructor(
                 contentObserver
             )
         }
-        repoScope.launch { refreshMedia() }
+        repoScope.launch {
+            combine(
+                pagingInvalidationSeq,
+                favoriteDao.getFavoriteIds(),
+                pinnedMediaDao.getPinnedIds(),
+                hiddenMediaDao.getHiddenIds(),
+                excludedFolderDao.getExcludedPaths(),
+                folderAlbumPrefDao.getAllPrefs()
+            ) { values -> values.contentHashCode() }
+                .drop(1)
+                .collect { invalidateActivePagingSources() }
+        }
+    }
+
+    private fun invalidateActivePagingSources() {
+        val iterator = activePagingSources.iterator()
+        while (iterator.hasNext()) {
+            val ref = iterator.next()
+            val src = ref.get()
+            if (src == null) {
+                activePagingSources.remove(ref)
+            } else {
+                src.invalidate()
+            }
+        }
+    }
+
+    private suspend fun ensureRawMediaLoaded() = withContext(ioDispatcher) {
+        if (rawMediaLoaded.get()) return@withContext
+        rawLoadMutex.withLock {
+            if (!rawMediaLoaded.get()) {
+                rawMediaFlow.value = if (hasMediaPermission()) queryMediaStore() else emptyList()
+                rawMediaLoaded.set(true)
+            }
+        }
     }
 
     private fun hasMediaPermission(): Boolean {
@@ -154,129 +204,138 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun refreshMedia() = withContext(ioDispatcher) {
+        pagingInvalidationSeq.value += 1L
+        invalidateActivePagingSources()
         if (!hasMediaPermission()) {
             rawMediaFlow.value = emptyList()
             return@withContext
         }
-        rawMediaFlow.value = queryMediaStore()
+        if (rawMediaFlow.subscriptionCount.value > 0 || rawMediaLoaded.get()) {
+            rawMediaFlow.value = queryMediaStore()
+            rawMediaLoaded.set(true)
+        }
+    }
+
+    private fun mediaProjection(): Array<String> = buildList {
+        add(MediaStore.Files.FileColumns._ID)
+        add(MediaStore.Files.FileColumns.DISPLAY_NAME)
+        add(MediaStore.Files.FileColumns.MIME_TYPE)
+        add(MediaStore.Files.FileColumns.DATE_ADDED)
+        add(MediaStore.Files.FileColumns.DATE_MODIFIED)
+        add(MediaStore.MediaColumns.DATE_TAKEN)
+        add(MediaStore.Files.FileColumns.SIZE)
+        add(MediaStore.MediaColumns.WIDTH)
+        add(MediaStore.MediaColumns.HEIGHT)
+        add(MediaStore.Video.VideoColumns.DURATION)
+        add(MediaStore.MediaColumns.BUCKET_ID)
+        add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+        add(MediaStore.MediaColumns.ORIENTATION)
+        add(MediaStore.MediaColumns.DATA)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(MediaStore.MediaColumns.RELATIVE_PATH)
+        }
+        add(MediaStore.Files.FileColumns.MEDIA_TYPE)
+    }.toTypedArray()
+
+    private class MediaCursorIndices(cursor: Cursor) {
+        val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
+        val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
+        val modCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
+        val takenCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+        val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
+        val widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+        val heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+        val durCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
+        val bucketIdCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+        val bucketNameCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+        val orientCol = cursor.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
+        val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+        val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+        } else -1
+        val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
+    }
+
+    private fun readMediaItemFromCursor(
+        cursor: Cursor,
+        cols: MediaCursorIndices,
+        favSet: Set<Long> = emptySet(),
+        pinSet: Set<Long> = emptySet(),
+        hiddenSet: Set<Long> = emptySet()
+    ): MediaItem? {
+        val id = cursor.getLong(cols.idCol)
+        val mediaType = cursor.getInt(cols.mediaTypeCol)
+        val isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+        val baseUri = if (isVideo) {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+        val contentUri = ContentUris.withAppendedId(baseUri, id)
+        val name = cursor.getString(cols.nameCol) ?: "media_$id"
+        val mimeType = cursor.getString(cols.mimeCol) ?: if (isVideo) "video/*" else "image/*"
+        val dateAdded = cursor.getLong(cols.addedCol)
+        val dateModified = cursor.getLong(cols.modCol)
+        val dateTaken = if (cols.takenCol >= 0) cursor.getLong(cols.takenCol) else 0L
+        val size = cursor.getLong(cols.sizeCol)
+        val width = if (cols.widthCol >= 0) cursor.getInt(cols.widthCol) else 0
+        val height = if (cols.heightCol >= 0) cursor.getInt(cols.heightCol) else 0
+        val duration = if (cols.durCol >= 0 && isVideo) cursor.getLong(cols.durCol) else 0L
+        val bucketId = if (cols.bucketIdCol >= 0) cursor.getLong(cols.bucketIdCol) else 0L
+        val bucketName = (if (cols.bucketNameCol >= 0) cursor.getString(cols.bucketNameCol) else null) ?: "Internal"
+        val orientation = if (cols.orientCol >= 0) cursor.getInt(cols.orientCol) else 0
+        val path = (if (cols.dataCol >= 0) cursor.getString(cols.dataCol) else null).orEmpty()
+        val relativePath = (if (cols.relPathCol >= 0) cursor.getString(cols.relPathCol) else null).orEmpty()
+        if (isExcludedRecoveryFile(name = name, relativePath = relativePath, path = path)) {
+            return null
+        }
+
+        return MediaItem(
+            id = id,
+            uri = contentUri,
+            name = name,
+            path = path,
+            relativePath = relativePath,
+            mimeType = mimeType,
+            dateAdded = dateAdded,
+            dateModified = dateModified,
+            dateTaken = dateTaken,
+            size = size,
+            width = width,
+            height = height,
+            duration = duration,
+            bucketId = bucketId,
+            bucketName = bucketName,
+            orientation = orientation,
+            isFavorite = id in favSet,
+            isPinned = id in pinSet,
+            isHidden = id in hiddenSet
+        )
     }
 
     private fun queryMediaStore(): List<MediaItem> {
         val items = mutableListOf<MediaItem>()
         val filesUri = MediaStore.Files.getContentUri("external")
-
-        val projection = buildList {
-            add(MediaStore.Files.FileColumns._ID)
-            add(MediaStore.Files.FileColumns.DISPLAY_NAME)
-            add(MediaStore.Files.FileColumns.MIME_TYPE)
-            add(MediaStore.Files.FileColumns.DATE_ADDED)
-            add(MediaStore.Files.FileColumns.DATE_MODIFIED)
-            add(MediaStore.MediaColumns.DATE_TAKEN)
-            add(MediaStore.Files.FileColumns.SIZE)
-            add(MediaStore.MediaColumns.WIDTH)
-            add(MediaStore.MediaColumns.HEIGHT)
-            add(MediaStore.Video.VideoColumns.DURATION)
-            add(MediaStore.MediaColumns.BUCKET_ID)
-            add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
-            add(MediaStore.MediaColumns.ORIENTATION)
-            add(MediaStore.MediaColumns.DATA)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(MediaStore.MediaColumns.RELATIVE_PATH)
-            }
-            add(MediaStore.Files.FileColumns.MEDIA_TYPE)
-        }.toTypedArray()
-
-        val selection = buildString {
-            append("(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?)")
-            append(" AND ${MediaStore.Files.FileColumns.SIZE} > 0")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                append(" AND ${MediaStore.MediaColumns.IS_PENDING} = 0")
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                append(" AND ${MediaStore.MediaColumns.IS_TRASHED} = 0")
-            }
-        }
-        val selectionArgs = arrayOf(
-            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+        val spec = buildMediaStoreQuerySpec(
+            filter = MediaFilter.ALL,
+            sortOrder = MediaSortOrder.DATE_DESC,
+            searchQuery = "",
+            sdkInt = Build.VERSION.SDK_INT
         )
-        val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
 
         runCatching {
             context.contentResolver.query(
                 filesUri,
-                projection,
-                selection,
-                selectionArgs,
-                sortOrder
+                mediaProjection(),
+                spec.selection,
+                spec.selectionArgs,
+                "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
-                val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
-                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
-                val takenCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
-                val widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
-                val heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
-                val durCol = cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
-                val bucketIdCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
-                val bucketNameCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
-                val orientCol = cursor.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
-                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
-                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-                } else -1
-                val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
-
+                val cols = MediaCursorIndices(cursor)
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val mediaType = cursor.getInt(mediaTypeCol)
-                    val isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-                    val baseUri = if (isVideo) {
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    } else {
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    }
-                    val contentUri = ContentUris.withAppendedId(baseUri, id)
-                    val name = cursor.getString(nameCol) ?: "media_$id"
-                    val mimeType = cursor.getString(mimeCol) ?: if (isVideo) "video/*" else "image/*"
-                    val dateAdded = cursor.getLong(addedCol)
-                    val dateModified = cursor.getLong(modCol)
-                    val dateTaken = if (takenCol >= 0) cursor.getLong(takenCol) else 0L
-                    val size = cursor.getLong(sizeCol)
-                    val width = if (widthCol >= 0) cursor.getInt(widthCol) else 0
-                    val height = if (heightCol >= 0) cursor.getInt(heightCol) else 0
-                    val duration = if (durCol >= 0 && isVideo) cursor.getLong(durCol) else 0L
-                    val bucketId = if (bucketIdCol >= 0) cursor.getLong(bucketIdCol) else 0L
-                    val bucketName = (if (bucketNameCol >= 0) cursor.getString(bucketNameCol) else null) ?: "Internal"
-                    val orientation = if (orientCol >= 0) cursor.getInt(orientCol) else 0
-                    val path = (if (dataCol >= 0) cursor.getString(dataCol) else null).orEmpty()
-                    val relativePath = (if (relPathCol >= 0) cursor.getString(relPathCol) else null).orEmpty()
-                    if (isExcludedRecoveryFile(name = name, relativePath = relativePath, path = path)) {
-                        continue
-                    }
-
-                    items.add(
-                        MediaItem(
-                            id = id,
-                            uri = contentUri,
-                            name = name,
-                            path = path,
-                            relativePath = relativePath,
-                            mimeType = mimeType,
-                            dateAdded = dateAdded,
-                            dateModified = dateModified,
-                            dateTaken = dateTaken,
-                            size = size,
-                            width = width,
-                            height = height,
-                            duration = duration,
-                            bucketId = bucketId,
-                            bucketName = bucketName,
-                            orientation = orientation,
-                        )
-                    )
+                    readMediaItemFromCursor(cursor, cols)?.let(items::add)
                 }
             }
         }
@@ -285,7 +344,7 @@ class MediaRepositoryImpl @Inject constructor(
 
     private fun enrichedMediaFlow(includeHidden: Boolean): Flow<List<MediaItem>> {
         return combine(
-            rawMediaFlow,
+            rawMediaFlow.onStart { ensureRawMediaLoaded() },
             favoriteDao.getFavoriteIds(),
             pinnedMediaDao.getPinnedIds(),
             hiddenMediaDao.getHiddenIds(),
@@ -311,6 +370,317 @@ class MediaRepositoryImpl @Inject constructor(
                 )
             }
         }.flowOn(ioDispatcher)
+    }
+
+    private data class RoomVisibilitySnapshot(
+        val favSet: Set<Long>,
+        val pinSet: Set<Long>,
+        val hiddenSet: Set<Long>,
+        val excludedSet: Set<String>,
+        val hiddenBuckets: Set<Long>,
+        val recentIdsOrdered: List<Long>
+    )
+
+    private suspend fun captureRoomSnapshot(includeHidden: Boolean): RoomVisibilitySnapshot {
+        val favSet = favoriteDao.getFavoriteIds().first().toHashSet()
+        val pinSet = pinnedMediaDao.getPinnedIds().first().toHashSet()
+        val hiddenSet = hiddenMediaDao.getHiddenIds().first().toHashSet()
+        val excludedSet = excludedFolderDao.getExcludedPaths().first().toHashSet()
+        val folderPrefs = folderAlbumPrefDao.getAllPrefs().first()
+        val hiddenBuckets = if (!includeHidden) {
+            folderPrefs.filter { it.isHidden }.map { it.bucketId }.toHashSet()
+        } else {
+            emptySet()
+        }
+        val recentIdsOrdered = recentlyViewedDao.getRecent(100).first().map { it.mediaId }
+        return RoomVisibilitySnapshot(
+            favSet = favSet,
+            pinSet = pinSet,
+            hiddenSet = hiddenSet,
+            excludedSet = excludedSet,
+            hiddenBuckets = hiddenBuckets,
+            recentIdsOrdered = recentIdsOrdered
+        )
+    }
+
+    private fun isItemVisible(
+        item: MediaItem,
+        snapshot: RoomVisibilitySnapshot,
+        includeHidden: Boolean
+    ): Boolean {
+        if (!includeHidden && item.isHidden) return false
+        if (!includeHidden && item.bucketId in snapshot.hiddenBuckets) return false
+        val folderPath = item.path.substringBeforeLast('/', "")
+        if (folderPath in snapshot.excludedSet || item.relativePath in snapshot.excludedSet) return false
+        return true
+    }
+
+    private fun queryMediaItemsByIdsFromStore(
+        ids: Collection<Long>,
+        extraSpec: MediaStoreQuerySpec,
+        snapshot: RoomVisibilitySnapshot,
+        includeHidden: Boolean
+    ): List<MediaItem> {
+        if (ids.isEmpty() || !hasMediaPermission()) return emptyList()
+        val filesUri = MediaStore.Files.getContentUri("external")
+        val projection = mediaProjection()
+        val results = mutableListOf<MediaItem>()
+        ids.chunked(400).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            val selection = "${MediaStore.Files.FileColumns._ID} IN ($placeholders) AND (${extraSpec.selection})"
+            val args = Array(chunk.size + extraSpec.selectionArgs.size) { idx ->
+                if (idx < chunk.size) chunk[idx].toString() else extraSpec.selectionArgs[idx - chunk.size]
+            }
+            runCatching {
+                context.contentResolver.query(
+                    filesUri,
+                    projection,
+                    selection,
+                    args,
+                    extraSpec.sortOrder
+                )?.use { cursor ->
+                    val cols = MediaCursorIndices(cursor)
+                    while (cursor.moveToNext()) {
+                        val item = readMediaItemFromCursor(
+                            cursor = cursor,
+                            cols = cols,
+                            favSet = snapshot.favSet,
+                            pinSet = snapshot.pinSet,
+                            hiddenSet = snapshot.hiddenSet
+                        ) ?: continue
+                        if (isItemVisible(item, snapshot, includeHidden)) {
+                            results.add(item)
+                        }
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private fun queryMediaWindowPage(
+        offset: Int,
+        loadSize: Int,
+        filter: MediaFilter,
+        sortOrder: MediaSortOrder,
+        searchQuery: String,
+        includeHidden: Boolean,
+        snapshot: RoomVisibilitySnapshot
+    ): MediaWindowPage {
+        if (!hasMediaPermission()) return MediaWindowPage(emptyList(), null)
+        val spec = buildMediaStoreQuerySpec(
+            filter = filter,
+            sortOrder = sortOrder,
+            searchQuery = searchQuery,
+            sdkInt = Build.VERSION.SDK_INT
+        )
+
+        // Small ID-driven filters (Favorites / Pinned / Recently Viewed) query only those IDs.
+        if (filter == MediaFilter.FAVORITES || filter == MediaFilter.PINNED || filter == MediaFilter.RECENTLY_VIEWED) {
+            val targetIds = when (filter) {
+                MediaFilter.FAVORITES -> snapshot.favSet.toList()
+                MediaFilter.PINNED -> snapshot.pinSet.toList()
+                MediaFilter.RECENTLY_VIEWED -> snapshot.recentIdsOrdered
+                else -> emptyList()
+            }
+            if (targetIds.isEmpty()) return MediaWindowPage(emptyList(), null)
+            val allMatching = queryMediaItemsByIdsFromStore(targetIds, spec, snapshot, includeHidden)
+            val ordered = if (filter == MediaFilter.RECENTLY_VIEWED) {
+                val orderMap = targetIds.mapIndexed { idx, id -> id to idx }.toMap()
+                allMatching.sortedBy { orderMap[it.id] ?: Int.MAX_VALUE }
+            } else {
+                sortMediaList(allMatching, sortOrder)
+            }
+            if (offset >= ordered.size) return MediaWindowPage(emptyList(), null)
+            val end = (offset + loadSize).coerceAtMost(ordered.size)
+            val next = if (end < ordered.size) end else null
+            return MediaWindowPage(ordered.subList(offset, end).toList(), next)
+        }
+
+        val pageItems = mutableListOf<MediaItem>()
+        if (offset == 0 && snapshot.pinSet.isNotEmpty()) {
+            val pinned = queryMediaItemsByIdsFromStore(snapshot.pinSet, spec, snapshot, includeHidden)
+            pageItems.addAll(sortMediaList(pinned, sortOrder))
+        }
+
+        val filesUri = MediaStore.Files.getContentUri("external")
+        val projection = mediaProjection()
+        var cursorOffset = offset
+        var reachedEnd = false
+        val windowBatchSize = maxOf(loadSize, 90)
+
+        while (pageItems.size < loadSize && !reachedEnd) {
+            var rowsReadInBatch = 0
+            val queryCursor = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    context.contentResolver.query(
+                        filesUri,
+                        projection,
+                        buildApi30WindowArgs(spec, limit = windowBatchSize, offset = cursorOffset),
+                        null
+                    )
+                } else {
+                    context.contentResolver.query(
+                        filesUri,
+                        projection,
+                        spec.selection,
+                        spec.selectionArgs,
+                        spec.sortOrder
+                    )
+                }
+            }.getOrNull()
+
+            if (queryCursor == null) {
+                reachedEnd = true
+                break
+            }
+
+            queryCursor.use { cursor ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && cursorOffset > 0) {
+                    if (!cursor.moveToPosition(cursorOffset - 1)) {
+                        reachedEnd = true
+                        return@use
+                    }
+                }
+                val cols = MediaCursorIndices(cursor)
+                while (rowsReadInBatch < windowBatchSize && cursor.moveToNext()) {
+                    rowsReadInBatch++
+                    val item = readMediaItemFromCursor(
+                        cursor = cursor,
+                        cols = cols,
+                        favSet = snapshot.favSet,
+                        pinSet = snapshot.pinSet,
+                        hiddenSet = snapshot.hiddenSet
+                    ) ?: continue
+                    if (item.id in snapshot.pinSet) continue
+                    if (isItemVisible(item, snapshot, includeHidden)) {
+                        pageItems.add(item)
+                    }
+                }
+                if (rowsReadInBatch < windowBatchSize) {
+                    reachedEnd = true
+                }
+            }
+            cursorOffset += rowsReadInBatch
+            if (rowsReadInBatch == 0) {
+                reachedEnd = true
+            }
+        }
+
+        val nextOffset = if (reachedEnd) null else cursorOffset
+        return MediaWindowPage(pageItems, nextOffset)
+    }
+
+    override fun getPagedMedia(
+        filter: MediaFilter,
+        sortOrder: MediaSortOrder,
+        searchQuery: String,
+        includeHidden: Boolean
+    ): Flow<PagingData<MediaItem>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = 90,
+                prefetchDistance = 45,
+                initialLoadSize = 180,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = {
+                var snapshotCache: RoomVisibilitySnapshot? = null
+                val source = MediaWindowPagingSource { offset, loadSize ->
+                    withContext(ioDispatcher) {
+                        val snap = snapshotCache ?: captureRoomSnapshot(includeHidden).also { snapshotCache = it }
+                        queryMediaWindowPage(
+                            offset = offset,
+                            loadSize = loadSize,
+                            filter = filter,
+                            sortOrder = sortOrder,
+                            searchQuery = searchQuery,
+                            includeHidden = includeHidden,
+                            snapshot = snap
+                        )
+                    }
+                }
+                activePagingSources.add(WeakReference(source))
+                source
+            }
+        ).flow
+    }
+
+    override suspend fun getFilteredMediaIds(
+        filter: MediaFilter,
+        sortOrder: MediaSortOrder,
+        searchQuery: String,
+        includeHidden: Boolean
+    ): List<Long> = withContext(ioDispatcher) {
+        if (!hasMediaPermission()) return@withContext emptyList()
+        val snap = captureRoomSnapshot(includeHidden)
+        val spec = buildMediaStoreQuerySpec(
+            filter = filter,
+            sortOrder = sortOrder,
+            searchQuery = searchQuery,
+            sdkInt = Build.VERSION.SDK_INT
+        )
+        if (filter == MediaFilter.FAVORITES || filter == MediaFilter.PINNED || filter == MediaFilter.RECENTLY_VIEWED) {
+            val ids = when (filter) {
+                MediaFilter.FAVORITES -> snap.favSet.toList()
+                MediaFilter.PINNED -> snap.pinSet.toList()
+                MediaFilter.RECENTLY_VIEWED -> snap.recentIdsOrdered
+                else -> emptyList()
+            }
+            return@withContext queryMediaItemsByIdsFromStore(ids, spec, snap, includeHidden).map { it.id }
+        }
+
+        val filesUri = MediaStore.Files.getContentUri("external")
+        val idProj = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.BUCKET_ID,
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.RELATIVE_PATH
+        )
+        val pinnedFirst = mutableListOf<Long>()
+        val unpinnedIds = mutableListOf<Long>()
+        runCatching {
+            context.contentResolver.query(
+                filesUri,
+                idProj,
+                spec.selection,
+                spec.selectionArgs,
+                spec.sortOrder
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val bucketCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val relCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    if (!includeHidden && id in snap.hiddenSet) continue
+                    val bucketId = if (bucketCol >= 0) cursor.getLong(bucketCol) else 0L
+                    if (!includeHidden && bucketId in snap.hiddenBuckets) continue
+                    val name = cursor.getString(nameCol) ?: ""
+                    val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                    val relPath = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
+                    if (isExcludedRecoveryFile(name = name, relativePath = relPath, path = path)) continue
+                    val folderPath = path.substringBeforeLast('/', "")
+                    if (folderPath in snap.excludedSet || relPath in snap.excludedSet) continue
+                    if (id in snap.pinSet) pinnedFirst.add(id) else unpinnedIds.add(id)
+                }
+            }
+        }
+        pinnedFirst + unpinnedIds
+    }
+
+    override suspend fun getMediaItemsByIds(ids: Set<Long>): List<MediaItem> = withContext(ioDispatcher) {
+        if (ids.isEmpty() || !hasMediaPermission()) return@withContext emptyList()
+        val snap = captureRoomSnapshot(includeHidden = true)
+        val spec = buildMediaStoreQuerySpec(
+            filter = MediaFilter.ALL,
+            sortOrder = MediaSortOrder.DATE_DESC,
+            searchQuery = "",
+            sdkInt = Build.VERSION.SDK_INT
+        )
+        queryMediaItemsByIdsFromStore(ids, spec, snap, includeHidden = true)
     }
 
     override fun getMedia(
@@ -650,15 +1020,12 @@ class MediaRepositoryImpl @Inject constructor(
                 }
                 val outUri = context.contentResolver.insert(collection, values)
                     ?: error("Could not allocate destination MediaStore entry for ${item.name}")
-                context.contentResolver.openInputStream(item.uri)?.use { input ->
-                    context.contentResolver.openOutputStream(outUri)?.use { output ->
-                        input.copyTo(output)
-                    } ?: error("Cannot write destination stream")
-                } ?: error("Cannot read source stream")
-
-                if (stripGps && item.isImage) {
-                    stripGpsAttributes(outUri)
-                }
+                copyUriToDestination(
+                    sourceUri = item.uri,
+                    targetUri = outUri,
+                    stripGps = stripGps && item.isImage,
+                    fileExtension = item.name.getFileExtension()
+                )
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     values.clear()
@@ -1106,12 +1473,12 @@ class MediaRepositoryImpl @Inject constructor(
             }
             val outUri = context.contentResolver.insert(collection, values)
                 ?: error("Failed to allocate output image")
-            context.contentResolver.openInputStream(item.uri)?.use { input ->
-                context.contentResolver.openOutputStream(outUri)?.use { output ->
-                    input.copyTo(output)
-                }
-            }
-            stripGpsAttributes(outUri)
+            copyUriToDestination(
+                sourceUri = item.uri,
+                targetUri = outUri,
+                stripGps = true,
+                fileExtension = item.name.getFileExtension()
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -1137,21 +1504,45 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun copyUriToDestination(
+        sourceUri: Uri,
+        targetUri: Uri,
+        stripGps: Boolean,
+        fileExtension: String
+    ) {
+        if (!stripGps) {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                context.contentResolver.openOutputStream(targetUri)?.use { output ->
+                    input.copyTo(output)
+                } ?: error("Cannot write destination stream")
+            } ?: error("Cannot read source stream")
+            return
+        }
+
+        val suffix = fileExtension.trim('.').ifBlank { "img" }
+        val tempFile = File.createTempFile("nizhal_exif_", ".$suffix", context.cacheDir)
+        try {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                tempFile.outputStream().use { out ->
+                    input.copyTo(out)
+                }
+            } ?: error("Cannot read source stream")
+            stripGpsAttributes(tempFile)
+            tempFile.inputStream().use { input ->
+                context.contentResolver.openOutputStream(targetUri)?.use { output ->
+                    input.copyTo(output)
+                } ?: error("Cannot write destination stream")
+            }
+        } finally {
+            tempFile.delete()
+        }
+    }
+
     private fun stripGpsAttributes(file: File) {
         runCatching {
             val exif = ExifInterface(file)
             gpsExifTags.forEach { exif.setAttribute(it, null) }
             exif.saveAttributes()
-        }
-    }
-
-    private fun stripGpsAttributes(uri: Uri) {
-        runCatching {
-            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-                val exif = ExifInterface(pfd.fileDescriptor)
-                gpsExifTags.forEach { exif.setAttribute(it, null) }
-                exif.saveAttributes()
-            }
         }
     }
 

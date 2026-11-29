@@ -83,6 +83,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemContentType
+import androidx.paging.compose.itemKey
 import coil.compose.AsyncImage
 import com.nizhal.gallery.core.common.LayoutType
 import com.nizhal.gallery.core.common.TimelineGrouping
@@ -111,6 +116,7 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val pagedItems = viewModel.pagedTimeline.collectAsLazyPagingItems()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -395,9 +401,10 @@ fun HomeScreen(
                 }
             }
 
+            val isInitialLoading = pagedItems.loadState.refresh is LoadState.Loading && pagedItems.itemCount == 0
             when {
-                uiState.isLoading -> LoadingState()
-                uiState.allItems.isEmpty() -> {
+                isInitialLoading -> LoadingState()
+                pagedItems.itemCount == 0 -> {
                     EmptyState(
                         title = if (uiState.searchQuery.isNotBlank()) {
                             stringResource(R.string.no_search_results)
@@ -410,18 +417,23 @@ fun HomeScreen(
                 }
                 else -> {
                     PullToRefreshBox(
-                        isRefreshing = false,
-                        onRefresh = viewModel::refresh,
+                        isRefreshing = pagedItems.loadState.refresh is LoadState.Loading,
+                        onRefresh = {
+                            viewModel.refresh()
+                            pagedItems.refresh()
+                        },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (uiState.preferences.layoutType == LayoutType.GRID) {
                             MediaGridContent(
+                                pagedItems = pagedItems,
                                 uiState = uiState,
                                 onOpenMedia = onOpenMedia,
                                 onToggleSelect = viewModel::toggleSelect
                             )
                         } else {
                             MediaListContent(
+                                pagedItems = pagedItems,
                                 uiState = uiState,
                                 onOpenMedia = onOpenMedia,
                                 onToggleSelect = viewModel::toggleSelect
@@ -436,9 +448,10 @@ fun HomeScreen(
 
 @Composable
 private fun MediaGridContent(
+    pagedItems: LazyPagingItems<HomeTimelineItem>,
     uiState: HomeUiState,
     onOpenMedia: (Long) -> Unit,
-    onToggleSelect: (Long) -> Unit
+    onToggleSelect: (MediaItem) -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val baseColumns = uiState.preferences.gridColumns.coerceIn(2, 6)
@@ -448,18 +461,17 @@ private fun MediaGridContent(
         else -> Triple(baseColumns, 4.dp, 384)
     }
 
-    // Track current visible date group for floating fast-scroll date indicator
-    val visibleDateLabel by remember(uiState.groups) {
+    // Track current visible date group in O(1) via LazyPagingItems.peek for fast-scroll indicator
+    val visibleDateLabel by remember {
         derivedStateOf {
-            val firstIdx = gridState.firstVisibleItemIndex
-            var running = 0
-            for (group in uiState.groups) {
-                running += 1 + group.items.size
-                if (firstIdx < running) {
-                    return@derivedStateOf group.dateLabel
-                }
+            val count = pagedItems.itemCount
+            if (count == 0) return@derivedStateOf ""
+            val idx = gridState.firstVisibleItemIndex.coerceIn(0, count - 1)
+            when (val entry = pagedItems.peek(idx)) {
+                is HomeTimelineItem.Header -> entry.dateLabel
+                is HomeTimelineItem.Media -> entry.dateLabel
+                null -> ""
             }
-            uiState.groups.firstOrNull()?.dateLabel.orEmpty()
         }
     }
 
@@ -472,42 +484,55 @@ private fun MediaGridContent(
             verticalArrangement = Arrangement.spacedBy(thumbSpacing),
             modifier = Modifier.fillMaxSize()
         ) {
-            uiState.groups.forEach { group ->
-                item(
-                    key = group.key,
-                    span = { GridItemSpan(maxLineSpan) }
-                ) {
-                    Text(
-                        text = group.dateLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier
-                            .padding(horizontal = 6.dp, vertical = 10.dp)
-                            .semantics { heading() }
-                    )
+            items(
+                count = pagedItems.itemCount,
+                key = pagedItems.itemKey { it.stableKey },
+                contentType = pagedItems.itemContentType { item ->
+                    when (item) {
+                        is HomeTimelineItem.Header -> "header"
+                        is HomeTimelineItem.Media -> "media"
+                    }
+                },
+                span = { index ->
+                    when (pagedItems.peek(index)) {
+                        is HomeTimelineItem.Header, null -> GridItemSpan(maxLineSpan)
+                        is HomeTimelineItem.Media -> GridItemSpan(1)
+                    }
                 }
-                items(
-                    items = group.items,
-                    key = { it.id }
-                ) { item ->
-                    val isSelected = item.id in uiState.selectedIds
-                    MediaThumbnail(
-                        uri = item.uri,
-                        contentDescription = item.name,
-                        isVideo = item.isVideo,
-                        durationMs = item.duration,
-                        isFavorite = item.isFavorite,
-                        isPinned = item.isPinned,
-                        isSelected = isSelected,
-                        inSelectionMode = uiState.inSelectionMode,
-                        showOverlayInfo = uiState.preferences.showMediaOverlayInfo,
-                        decodeSizePx = decodePx,
-                        onClick = {
-                            if (uiState.inSelectionMode) onToggleSelect(item.id)
-                            else onOpenMedia(item.id)
-                        },
-                        onLongClick = { onToggleSelect(item.id) }
-                    )
+            ) { index ->
+                when (val entry = pagedItems[index]) {
+                    is HomeTimelineItem.Header -> {
+                        Text(
+                            text = entry.dateLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .semantics { heading() }
+                        )
+                    }
+                    is HomeTimelineItem.Media -> {
+                        val item = entry.item
+                        val isSelected = item.id in uiState.selectedIds
+                        MediaThumbnail(
+                            uri = item.uri,
+                            contentDescription = item.name,
+                            isVideo = item.isVideo,
+                            durationMs = item.duration,
+                            isFavorite = item.isFavorite,
+                            isPinned = item.isPinned,
+                            isSelected = isSelected,
+                            inSelectionMode = uiState.inSelectionMode,
+                            showOverlayInfo = uiState.preferences.showMediaOverlayInfo,
+                            decodeSizePx = decodePx,
+                            onClick = {
+                                if (uiState.inSelectionMode) onToggleSelect(item)
+                                else onOpenMedia(item.id)
+                            },
+                            onLongClick = { onToggleSelect(item) }
+                        )
+                    }
+                    null -> Unit
                 }
             }
         }
@@ -534,9 +559,10 @@ private fun MediaGridContent(
 
 @Composable
 private fun MediaListContent(
+    pagedItems: LazyPagingItems<HomeTimelineItem>,
     uiState: HomeUiState,
     onOpenMedia: (Long) -> Unit,
-    onToggleSelect: (Long) -> Unit
+    onToggleSelect: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
@@ -549,93 +575,106 @@ private fun MediaListContent(
         contentPadding = PaddingValues(vertical = 8.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        uiState.groups.forEach { group ->
-            item(key = group.key) {
-                Text(
-                    text = group.dateLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .semantics { heading() }
-                )
+        items(
+            count = pagedItems.itemCount,
+            key = pagedItems.itemKey { it.stableKey },
+            contentType = pagedItems.itemContentType { item ->
+                when (item) {
+                    is HomeTimelineItem.Header -> "header"
+                    is HomeTimelineItem.Media -> "media"
+                }
             }
-            items(group.items, key = { "list_${it.id}" }) { item: MediaItem ->
-                val selected = item.id in uiState.selectedIds
-                val selectedState = stringResource(R.string.state_selected)
-                val notSelectedState = stringResource(R.string.state_not_selected)
-                val clickLabel = stringResource(
-                    if (uiState.inSelectionMode) R.string.cd_toggle_selection else R.string.cd_open_media
-                )
-                val selectLabel = stringResource(R.string.cd_select_item)
-                ListItem(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics(mergeDescendants = true) {
-                            if (uiState.inSelectionMode || selected) {
-                                stateDescription = if (selected) selectedState else notSelectedState
+        ) { index ->
+            when (val entry = pagedItems[index]) {
+                is HomeTimelineItem.Header -> {
+                    Text(
+                        text = entry.dateLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .semantics { heading() }
+                    )
+                }
+                is HomeTimelineItem.Media -> {
+                    val item = entry.item
+                    val selected = item.id in uiState.selectedIds
+                    val selectedState = stringResource(R.string.state_selected)
+                    val notSelectedState = stringResource(R.string.state_not_selected)
+                    val clickLabel = stringResource(
+                        if (uiState.inSelectionMode) R.string.cd_toggle_selection else R.string.cd_open_media
+                    )
+                    val selectLabel = stringResource(R.string.cd_select_item)
+                    ListItem(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {
+                                if (uiState.inSelectionMode || selected) {
+                                    stateDescription = if (selected) selectedState else notSelectedState
+                                }
+                            }
+                            .combinedClickable(
+                                onClickLabel = clickLabel,
+                                onLongClickLabel = selectLabel,
+                                onClick = {
+                                    if (uiState.inSelectionMode) onToggleSelect(item)
+                                    else onOpenMedia(item.id)
+                                },
+                                onLongClick = { onToggleSelect(item) }
+                            ),
+                        colors = ListItemDefaults.colors(
+                            containerColor = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            } else if (extended.isAmoled) {
+                                MaterialTheme.colorScheme.background
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            }
+                        ),
+                        leadingContent = {
+                            AsyncImage(
+                                model = item.uri,
+                                contentDescription = item.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(listThumbSize)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(extended.cardSurface)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                text = item.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = "${item.size.formatFileSize()} • ${
+                                    item.effectiveTimestampMillis.formatTimestamp(
+                                        context,
+                                        uiState.preferences.dateFormat,
+                                        uiState.preferences.timeFormat
+                                    )
+                                }",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingContent = {
+                            if (item.isFavorite) {
+                                Icon(
+                                    imageVector = Icons.Filled.Favorite,
+                                    contentDescription = stringResource(R.string.cd_favorite_badge),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
-                        .combinedClickable(
-                            onClickLabel = clickLabel,
-                            onLongClickLabel = selectLabel,
-                            onClick = {
-                                if (uiState.inSelectionMode) onToggleSelect(item.id)
-                                else onOpenMedia(item.id)
-                            },
-                            onLongClick = { onToggleSelect(item.id) }
-                        ),
-                    colors = ListItemDefaults.colors(
-                        containerColor = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        } else if (extended.isAmoled) {
-                            MaterialTheme.colorScheme.background
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        }
-                    ),
-                    leadingContent = {
-                        AsyncImage(
-                            model = item.uri,
-                            contentDescription = item.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(listThumbSize)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(extended.cardSurface)
-                        )
-                    },
-                    headlineContent = {
-                        Text(
-                            text = item.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    supportingContent = {
-                        Text(
-                            text = "${item.size.formatFileSize()} • ${
-                                item.effectiveTimestampMillis.formatTimestamp(
-                                    context,
-                                    uiState.preferences.dateFormat,
-                                    uiState.preferences.timeFormat
-                                )
-                            }",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    trailingContent = {
-                        if (item.isFavorite) {
-                            Icon(
-                                imageVector = Icons.Filled.Favorite,
-                                contentDescription = stringResource(R.string.cd_favorite_badge),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                )
+                    )
+                }
+                null -> Unit
             }
         }
     }

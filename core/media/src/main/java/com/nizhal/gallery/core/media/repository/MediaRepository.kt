@@ -2,6 +2,9 @@ package com.nizhal.gallery.core.media.repository
 
 import android.content.IntentSender
 import android.net.Uri
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.UiText
@@ -12,7 +15,12 @@ import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import java.util.Locale
 
 const val HIDDEN_FILES_ALBUM_ID = "hidden_files"
 
@@ -22,6 +30,61 @@ interface MediaRepository {
         sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
         includeHidden: Boolean = false
     ): Flow<List<MediaItem>>
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun getPagedMedia(
+        filter: MediaFilter = MediaFilter.ALL,
+        sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
+        searchQuery: String = "",
+        includeHidden: Boolean = false
+    ): Flow<PagingData<MediaItem>> =
+        getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).flatMapLatest { list ->
+            val q = searchQuery.trim().lowercase(Locale.getDefault())
+            val filtered = if (q.isEmpty()) {
+                list
+            } else {
+                list.filter {
+                    it.name.lowercase(Locale.getDefault()).contains(q) ||
+                        it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
+                        it.mimeType.lowercase(Locale.getDefault()).contains(q)
+                }
+            }
+            Pager(
+                config = PagingConfig(
+                    pageSize = 90,
+                    prefetchDistance = 45,
+                    initialLoadSize = 180,
+                    enablePlaceholders = false
+                ),
+                pagingSourceFactory = { ListWindowPagingSource(filtered) }
+            ).flow
+        }
+
+    suspend fun getFilteredMediaIds(
+        filter: MediaFilter = MediaFilter.ALL,
+        sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
+        searchQuery: String = "",
+        includeHidden: Boolean = false
+    ): List<Long> {
+        val list = getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).first()
+        val q = searchQuery.trim().lowercase(Locale.getDefault())
+        return if (q.isEmpty()) {
+            list.map { it.id }
+        } else {
+            list.filter {
+                it.name.lowercase(Locale.getDefault()).contains(q) ||
+                    it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
+                    it.mimeType.lowercase(Locale.getDefault()).contains(q)
+            }.map { it.id }
+        }
+    }
+
+    suspend fun getMediaItemsByIds(ids: Set<Long>): List<MediaItem> {
+        if (ids.isEmpty()) return emptyList()
+        return getMedia(MediaFilter.ALL, MediaSortOrder.DATE_DESC, includeHidden = true)
+            .first()
+            .filter { it.id in ids }
+    }
 
     fun getMediaById(id: Long): Flow<MediaItem?>
 

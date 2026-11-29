@@ -3,17 +3,21 @@ package com.nizhal.gallery.feature.home
 import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
+import androidx.compose.runtime.Stable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
+import androidx.paging.TerminalSeparatorType
+import androidx.paging.cachedIn
+import androidx.paging.insertSeparators
+import androidx.paging.map
 import com.nizhal.gallery.core.common.LayoutType
-import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.TimelineGrouping
 import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.formatGroupHeader
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.model.MediaFilter
-import com.nizhal.gallery.core.media.model.MediaGroup
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
@@ -22,31 +26,48 @@ import com.nizhal.gallery.core.security.VaultSourceDescriptor
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
+@Stable
+sealed interface HomeTimelineItem {
+    val stableKey: Any
+
+    data class Header(
+        override val stableKey: String,
+        val dateLabel: String
+    ) : HomeTimelineItem
+
+    data class Media(
+        val item: MediaItem,
+        val dateLabel: String
+    ) : HomeTimelineItem {
+        override val stableKey: Long get() = item.id
+    }
+}
+
 data class HomeUiState(
-    val isLoading: Boolean = true,
     val activeFilter: MediaFilter = MediaFilter.ALL,
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
-    val groups: List<MediaGroup> = emptyList(),
-    val allItems: List<MediaItem> = emptyList(),
     val selectedIds: Set<Long> = emptySet(),
     val preferences: UserPreferences = UserPreferences(),
     val processingMessage: UiText? = null,
     val errorMessage: UiText? = null
 ) {
     val inSelectionMode: Boolean get() = selectedIds.isNotEmpty()
-    val selectedItems: List<MediaItem> get() = allItems.filter { it.id in selectedIds }
 }
 
 sealed interface HomeEvent {
@@ -66,71 +87,86 @@ class HomeViewModel @Inject constructor(
     private val searchQuery = MutableStateFlow("")
     private val isSearchActive = MutableStateFlow(false)
     private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
-    private val isLoading = MutableStateFlow(true)
+    private val selectedItemsCache = ConcurrentHashMap<Long, MediaItem>()
     private val processingMessage = MutableStateFlow<UiText?>(null)
     private val errorMessage = MutableStateFlow<UiText?>(null)
 
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val mediaItemsFlow = combine(
+    private val queryConfigFlow = combine(
         activeFilter,
-        preferencesRepository.userPreferences
-    ) { filter, prefs ->
-        filter to prefs.mediaSortOrder
-    }.flatMapLatest { (filter, sortOrder) ->
-        mediaRepository.getMedia(filter = filter, sortOrder = sortOrder)
+        searchQuery,
+        isSearchActive,
+        preferencesRepository.userPreferences.distinctUntilChangedBy {
+            Triple(it.mediaSortOrder, it.timelineGrouping, it.dateFormat)
+        }
+    ) { filter, query, searchOn, prefs ->
+        QueryConfig(
+            filter = filter,
+            searchQuery = if (searchOn) query.trim() else "",
+            prefs = prefs
+        )
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pagedTimeline: Flow<PagingData<HomeTimelineItem>> = queryConfigFlow
+        .flatMapLatest { config ->
+            mediaRepository.getPagedMedia(
+                filter = config.filter,
+                sortOrder = config.prefs.mediaSortOrder,
+                searchQuery = config.searchQuery
+            ).map { pagingData ->
+                pagingData
+                    .map { item ->
+                        val dateLabel = item.effectiveTimestampMillis.formatGroupHeader(
+                            grouping = config.prefs.timelineGrouping,
+                            dateFormatOption = config.prefs.dateFormat
+                        )
+                        HomeTimelineItem.Media(item = item, dateLabel = dateLabel)
+                    }
+                    .insertSeparators(TerminalSeparatorType.SOURCE_COMPLETE) { before, after ->
+                        if (after == null) {
+                            null
+                        } else if (before == null || before.dateLabel != after.dateLabel) {
+                            HomeTimelineItem.Header(
+                                stableKey = "hdr_${config.prefs.timelineGrouping.name}_${after.dateLabel}_${after.item.id}",
+                                dateLabel = after.dateLabel
+                            )
+                        } else {
+                            null
+                        }
+                    }
+            }
+        }
+        .cachedIn(viewModelScope)
+
     val uiState: StateFlow<HomeUiState> = combine(
-        mediaItemsFlow,
         preferencesRepository.userPreferences,
         activeFilter,
         searchQuery,
         isSearchActive,
-        combine(selectedIds, processingMessage) { sel, msg -> sel to msg }
+        selectedIds,
+        processingMessage,
+        errorMessage
     ) { values ->
+        val prefs = values[0] as UserPreferences
+        val filter = values[1] as MediaFilter
+        val query = values[2] as String
+        val searchOn = values[3] as Boolean
         @Suppress("UNCHECKED_CAST")
-        val items = values[0] as List<MediaItem>
-        val prefs = values[1] as UserPreferences
-        val filter = values[2] as MediaFilter
-        val query = values[3] as String
-        val searchOn = values[4] as Boolean
-        @Suppress("UNCHECKED_CAST")
-        val selPair = values[5] as Pair<Set<Long>, UiText?>
-        val selected = selPair.first
-        val statusMsg = selPair.second
-
-        isLoading.value = false
-        val q = query.trim().lowercase()
-        val filteredItems = if (searchOn && q.isNotEmpty()) {
-            items.filter {
-                it.name.lowercase().contains(q) ||
-                    it.bucketName.lowercase().contains(q) ||
-                    it.mimeType.lowercase().contains(q)
-            }
-        } else {
-            items
-        }
-
-        val groups = groupMediaByDate(
-            items = filteredItems,
-            grouping = prefs.timelineGrouping,
-            prefs = prefs
-        )
+        val selected = values[4] as Set<Long>
+        val statusMsg = values[5] as UiText?
+        val errMsg = values[6] as UiText?
 
         HomeUiState(
-            isLoading = false,
             activeFilter = filter,
             searchQuery = query,
             isSearchActive = searchOn,
-            groups = groups,
-            allItems = filteredItems,
             selectedIds = selected,
             preferences = prefs,
             processingMessage = statusMsg,
-            errorMessage = errorMessage.value
+            errorMessage = errMsg
         )
     }.stateIn(
         scope = viewModelScope,
@@ -138,28 +174,11 @@ class HomeViewModel @Inject constructor(
         initialValue = HomeUiState()
     )
 
-    private fun groupMediaByDate(
-        items: List<MediaItem>,
-        grouping: TimelineGrouping,
-        prefs: UserPreferences
-    ): List<MediaGroup> {
-        if (items.isEmpty()) return emptyList()
-        val grouped = linkedMapOf<String, MutableList<MediaItem>>()
-        for (item in items) {
-            val label = item.effectiveTimestampMillis.formatGroupHeader(
-                grouping = grouping,
-                dateFormatOption = prefs.dateFormat
-            )
-            grouped.getOrPut(label) { mutableListOf() }.add(item)
-        }
-        return grouped.entries.mapIndexed { idx, (label, groupItems) ->
-            MediaGroup(
-                key = "${grouping.name}_${idx}_$label",
-                dateLabel = label,
-                items = groupItems
-            )
-        }
-    }
+    private data class QueryConfig(
+        val filter: MediaFilter,
+        val searchQuery: String,
+        val prefs: UserPreferences
+    )
 
     fun refresh() {
         viewModelScope.launch {
@@ -169,7 +188,7 @@ class HomeViewModel @Inject constructor(
 
     fun setFilter(filter: MediaFilter) {
         activeFilter.value = filter
-        selectedIds.value = emptySet()
+        clearSelection()
     }
 
     fun toggleSearch(active: Boolean) {
@@ -181,17 +200,53 @@ class HomeViewModel @Inject constructor(
         searchQuery.value = query
     }
 
+    fun toggleSelect(item: MediaItem) {
+        val current = selectedIds.value
+        selectedIds.value = if (item.id in current) {
+            selectedItemsCache.remove(item.id)
+            current - item.id
+        } else {
+            selectedItemsCache[item.id] = item
+            current + item.id
+        }
+    }
+
     fun toggleSelect(mediaId: Long) {
         val current = selectedIds.value
-        selectedIds.value = if (mediaId in current) current - mediaId else current + mediaId
+        selectedIds.value = if (mediaId in current) {
+            selectedItemsCache.remove(mediaId)
+            current - mediaId
+        } else {
+            current + mediaId
+        }
     }
 
     fun selectAll() {
-        selectedIds.value = uiState.value.allItems.map { it.id }.toSet()
+        viewModelScope.launch {
+            val activeQuery = if (isSearchActive.value) searchQuery.value.trim() else ""
+            val ids = mediaRepository.getFilteredMediaIds(
+                filter = activeFilter.value,
+                sortOrder = uiState.value.preferences.mediaSortOrder,
+                searchQuery = activeQuery
+            )
+            selectedIds.value = ids.toSet()
+        }
     }
 
     fun clearSelection() {
+        selectedItemsCache.clear()
         selectedIds.value = emptySet()
+    }
+
+    private suspend fun resolveSelectedItems(): List<MediaItem> {
+        val ids = selectedIds.value
+        if (ids.isEmpty()) return emptyList()
+        val cached = ids.mapNotNull { selectedItemsCache[it] }
+        val missingIds = ids.filterTo(mutableSetOf()) { !selectedItemsCache.containsKey(it) }
+        if (missingIds.isEmpty()) return cached
+        val loadedMissing = mediaRepository.getMediaItemsByIds(missingIds)
+        loadedMissing.forEach { selectedItemsCache[it.id] = it }
+        return (cached + loadedMissing).distinctBy { it.id }
     }
 
     fun cycleTimelineGrouping() {
@@ -216,7 +271,7 @@ class HomeViewModel @Inject constructor(
 
     fun toggleFavoriteSelected() {
         viewModelScope.launch {
-            val items = uiState.value.selectedItems
+            val items = resolveSelectedItems()
             items.forEach { mediaRepository.toggleFavorite(it) }
             clearSelection()
         }
@@ -224,7 +279,7 @@ class HomeViewModel @Inject constructor(
 
     fun togglePinSelected() {
         viewModelScope.launch {
-            val items = uiState.value.selectedItems
+            val items = resolveSelectedItems()
             items.forEach { mediaRepository.togglePinned(it) }
             clearSelection()
         }
@@ -232,7 +287,7 @@ class HomeViewModel @Inject constructor(
 
     fun hideSelected() {
         viewModelScope.launch {
-            val items = uiState.value.selectedItems
+            val items = resolveSelectedItems()
             mediaRepository.setMediaHidden(items, true)
             clearSelection()
         }
@@ -240,7 +295,7 @@ class HomeViewModel @Inject constructor(
 
     fun moveSelectedToVault() {
         viewModelScope.launch {
-            val items = uiState.value.selectedItems
+            val items = resolveSelectedItems()
             if (items.isEmpty()) return@launch
             processingMessage.value = UiText.StringResource(UiR.string.encrypting_please_wait, items.size)
             val descriptors = items.map { item ->
@@ -322,7 +377,7 @@ class HomeViewModel @Inject constructor(
 
     fun shareSelected() {
         viewModelScope.launch {
-            val items = uiState.value.selectedItems
+            val items = resolveSelectedItems()
             if (items.isEmpty()) return@launch
             val stripGps = uiState.value.preferences.removeExifGpsByDefault
             val uris = items.mapNotNull { item ->
@@ -347,7 +402,7 @@ class HomeViewModel @Inject constructor(
     fun deleteSelected(moveToTrash: Boolean = true) {
         pendingDeleteToTrash = moveToTrash
         viewModelScope.launch {
-            val items = uiState.value.selectedItems
+            val items = resolveSelectedItems()
             if (items.isEmpty()) return@launch
             when (
                 val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(

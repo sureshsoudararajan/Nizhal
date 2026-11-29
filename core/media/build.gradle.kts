@@ -41,9 +41,11 @@ dependencies {
     implementation(libs.work.runtime.ktx)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
+    api(libs.paging.runtime)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.paging.testing)
 }

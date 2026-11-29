@@ -55,9 +55,11 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
+    implementation(libs.paging.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.paging.testing)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
 }

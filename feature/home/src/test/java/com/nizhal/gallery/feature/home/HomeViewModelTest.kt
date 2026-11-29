@@ -2,6 +2,7 @@ package com.nizhal.gallery.feature.home
 
 import android.content.Context
 import android.net.Uri
+import androidx.paging.testing.asSnapshot
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.MediaSortOrder
@@ -124,22 +125,28 @@ class HomeViewModelTest {
         val vault = VaultManager(context, fakeVaultDao)
         val vm = HomeViewModel(repo, prefs, vault)
 
-        val loaded = vm.uiState.first { !it.isLoading }
-        assertEquals(2, loaded.allItems.size)
+        val initialMedia = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>()
+        assertEquals(2, initialMedia.size)
+        assertTrue(vm.pagedTimeline.asSnapshot().any { it is HomeTimelineItem.Header })
 
         vm.setFilter(MediaFilter.VIDEOS)
-        val videoState = vm.uiState.first { it.activeFilter == MediaFilter.VIDEOS && !it.isLoading }
-        assertEquals(1, videoState.allItems.size)
-        assertEquals("VID_002.mp4", videoState.allItems.first().name)
+        vm.uiState.first { it.activeFilter == MediaFilter.VIDEOS }
+        val videoMedia = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>()
+        assertEquals(1, videoMedia.size)
+        assertEquals("VID_002.mp4", videoMedia.first().item.name)
 
         vm.setFilter(MediaFilter.ALL)
         vm.toggleSearch(true)
         vm.updateSearchQuery("IMG_001")
-        val searchState = vm.uiState.first { it.searchQuery == "IMG_001" && it.activeFilter == MediaFilter.ALL }
-        assertEquals(1, searchState.allItems.size)
+        vm.uiState.first { it.searchQuery == "IMG_001" && it.activeFilter == MediaFilter.ALL }
+        val searchMedia = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>()
+        assertEquals(1, searchMedia.size)
+        assertEquals("IMG_001.jpg", searchMedia.first().item.name)
 
         vm.toggleSearch(false)
-        vm.uiState.first { !it.isSearchActive && it.allItems.size == 2 }
+        vm.uiState.first { !it.isSearchActive }
+        val restoredMedia = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>()
+        assertEquals(2, restoredMedia.size)
         vm.selectAll()
         val selectedState = vm.uiState.first { it.selectedIds.size == 2 }
         assertTrue(selectedState.inSelectionMode)
@@ -182,8 +189,9 @@ class HomeViewModelTest {
             }
         }
         try {
-            vm.uiState.first { it.allItems.isNotEmpty() }
-            vm.toggleSelect(1L)
+            val loaded = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>()
+            assertTrue(loaded.isNotEmpty())
+            vm.toggleSelect(loaded.first { it.item.id == 1L }.item)
             vm.uiState.first { 1L in it.selectedIds }
             vm.moveSelectedToVault()
 
