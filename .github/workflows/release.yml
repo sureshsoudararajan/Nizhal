@@ -63,8 +63,14 @@ jobs:
 
       - name: Compute version metadata from tag
         id: version
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag_name || github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          TAG="$TAG_INPUT"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "ERROR: Invalid release tag format: '$TAG'. Expected vX.Y.Z or vX.Y.Z-prerelease" >&2
+            exit 1
+          fi
           CLEAN="${TAG#v}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "${CLEAN%%-*}"
           MAJOR="${MAJOR//[^0-9]/}"
@@ -75,9 +81,11 @@ jobs:
           PATCH="${PATCH:-0}"
           VC=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           if [ "$VC" -lt 1 ]; then VC=1; fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "name=$CLEAN" >> "$GITHUB_OUTPUT"
-          echo "code=$VC" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$TAG"
+            echo "name=$CLEAN"
+            echo "code=$VC"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -103,8 +111,13 @@ jobs:
         run: ./gradlew :app:assembleDebug --max-workers=2
 
       - name: Verify APK signatures and prepare release assets
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "ERROR: Invalid tag in outputs" >&2
+            exit 1
+          fi
           mkdir -p dist
           APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)"
           if [ -z "$APKSIGNER" ]; then
