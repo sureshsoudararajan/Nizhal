@@ -1,27 +1,21 @@
-# Nizhal ProGuard Rules
--keepattributes *Annotation*
+# Nizhal R8 / ProGuard Rules
+# Rely on consumer rules shipped by Hilt, Coil, Media3, WorkManager, and AndroidX.
+-keepattributes *Annotation*,Signature
 -keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Hilt
--keep class dagger.hilt.** { *; }
--keep class javax.inject.** { *; }
-
-# Room
+# Room databases and entities inspected at runtime via annotations
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 
-# Coil
--keep class coil.** { *; }
-
-# Media3
--keep class androidx.media3.** { *; }
-
-# Keep data classes
--keep class com.nizhal.gallery.core.media.model.** { *; }
--keep class com.nizhal.gallery.core.database.entity.** { *; }
-
 # Strip debug-only AppLogger calls in release builds
 -assumenosideeffects class com.nizhal.gallery.core.common.AppLogger {
+    public static void d(...);
+    public static void i(...);
+    public static void w(...);
+    public static void e(...);
     public void d(...);
+    public void i(...);
     public void w(...);
+    public void e(...);
 }
