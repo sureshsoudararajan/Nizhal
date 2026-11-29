@@ -363,4 +363,19 @@
     <string name="meta_audio_channels">Audio Channels</string>
     <string name="meta_gps_coordinates">GPS Coordinates</string>
     <string name="meta_gps_altitude">GPS Altitude</string>
+
+    <!-- Accessibility Semantics -->
+    <string name="cd_move_tab_up">Move tab up</string>
+    <string name="cd_open_media">Open media</string>
+    <string name="cd_toggle_selection">Toggle selection</string>
+    <string name="cd_select_item">Select item</string>
+    <string name="cd_open_album">Open album</string>
+    <string name="cd_external_image_preview">Media preview</string>
+    <string name="cd_color_swatch_index">Color swatch %d</string>
+    <string name="cd_expand_section">Expand</string>
+    <string name="cd_collapse_section">Collapse</string>
+    <string name="state_selected">Selected</string>
+    <string name="state_not_selected">Not selected</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
 </resources>

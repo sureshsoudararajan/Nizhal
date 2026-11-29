@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -392,12 +393,14 @@ private fun HiddenFilesBannerAlbumCard(
     onClick: () -> Unit
 ) {
     val extended = LocalNizhalColors.current
+    val openAlbumLabel = stringResource(R.string.cd_open_album)
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {}
+            .clickable(onClickLabel = openAlbumLabel, onClick = onClick)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -464,6 +467,7 @@ private fun AlbumCard(
     onResetCover: () -> Unit
 ) {
     val extended = LocalNizhalColors.current
+    val openAlbumLabel = stringResource(R.string.cd_open_album)
     var menuExpanded by remember { mutableStateOf(false) }
 
     Card(
@@ -471,7 +475,8 @@ private fun AlbumCard(
         colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {}
+            .clickable(onClickLabel = openAlbumLabel, onClick = onClick)
     ) {
         Column {
             Box(

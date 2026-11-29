@@ -354,4 +354,19 @@
     <string name="meta_audio_channels">ஒலி தடங்கள்</string>
     <string name="meta_gps_coordinates">GPS ஆயத்தொலைவுகள்</string>
     <string name="meta_gps_altitude">GPS உயரம்</string>
+
+    <!-- Accessibility Semantics -->
+    <string name="cd_move_tab_up">தாவலை மேலே நகர்த்து</string>
+    <string name="cd_open_media">ஊடகத்தைத் திற</string>
+    <string name="cd_toggle_selection">தேர்வை மாற்று</string>
+    <string name="cd_select_item">உருப்படியைத் தேர்ந்தெடு</string>
+    <string name="cd_open_album">ஆல்பத்தைத் திற</string>
+    <string name="cd_external_image_preview">ஊடக முன்னோட்டம்</string>
+    <string name="cd_color_swatch_index">வண்ண மாதிரி %d</string>
+    <string name="cd_expand_section">விரிவாக்கு</string>
+    <string name="cd_collapse_section">சுருக்கு</string>
+    <string name="state_selected">தேர்ந்தெடுக்கப்பட்டது</string>
+    <string name="state_not_selected">தேர்ந்தெடுக்கப்படவில்லை</string>
+    <string name="state_expanded">விரிவாக்கப்பட்டது</string>
+    <string name="state_collapsed">சுருக்கப்பட்டது</string>
 </resources>

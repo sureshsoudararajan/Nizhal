@@ -76,6 +76,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -476,7 +479,9 @@ private fun MediaGridContent(
                         text = group.dateLabel,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 10.dp)
+                            .semantics { heading() }
                     )
                 }
                 items(
@@ -548,15 +553,30 @@ private fun MediaListContent(
                     text = group.dateLabel,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .semantics { heading() }
                 )
             }
             items(group.items, key = { "list_${it.id}" }) { item: MediaItem ->
                 val selected = item.id in uiState.selectedIds
+                val selectedState = stringResource(R.string.state_selected)
+                val notSelectedState = stringResource(R.string.state_not_selected)
+                val clickLabel = stringResource(
+                    if (uiState.inSelectionMode) R.string.cd_toggle_selection else R.string.cd_open_media
+                )
+                val selectLabel = stringResource(R.string.cd_select_item)
                 ListItem(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            if (uiState.inSelectionMode || selected) {
+                                stateDescription = if (selected) selectedState else notSelectedState
+                            }
+                        }
                         .combinedClickable(
+                            onClickLabel = clickLabel,
+                            onLongClickLabel = selectLabel,
                             onClick = {
                                 if (uiState.inSelectionMode) onToggleSelect(item.id)
                                 else onOpenMedia(item.id)

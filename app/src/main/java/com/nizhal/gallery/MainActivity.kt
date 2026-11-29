@@ -265,7 +265,7 @@ class MainActivity : AppCompatActivity() {
                             } else {
                                 AsyncImage(
                                     model = pendingExternalUri,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(UiR.string.cd_external_image_preview),
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )

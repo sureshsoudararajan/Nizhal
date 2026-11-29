@@ -82,6 +82,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -520,22 +524,39 @@ fun PhotoEditorScreen(
                                                 )
                                             }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            frameColors.forEach { argb ->
+                                        val selectedState = stringResource(R.string.state_selected)
+                                        val notSelectedState = stringResource(R.string.state_not_selected)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            frameColors.forEachIndexed { index, argb ->
+                                                val isColorSelected = uiState.params.frameColorArgb == argb
+                                                val swatchCd = stringResource(R.string.cd_color_swatch_index, index + 1)
                                                 Box(
+                                                    contentAlignment = Alignment.Center,
                                                     modifier = Modifier
-                                                        .size(28.dp)
+                                                        .size(48.dp)
                                                         .clip(CircleShape)
-                                                        .background(Color(argb))
-                                                        .border(
-                                                            width = if (uiState.params.frameColorArgb == argb) 3.dp else 1.dp,
-                                                            color = if (uiState.params.frameColorArgb == argb) {
-                                                                MaterialTheme.colorScheme.primary
-                                                            } else Color.Gray,
-                                                            shape = CircleShape
-                                                        )
-                                                        .clickable { viewModel.setFrame(frameColorArgb = argb) }
-                                                )
+                                                        .semantics {
+                                                            contentDescription = swatchCd
+                                                            stateDescription = if (isColorSelected) selectedState else notSelectedState
+                                                        }
+                                                        .clickable(role = Role.RadioButton) {
+                                                            viewModel.setFrame(frameColorArgb = argb)
+                                                        }
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(argb))
+                                                            .border(
+                                                                width = if (isColorSelected) 3.dp else 1.dp,
+                                                                color = if (isColorSelected) {
+                                                                    MaterialTheme.colorScheme.primary
+                                                                } else Color.Gray,
+                                                                shape = CircleShape
+                                                            )
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -543,23 +564,39 @@ fun PhotoEditorScreen(
 
                                 EditorTool.DRAW -> {
                                     val palette = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.White, Color.Black)
+                                    val selectedState = stringResource(R.string.state_selected)
+                                    val notSelectedState = stringResource(R.string.state_not_selected)
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
                                     ) {
-                                        palette.forEach { c ->
+                                        palette.forEachIndexed { index, c ->
+                                            val isColorSelected = drawColor == c
+                                            val swatchCd = stringResource(R.string.cd_color_swatch_index, index + 1)
                                             Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(30.dp)
+                                                    .size(48.dp)
                                                     .clip(CircleShape)
-                                                    .background(c)
-                                                    .border(
-                                                        width = if (drawColor == c) 3.dp else 1.dp,
-                                                        color = if (drawColor == c) MaterialTheme.colorScheme.primary else Color.Gray,
-                                                        shape = CircleShape
-                                                    )
-                                                    .clickable { drawColor = c }
-                                            )
+                                                    .semantics {
+                                                        contentDescription = swatchCd
+                                                        stateDescription = if (isColorSelected) selectedState else notSelectedState
+                                                    }
+                                                    .clickable(role = Role.RadioButton) { drawColor = c }
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
+                                                        .background(c)
+                                                        .border(
+                                                            width = if (isColorSelected) 3.dp else 1.dp,
+                                                            color = if (isColorSelected) MaterialTheme.colorScheme.primary else Color.Gray,
+                                                            shape = CircleShape
+                                                        )
+                                                )
+                                            }
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(8.dp))

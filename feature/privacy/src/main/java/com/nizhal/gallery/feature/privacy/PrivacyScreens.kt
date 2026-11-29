@@ -112,6 +112,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -175,6 +177,9 @@ fun AppLockScreen(
     var pinInput by remember { mutableStateOf("") }
     var isVerifying by remember { mutableStateOf(false) }
     val verifyScope = rememberCoroutineScope()
+    val msgPinIncorrect = stringResource(R.string.current_pin_incorrect)
+    val msgRecoveryInvalid = stringResource(R.string.recovery_code_invalid)
+    val msgAnswersMismatch = stringResource(R.string.security_answers_mismatch)
     var showRecoveryDialog by remember { mutableStateOf(false) }
     var recoveryInput by remember { mutableStateOf("") }
     var showSecurityQuestionsUnlock by remember { mutableStateOf(false) }
@@ -786,7 +791,7 @@ fun VaultScreen(
                         } else {
                             if (uiState.vaultItems.isNotEmpty()) {
                                 IconButton(onClick = viewModel::selectAllVault) {
-                                    Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.cd_select))
+                                    Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                                 }
                             }
                             IconButton(onClick = viewModel::rebuildVaultIndex) {
@@ -915,6 +920,12 @@ fun VaultScreen(
                                     .build()
                             }
                             val isSelected = item.id in uiState.selectedVaultIds
+                            val selectedState = stringResource(R.string.state_selected)
+                            val notSelectedState = stringResource(R.string.state_not_selected)
+                            val clickActionLabel = stringResource(
+                                if (inSelection) R.string.cd_toggle_selection else R.string.cd_open_media
+                            )
+                            val selectActionLabel = stringResource(R.string.cd_select_item)
                             Card(
                                 shape = RoundedCornerShape(10.dp),
                                 colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
@@ -929,7 +940,14 @@ fun VaultScreen(
                                             )
                                         } else Modifier
                                     )
+                                    .semantics(mergeDescendants = true) {
+                                        if (inSelection || isSelected) {
+                                            stateDescription = if (isSelected) selectedState else notSelectedState
+                                        }
+                                    }
                                     .combinedClickable(
+                                        onClickLabel = clickActionLabel,
+                                        onLongClickLabel = selectActionLabel,
                                         onClick = {
                                             if (inSelection) {
                                                 viewModel.toggleVaultSelection(item.id)
@@ -1127,6 +1145,9 @@ private fun FullScreenVaultImportDialog(
                         ) {
                             items(filtered, key = { it.id }) { item ->
                                 val isSel = item.id in selectedIds
+                                val selectedState = stringResource(R.string.state_selected)
+                                val notSelectedState = stringResource(R.string.state_not_selected)
+                                val toggleLabel = stringResource(R.string.cd_toggle_selection)
                                 Box(
                                     modifier = Modifier
                                         .aspectRatio(1f)
@@ -1140,7 +1161,10 @@ private fun FullScreenVaultImportDialog(
                                                 )
                                             } else Modifier
                                         )
-                                        .clickable { onToggleId(item.id) }
+                                        .semantics(mergeDescendants = true) {
+                                            stateDescription = if (isSel) selectedState else notSelectedState
+                                        }
+                                        .clickable(onClickLabel = toggleLabel) { onToggleId(item.id) }
                                 ) {
                                     AsyncImage(
                                         model = item.uri,
@@ -1844,6 +1868,9 @@ private fun IdentityVerificationBlock(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     val verifyScope = rememberCoroutineScope()
+    val msgPinIncorrect = stringResource(R.string.current_pin_incorrect)
+    val msgRecoveryInvalid = stringResource(R.string.recovery_code_invalid)
+    val msgAnswersMismatch = stringResource(R.string.security_answers_mismatch)
     val lockoutDisplay = if (isLockedOut) {
         stringResource(R.string.lockout_wait_message, formatLockoutDuration(lockoutRemainingSeconds))
     } else null
@@ -1968,9 +1995,9 @@ private fun IdentityVerificationBlock(
                             onVerified()
                         } else {
                             errorMsg = when (mode) {
-                                IdentityVerifyMode.PIN -> context.getString(R.string.current_pin_incorrect)
-                                IdentityVerifyMode.RECOVERY_CODE -> context.getString(R.string.recovery_code_invalid)
-                                IdentityVerifyMode.SECURITY_QUESTIONS -> context.getString(R.string.security_answers_mismatch)
+                                IdentityVerifyMode.PIN -> msgPinIncorrect
+                                IdentityVerifyMode.RECOVERY_CODE -> msgRecoveryInvalid
+                                IdentityVerifyMode.SECURITY_QUESTIONS -> msgAnswersMismatch
                             }
                         }
                     }

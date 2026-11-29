@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +56,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -141,6 +144,11 @@ fun DeviceInfoScreen(
 
                 items(uiState.categories, key = { it.id }) { category ->
                     val expanded = expandedState[category.id] ?: false
+                    val expandedStateLabel = stringResource(R.string.state_expanded)
+                    val collapsedStateLabel = stringResource(R.string.state_collapsed)
+                    val toggleActionLabel = stringResource(
+                        if (expanded) R.string.cd_collapse_section else R.string.cd_expand_section
+                    )
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
@@ -151,7 +159,13 @@ fun DeviceInfoScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { expandedState[category.id] = !expanded }
+                                    .heightIn(min = 48.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        stateDescription = if (expanded) expandedStateLabel else collapsedStateLabel
+                                    }
+                                    .clickable(onClickLabel = toggleActionLabel) {
+                                        expandedState[category.id] = !expanded
+                                    }
                             ) {
                                 Icon(
                                     imageVector = categoryIcon(category.id),
@@ -177,6 +191,8 @@ fun DeviceInfoScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .semantics(mergeDescendants = true) {}
                                                 .clickable { copyText(entry.label, entry.value) }
                                                 .padding(vertical = 8.dp)
                                         ) {

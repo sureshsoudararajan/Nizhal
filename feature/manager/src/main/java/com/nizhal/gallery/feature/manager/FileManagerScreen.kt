@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,6 +87,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -617,11 +620,21 @@ private fun FilesTabContent(
 
         items(uiState.filteredFiles, key = { it.id }) { item ->
             val selected = item.id in uiState.selectedIds
+            val selectedState = stringResource(R.string.state_selected)
+            val notSelectedState = stringResource(R.string.state_not_selected)
+            val clickLabel = stringResource(
+                if (uiState.selectedIds.isNotEmpty()) R.string.cd_toggle_selection else R.string.cd_open_media
+            )
             ListItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable {
+                    .semantics(mergeDescendants = true) {
+                        if (uiState.selectedIds.isNotEmpty() || selected) {
+                            stateDescription = if (selected) selectedState else notSelectedState
+                        }
+                    }
+                    .clickable(onClickLabel = clickLabel) {
                         if (uiState.selectedIds.isNotEmpty()) onToggleSelect(item.id)
                         else onOpenMedia(item.id)
                     },
@@ -706,11 +719,18 @@ private fun UtilitiesTabContent(
                 LazyColumn(modifier = Modifier.height(340.dp)) {
                     items(uiState.allItems.take(250), key = { "pick_${it.id}" }) { item ->
                         val isSel = item.id in uiState.selectedIds
+                        val selectedState = stringResource(R.string.state_selected)
+                        val notSelectedState = stringResource(R.string.state_not_selected)
+                        val toggleLabel = stringResource(R.string.cd_toggle_selection)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onToggleSelect(item.id) }
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    stateDescription = if (isSel) selectedState else notSelectedState
+                                }
+                                .clickable(onClickLabel = toggleLabel) { onToggleSelect(item.id) }
                                 .padding(vertical = 6.dp)
                         ) {
                             AsyncImage(

@@ -62,6 +62,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -422,16 +426,18 @@ fun AppearanceScreen(
                             Color(0xFF8E24AA), Color(0xFFF9A825), Color(0xFF455A64)
                         )
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.horizontalScroll(rememberScrollState())
                         ) {
-                            quickSwatches.forEach { sw ->
+                            quickSwatches.forEachIndexed { index, sw ->
+                                val swatchCd = stringResource(R.string.cd_color_swatch_index, index + 1)
                                 Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(sw)
-                                        .clickable {
+                                        .semantics { contentDescription = swatchCd }
+                                        .clickable(role = Role.Button) {
                                             isEditingCustomWheel = true
                                             val hsv = FloatArray(3)
                                             android.graphics.Color.colorToHSV(sw.toArgb(), hsv)
@@ -440,7 +446,14 @@ fun AppearanceScreen(
                                             stagedValue = hsv[2].coerceAtLeast(0.15f)
                                             syncHexFromHsv(stagedHue, stagedSaturation, stagedValue)
                                         }
-                                )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(sw)
+                                    )
+                                }
                             }
                         }
 

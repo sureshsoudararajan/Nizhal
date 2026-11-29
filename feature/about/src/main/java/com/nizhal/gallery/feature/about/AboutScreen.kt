@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -302,11 +305,22 @@ fun AboutScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
+                        val expandedStateLabel = stringResource(R.string.state_expanded)
+                        val collapsedStateLabel = stringResource(R.string.state_collapsed)
+                        val toggleLicensesLabel = stringResource(
+                            if (licensesExpanded) R.string.cd_collapse_section else R.string.cd_expand_section
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { licensesExpanded = !licensesExpanded }
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    stateDescription = if (licensesExpanded) expandedStateLabel else collapsedStateLabel
+                                }
+                                .clickable(onClickLabel = toggleLicensesLabel) {
+                                    licensesExpanded = !licensesExpanded
+                                }
                         ) {
                             Icon(Icons.Filled.Favorite, null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))

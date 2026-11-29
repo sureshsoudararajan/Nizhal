@@ -62,6 +62,7 @@ import com.nizhal.gallery.core.datastore.ColorPreset
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.asString
+import kotlinx.coroutines.launch
 import com.nizhal.gallery.core.ui.components.NizhalDivider
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SupportDeveloperCard
@@ -343,7 +344,11 @@ fun SettingsScreen(
                                 )
                                 if (idx > 0) {
                                     IconButton(onClick = { viewModel.moveNavTabUp(tab) }) {
-                                        Icon(Icons.Filled.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(
+                                            Icons.Filled.ArrowUpward,
+                                            contentDescription = stringResource(R.string.cd_move_tab_up),
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }

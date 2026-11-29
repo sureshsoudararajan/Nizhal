@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
@@ -76,12 +78,26 @@ fun MediaThumbnail(
         label = "thumbBorder"
     )
 
+    val selectedState = stringResource(R.string.state_selected)
+    val notSelectedState = stringResource(R.string.state_not_selected)
+    val clickActionLabel = stringResource(
+        if (inSelectionMode) R.string.cd_toggle_selection else R.string.cd_open_media
+    )
+    val selectActionLabel = stringResource(R.string.cd_select_item)
+
     Box(
         modifier = modifier
             .aspectRatio(1f)
             .clip(NizhalShapeTokens.Thumbnail)
             .background(extended.cardSurface)
+            .semantics(mergeDescendants = true) {
+                if (inSelectionMode || isSelected) {
+                    stateDescription = if (isSelected) selectedState else notSelectedState
+                }
+            }
             .combinedClickable(
+                onClickLabel = clickActionLabel,
+                onLongClickLabel = selectActionLabel,
                 onClick = onClick,
                 onLongClick = onLongClick
             )
@@ -196,7 +212,7 @@ fun MediaThumbnail(
             ) {
                 Icon(
                     imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = stringResource(R.string.cd_selected),
+                    contentDescription = if (isSelected) stringResource(R.string.cd_selected) else null,
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
                     modifier = Modifier.size(22.dp)
                 )
