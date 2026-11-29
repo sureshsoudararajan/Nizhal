@@ -78,16 +78,9 @@ jobs:
             echo "ERROR: Invalid release tag format: '$TAG'. Expected vX.Y.Z or vX.Y.Z-prerelease" >&2
             exit 1
           fi
+          chmod +x scripts/compute_version_code.sh
+          VC="$(scripts/compute_version_code.sh "$TAG")"
           CLEAN="${TAG#v}"
-          IFS='.' read -r MAJOR MINOR PATCH <<< "${CLEAN%%-*}"
-          MAJOR="${MAJOR//[^0-9]/}"
-          MINOR="${MINOR//[^0-9]/}"
-          PATCH="${PATCH//[^0-9]/}"
-          MAJOR="${MAJOR:-1}"
-          MINOR="${MINOR:-0}"
-          PATCH="${PATCH:-0}"
-          VC=$((MAJOR * 10000 + MINOR * 100 + PATCH))
-          if [ "$VC" -lt 1 ]; then VC=1; fi
           {
             echo "tag=$TAG"
             echo "name=$CLEAN"
