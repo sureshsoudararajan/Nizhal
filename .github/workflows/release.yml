@@ -141,7 +141,21 @@ jobs:
             echo "ERROR: Debug APK not found"
             exit 1
           fi
-          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          if [ -f app/build/outputs/mapping/release/mapping.txt ]; then
+            cp app/build/outputs/mapping/release/mapping.txt "dist/nizhal-${TAG}-mapping.txt"
+          else
+            echo "ERROR: R8 mapping.txt not found"
+            exit 1
+          fi
+          ./gradlew cyclonedxBom --max-workers=2
+          if [ -f build/reports/cyclonedx/bom.json ]; then
+            cp build/reports/cyclonedx/bom.json "dist/nizhal-${TAG}-sbom.cdx.json"
+          else
+            echo "ERROR: CycloneDX SBOM not found"
+            exit 1
+          fi
+          python3 scripts/extract_changelog.py "$TAG" CHANGELOG.md > dist/RELEASE_NOTES.md
+          (cd dist && sha256sum *.apk *-mapping.txt *-sbom.cdx.json > SHA256SUMS.txt)
           ls -lh dist/
 
       - name: Publish GitHub Release
@@ -149,9 +163,12 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Nizhal ${{ steps.version.outputs.tag }}
-          generate_release_notes: true
+          body_path: dist/RELEASE_NOTES.md
+          generate_release_notes: false
           files: |
             dist/*.apk
+            dist/*-mapping.txt
+            dist/*-sbom.cdx.json
             dist/SHA256SUMS.txt
 
       - name: Clean up temporary keystore
