@@ -118,12 +118,12 @@ flowchart LR
     WrapKey -->|Photos & Images| NZL2["NZL2 / NZL4 Archive\nAuthenticated Header + Wrapped Key + AES-256-GCM Payload"]
     WrapKey -->|Videos & Large Media| NZL3["NZL3 / NZL4 Chunked Archive\n1 MiB Chunks + XOR Chunk Nonce + Chunk Index AAD"]
 
-    NZL2 -->|Vault Grid| ThumbMem["Encrypted .thumb Sidecar -> In-Memory Coil Fetcher\n(No Disk Cache; Memory Cache Cleared on Lock)"]
-    NZL2 -->|Vault Image Pager| Preview["Decrypt to cacheDir/vault_preview on Demand\n(Wiped on Lock, Timeout, Exit & Cold Start)"]
+    NZL2 -->|Vault Grid| ThumbMem["Encrypted .thumb Sidecar -> In-Memory Coil Fetcher\nNo Disk Cache; Memory Cache Cleared on Lock"]
+    NZL2 -->|Vault Image Pager| Preview["Decrypt to cacheDir/vault_preview on Demand\nWiped on Lock, Timeout, Exit & Cold Start"]
     NZL3 -->|vault://stream/id| Stream["VaultRandomAccessReader + VaultStreamDataSource\nO(1) Chunk Seek in ~1 MiB RAM"]
-    Stream --> Exo["AndroidX Media3 ExoPlayer\n(Zero Plaintext Disk File)"]
+    Stream --> Exo["AndroidX Media3 ExoPlayer\nZero Plaintext Disk File"]
 
-    Pin["PIN / Recovery Code / Answers"] -->|PBKDF2WithHmacSHA256\n100,000 iters (v2) + 16B Salt| EncPrefs["Encrypted DataStore\n(AndroidKeyStore AES-256-GCM)"]
+    Pin["PIN / Recovery Code / Answers"] -->|"PBKDF2WithHmacSHA256<br/>100,000 iters v2 + 16B Salt"| EncPrefs["Encrypted DataStore\nAndroidKeyStore AES-256-GCM"]
 ```
 
 ### 3. CI / Signed Release Pipeline
