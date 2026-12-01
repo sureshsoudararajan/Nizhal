@@ -14,17 +14,17 @@ Thank you for contributing to **Nizhal**! Every improvement keeps the app fast, 
 
 ### Verification Commands
 
-Before submitting any pull request, make sure unit tests, build, and lint pass locally:
+Before submitting any pull request, make sure unit tests, build, i18n parity, and lint/static checks pass locally:
 
 ```bash
-# Run all unit test suites
-./gradlew testDebugUnitTest
+# Run EN/TA localization parity & literal checks
+python3 scripts/check_i18n.py
 
-# Build debug APK
-./gradlew :app:assembleDebug
+# Run all unit test suites & security coverage gate
+./gradlew testDebugUnitTest :core:security:jacocoTestDebugUnitTestCoverageVerification
 
-# Run Android Lint checks
-./gradlew :app:lintDebug
+# Run Detekt, ktlint, Android Lint & build debug APK
+./gradlew detekt ktlintCheck lint :app:assembleDebug
 ```
 
 > [!TIP]

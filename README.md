@@ -2,7 +2,7 @@
 
 **A completely offline, open-source, Material 3 photo & video gallery for Android — engineered for speed, complete on-device privacy, hardware-backed encryption, and zero network telemetry.**
 
-> **Version `1.0.1`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
+> **Version `1.1.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%20(Android%208.0)-3DDC84.svg?logo=android)](app/build.gradle.kts)
@@ -35,7 +35,7 @@
 ## Core Features
 
 ### Media Browsing, Viewer & Playback
-- **Adaptive Timeline & Grid:** Day, month, or year timeline grouping with configurable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, and multi-selection batch actions (move to Vault, favorite, share, move to Trash, delete permanently).
+- **Adaptive Paging 3 Timeline & Grid:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with day/month/year grouping, configurable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, and TalkBack-accessible multi-selection batch actions (move to Vault, favorite, share, move to Trash, delete permanently).
 - **Full-Screen Pager Viewer:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, and wallpaper setter (Home / Lock / Both).
 - **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Right-side vertical swipe for sound and left-side vertical swipe for brightness with live bar HUDs, `-10s` / `+10s` seek buttons and double-tap seek, Portrait/Landscape orientation toggle, automatic clean Picture-in-Picture (PiP) on minimize, speed/audio/subtitle track switching, playback position memory, mute-on-start toggle, and direct `vault://stream/` encrypted streaming.
 - **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, and `.nomedia` toggle support.
@@ -44,8 +44,10 @@
 - Crop, freeform/aspect ratio transforms, rotate (90°/180°/270°), flip (horizontal/vertical), brightness/contrast/saturation/warmth sliders, color presets, draw/annotate overlays, and clean export without overwriting originals unless requested.
 
 ### File Manager & Cleanup Utilities
-- **Storage Inspector:** Live internal storage bar + separate Photos/Videos breakdown + **Storage Access Framework (SAF)** integration for external SD cards and USB OTG drives.
-- **Cleanup Utilities:** Duplicate file hash finder, large video/file locator, blurry image detector, screenshot manager, and an encrypted in-app Recycle Bin (`filesDir/nizhal_trash`, AES-256-GCM) with storage quota enforcement, instant secure delete, and automatic 30-day WorkManager purge.
+- **4-Tab Manage Hub (`Storage` · `Files` · `Tools` · `Trash`):**
+  - **Storage Dashboard & Inspector:** Segmented internal usage breakdown (Photos, Videos, Cache & Trash, System & Other), **Media by Format** breakdown chips, **Top Heavy Folders** quick-open list, and per-volume `StatFs` storage bars.
+  - **External Drive (`SAF`) Explorer:** Persistent **Storage Access Framework** tree roots with nested subfolder breadcrumbs, `Up` navigation, folder creation, renaming, instant search, SHA-256 checksums, Gallery import, selected-item export, and root management for SD cards and USB OTG drives.
+  - **Files, Utilities & Encrypted Trash:** List / 3-column Grid views with quick type filters, duplicate hash finder, large video/file locator, offline **Laplacian blurry image detector**, screenshot manager with reclaimable storage totals, and an encrypted `NZLT` in-app Recycle Bin (`filesDir/nizhal_trash`, AES-256-GCM) with a `1 GiB` quota, instant secure delete, and automatic 30-day WorkManager purge.
 
 ### Private Vault & App Lock
 - **Hybrid AES-256-GCM Vault (`NZL2`, `NZL3` & `NZL4`):**
@@ -128,31 +130,33 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Tag["Git Push Tag v1.0.1"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Tag["Git Push Tag v1.1.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
     Secrets --> Tests["./gradlew testDebugUnitTest"]
     Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
     Release --> Debug["./gradlew :app:assembleDebug"]
     Debug --> Verify["apksigner verify --print-certs\n(All Release APKs Must Be Signed)"]
-    Verify --> Assets["Package Release Assets\narm64-v8a · armeabi-v7a · x86 · x86_64 · universal · debug\n+ SHA256SUMS.txt + Source Tar/Zip"]
+    Verify --> Assets["Package Release Assets\narm64-v8a · armeabi-v7a · x86 · x86_64 · universal · debug\n+ mapping.txt + sbom.cdx.json + SHA256SUMS.txt"]
 ```
 
 ---
 
 ## APK Variants & Installation
 
-Download pre-built binaries from the **[GitHub Releases (`v1.0.1`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.0.1)** page.
+Download pre-built binaries from the **[GitHub Releases (`v1.1.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.1.0)** page.
 
-### Release Asset Matrix (`v1.0.1`)
+### Release Asset Matrix (`v1.1.0`)
 
 | File Name | ABI / Variant | Recommended For | Signing Status |
 | :--- | :--- | :--- | :--- |
-| `nizhal-v1.0.1-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
-| `nizhal-v1.0.1-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
-| `nizhal-v1.0.1-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
-| `nizhal-v1.0.1-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
-| `nizhal-v1.0.1-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
-| `nizhal-v1.0.1-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
-| `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every APK download | Checksum Manifest |
+| `nizhal-v1.1.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `nizhal-v1.1.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
+| `nizhal-v1.1.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
+| `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every release artifact | Checksum Manifest |
 
 ### Verify & Install via ADB
 
@@ -161,10 +165,10 @@ Download pre-built binaries from the **[GitHub Releases (`v1.0.1`)](https://gith
 sha256sum -c SHA256SUMS.txt
 
 # Install the arm64-v8a release APK onto a connected device
-adb install -r nizhal-v1.0.1-arm64-v8a.apk
+adb install -r nizhal-v1.1.0-arm64-v8a.apk
 
 # Or install the standalone debug APK side-by-side
-adb install -r nizhal-v1.0.1-debug.apk
+adb install -r nizhal-v1.1.0-debug.apk
 ```
 
 > [!CAUTION]
@@ -305,11 +309,11 @@ Nizhal is built by **[Suresh Soundararajan](https://github.com/sureshsoudararaja
 
 ## Support the Developer
 
-Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memories safe and makes your gallery experience better, you can support ongoing development through **GitHub Sponsors** or **UPI** (also available inside **Settings** and **About** in the app):
+Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memories safe and makes your gallery experience better, you can support ongoing development through **GitHub Sponsors** or **UPI** (featuring a **Copy UPI ID** button and an offline scannable **UPI Payment QR Code** inside **Settings** and **About**):
 
 - **Developer:** Suresh Soundararajan
 - **GitHub Sponsors:** [https://github.com/sponsors/sureshsoudararajan](https://github.com/sponsors/sureshsoudararajan)
-- **Fork / Custom Donation Handle:** Forks can inject their own optional UPI ID at build time via `-PnizhalDeveloperUpiId=<your-upi-id>` or `NIZHAL_DEVELOPER_UPI_ID` (defaults to empty so downstream forks never inherit another maintainer's address).
+- **Fork / Custom Donation Handle:** Configured via `nizhalDeveloperUpiId` in [gradle.properties](gradle.properties) and overridable at build time via `-PnizhalDeveloperUpiId=<your-upi-id>` or `NIZHAL_DEVELOPER_UPI_ID` (pass an empty value to hide the UPI section on downstream forks).
 
 ---
 
@@ -317,6 +321,6 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
 - **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
-- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.0.1`.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.1.0`.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.

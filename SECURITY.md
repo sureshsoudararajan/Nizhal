@@ -56,8 +56,9 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.0.x` | Yes | Active security patches and cryptographic maintenance |
-| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.0.0` or newer |
+| `1.1.x` | Yes | Current release with active security & cryptographic maintenance |
+| `1.0.x` | Security fixes | Upgrade to `v1.1.0` for `NZL4`, `NZLT`, fast `100,000`-iter PBKDF2 & lock hardening |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.1.0` or newer |
 
 ---
 

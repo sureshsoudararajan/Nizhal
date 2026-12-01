@@ -1,4 +1,4 @@
-# Nizhal — Development Status (`v1.0.1`)
+# Nizhal — Development Status (`v1.1.0`)
 
 This document tracks the current implementation status, module layout, and verification readiness of **Nizhal** (`com.nizhal.gallery`).
 
@@ -14,24 +14,25 @@ This document tracks the current implementation status, module layout, and verif
 | Albums, Hidden Folders & Custom Albums | Complete | [feature/albums](feature/albums), [core/database](core/database) |
 | Swipeable Media Viewer & ExoPlayer PiP | Complete | [feature/viewer](feature/viewer) |
 | Built-In Non-Destructive Media Editor | Complete | [feature/editor](feature/editor) |
-| File Manager, SAF External Storage & Utilities | Complete | [feature/manager](feature/manager), [MediaUtilitiesManager.kt](core/media/src/main/java/com/nizhal/gallery/core/media/repository/MediaUtilitiesManager.kt) |
+| 4-Tab File Manager, Storage Usage, SAF Explorer & Utilities | Complete | [FileManagerScreen.kt](feature/manager/src/main/java/com/nizhal/gallery/feature/manager/FileManagerScreen.kt), [FileManagerViewModel.kt](feature/manager/src/main/java/com/nizhal/gallery/feature/manager/FileManagerViewModel.kt), [MediaUtilitiesManager.kt](core/media/src/main/java/com/nizhal/gallery/core/media/repository/MediaUtilitiesManager.kt) |
 | `NZL2`, `NZL3` & `NZL4` Vault Crypto + Stream DataSource | Complete | [VaultManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/VaultManager.kt), [VaultStreamDataSource.kt](feature/viewer/src/main/java/com/nizhal/gallery/feature/viewer/VaultStreamDataSource.kt) |
+| Encrypted `NZLT` Recycle Bin (Quota + 30-Day Purge) | Complete | [TrashManager.kt](core/media/src/main/java/com/nizhal/gallery/core/media/repository/TrashManager.kt), [TrashPurgeWorker.kt](core/media/src/main/java/com/nizhal/gallery/core/media/worker/TrashPurgeWorker.kt) |
 | Swipeable Vault Pager + Restore Decrypt Guard | Complete | [PrivacyScreens.kt](feature/privacy/src/main/java/com/nizhal/gallery/feature/privacy/PrivacyScreens.kt) |
-| PIN, Biometric, Security Qs & `FLAG_SECURE` Recovery | Complete | [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt), [PrivacyScreens.kt](feature/privacy/src/main/java/com/nizhal/gallery/feature/privacy/PrivacyScreens.kt) |
+| Fast PBKDF2 (`100k`), Biometric, Security Qs & Done-Gated Recovery Export | Complete | [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt), [PrivacyViewModel.kt](feature/privacy/src/main/java/com/nizhal/gallery/feature/privacy/PrivacyViewModel.kt), [PrivacyScreens.kt](feature/privacy/src/main/java/com/nizhal/gallery/feature/privacy/PrivacyScreens.kt) |
 | Appearance (18 Presets + Custom HSV Wheel + AMOLED) | Complete | [Theme.kt](core/ui/src/main/java/com/nizhal/gallery/core/ui/theme/Theme.kt), [UserPreferencesRepository.kt](core/datastore/src/main/java/com/nizhal/gallery/core/datastore/UserPreferencesRepository.kt) |
-| NavBar Vault Toggle & Clear Storage Warning | Complete | [SettingsScreen.kt](feature/settings/src/main/java/com/nizhal/gallery/feature/settings/SettingsScreen.kt), [StateViews.kt](core/ui/src/main/java/com/nizhal/gallery/core/ui/components/StateViews.kt) |
-| Configurable Developer Support & About Screen | Complete | [ProjectMetadata.kt](core/common/src/main/java/com/nizhal/gallery/core/common/ProjectMetadata.kt), [StateViews.kt](core/ui/src/main/java/com/nizhal/gallery/core/ui/components/StateViews.kt), [AboutScreen.kt](feature/about/src/main/java/com/nizhal/gallery/feature/about/AboutScreen.kt) |
-| English & Tamil (`values-ta`) Localizations + i18n CI Check | Complete | [strings_v2.xml](core/ui/src/main/res/values/strings_v2.xml), [values-ta/strings_v2.xml](core/ui/src/main/res/values-ta/strings_v2.xml), [check_i18n.py](scripts/check_i18n.py) |
+| NavBar Vault Toggle & Vault-Scoped Storage Warning | Complete | [SettingsScreen.kt](feature/settings/src/main/java/com/nizhal/gallery/feature/settings/SettingsScreen.kt), [PrivacyScreens.kt](feature/privacy/src/main/java/com/nizhal/gallery/feature/privacy/PrivacyScreens.kt) |
+| Offline UPI QR Code, Copy UPI & Sponsor Support Card | Complete | [QrCodeGenerator.kt](core/ui/src/main/java/com/nizhal/gallery/core/ui/components/QrCodeGenerator.kt), [StateViews.kt](core/ui/src/main/java/com/nizhal/gallery/core/ui/components/StateViews.kt), [ProjectMetadata.kt](core/common/src/main/java/com/nizhal/gallery/core/common/ProjectMetadata.kt) |
+| English & Tamil (`values-ta`) Localizations + `UiText` + i18n CI Check | Complete | [strings_v2.xml](core/ui/src/main/res/values/strings_v2.xml), [values-ta/strings_v2.xml](core/ui/src/main/res/values-ta/strings_v2.xml), [check_i18n.py](scripts/check_i18n.py) |
 | Device & Hardware Inspector | Complete | [feature/deviceinfo](feature/deviceinfo) |
-| Hardened CI, CodeQL, Dependabot, R8 & Release Pipeline | Complete | [android-ci.yml](.github/workflows/android-ci.yml), [release.yml](.github/workflows/release.yml), [codeql.yml](.github/workflows/codeql.yml) |
+| Hardened CI, Detekt, ktlint, CodeQL, Dependabot, R8 & SBOM Pipeline | Complete | [android-ci.yml](.github/workflows/android-ci.yml), [release.yml](.github/workflows/release.yml), [codeql.yml](.github/workflows/codeql.yml) |
 
 ---
 
-## Automated Test Suites
+## Automated Test Suites (43 Unit Suites / 93 Tests + AndroidTest)
 
-- **App Module:** `AboutScreenTest`, `AccessibilitySemanticsTest`, `ColdStartActivityLockTest`, `ExternalIntentSecurityTest`, `FileProviderScopeTest`, `MainActivityLaunchTest`, `NavigationTest`, `NizhalApplicationTest`, `VaultCoilCacheIsolationTest`
-- **Core Modules:** `ExtensionsTest` (`:core:common`), `NizhalDatabaseTest`, `NizhalDatabaseMigrationTest` (`:core:database`), `UserPreferencesRepositoryTest` (`:core:datastore`), `MediaUtilitiesTest`, `MediaRepositoryImplTest`, `MediaRepositoryApi29ScopedStorageTest`, `MediaPagingBenchmarkTest`, `RecoveryExclusionMediaTest`, `TrashStorageAndPurgeTest` (`:core:media`), `AppLockManagerTest`, `AutoLockAndUpgradeSafetyTest`, `ColdStartAppLockTest`, `LockStoreRecoveryTest`, `Nzl4FormatTest`, `PathSanitizationTest`, `VaultCacheCleanupTest`, `VaultCancellationTest`, `VaultFormatAndTamperTest`, `VaultIndexRebuildTest`, `VaultManagerKeyHardeningTest`, `VaultRestoreSafetyTest`, `VaultWriteVerificationTest`, plus `AndroidKeyStoreKeyHardeningTest` (`androidTest`, `:core:security`), `ThemeTest` (`:core:ui`)
-- **Feature Modules:** `DeviceInfoViewModelTest` (`:feature:deviceinfo`), `EditorViewModelTest` (`:feature:editor`), `HomeViewModelTest` (`:feature:home`), `PrivacyViewModelTest`, `RecoveryCodeDialogTest`, `SecureWindowFlagTest` (`:feature:privacy`), `VideoPlayerUtilsTest` (`:feature:viewer`)
+- **App Module (9 suites):** `AboutScreenTest`, `AccessibilitySemanticsTest`, `ExternalIntentSecurityTest`, `FileProviderScopeTest`, `MainActivityLaunchTest`, `NavigationTest`, `NizhalApplicationTest`, `SupportDeveloperCardTest`, `VaultCoilCacheIsolationTest`
+- **Core Modules (25 suites + `androidTest`):** `ExtensionsTest` (`:core:common`), `NizhalDatabaseTest`, `NizhalDatabaseMigrationTest` (`:core:database`), `UserPreferencesRepositoryTest` (`:core:datastore`), `MediaUtilitiesTest`, `MediaRepositoryImplTest`, `MediaRepositoryApi29ScopedStorageTest`, `MediaPagingBenchmarkTest`, `RecoveryExclusionMediaTest`, `TrashStorageAndPurgeTest` (`:core:media`), `AppLockManagerTest`, `AutoLockAndUpgradeSafetyTest`, `ColdStartAppLockTest`, `LockStoreRecoveryTest`, `Nzl4FormatTest`, `PathSanitizationTest`, `VaultCacheCleanupTest`, `VaultCancellationTest`, `VaultFormatAndTamperTest`, `VaultIndexRebuildTest`, `VaultManagerKeyHardeningTest`, `VaultRestoreSafetyTest`, `VaultWriteVerificationTest` (`:core:security`, plus `AndroidKeyStoreKeyHardeningTest` `androidTest` & `85.05%` line coverage), `ThemeTest`, `QrCodeGeneratorTest` (`:core:ui`)
+- **Feature Modules (9 suites):** `DeviceInfoViewModelTest` (`:feature:deviceinfo`), `EditorViewModelTest` (`:feature:editor`), `HomeViewModelTest` (`:feature:home`), `FileManagerViewModelTest` (`:feature:manager`), `PrivacyViewModelTest`, `RecoveryCodeDialogTest`, `SecureWindowFlagTest` (`:feature:privacy`), `VaultStreamDataSourceTest`, `VideoPlayerUtilsTest` (`:feature:viewer`)
 
 ---
 

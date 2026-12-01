@@ -6,13 +6,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [1.1.0] - 2026-12-01
+
+Major security, offline UX, performance, and File Manager release for **Nizhal** (`com.nizhal.gallery`).
+
+### Added
+- **Redesigned 4-Tab Manage / File Manager (`FileManagerScreen` & `FileManagerViewModel`):**
+  - Rebuilt Manage into four structured tabs: **Storage**, **Files**, **Tools**, and **Trash**.
+  - **Storage Usage Dashboard:** Segmented internal usage card showing Photos, Videos, Cache & Trash, and System & Other percentages alongside **Media by Format** breakdown chips and **Top Heavy Folders** (tap to open folder).
+  - **Per-Volume & External Drive (`SAF`) Explorer:** Per-volume `StatFs` capacity cards, persisted SAF root auto-restoration, nested subfolder breadcrumbs with `Up` navigation, folder creation (`New Folder`), entry renaming, instant search, SHA-256 checksum computation, import to Gallery, selected-item export to SAF, and safe Forget/Delete actions.
+  - **Files, Utilities & Trash Upgrades:** List / 3-column Grid toggle with `All` / `Photos` / `Videos` / `Screenshots` / `Large` filters, overflow batch actions, 2-column Utilities grid showing total reclaimable space across offline **Duplicate Finder**, **Large Files**, **Blurry Image Detector** (Laplacian variance), and **Screenshot Manager**, plus a Trash quota & usage banner.
+- **Offline UPI Payment QR Code & Configurable Support Card (`QrCodeGenerator`, `SupportDeveloperCard`):**
+  - Pure-Kotlin offline ISO/IEC 18004 Byte-mode (Versions 1–10, Error Correction M) QR encoder generating `upi://pay?pa=...&pn=...&cu=INR` directly on-device with zero network permissions.
+  - Enabled default UPI ID (`sureshsoundararajan18@ptyes`) in `gradle.properties` (`BuildConfig.DEVELOPER_UPI_ID`, overridable via `-PnizhalDeveloperUpiId=` or `NIZHAL_DEVELOPER_UPI_ID`), displaying the UPI handle, inline copy icon, stacked **Copy UPI ID** + **Sponsor** buttons, and a white quiet-zone scannable QR card with tap-to-enlarge dialog.
+- **Vault `NZL4` Format & Encrypted Recycle Bin (`NZLT`):**
+  - Added `NZL4` authenticated header, final-chunk marker, and authenticated footer for tamper-evident streamed encryption.
+  - Encrypted Recycle Bin copies (`NZLT` AES-256-GCM envelopes under `filesDir/nizhal_trash`) with a `1 GiB` quota, immediate secure overwrite on permanent delete, and 30-day automatic WorkManager purge (`TrashPurgeWorker`).
+- **Paging 3 Cursor Windowing:** Added Paging 3 (`MediaPagingSource`) with a 50,000-item timeline benchmark (`MediaPagingBenchmarkTest`).
 
 ### Security
-- Removed silent `MediaStore.Images` public saving of plaintext vault recovery-code screenshots (`Pictures/Nizhal/nizhal_recovery_*.png`); replaced with a `FLAG_SECURE`-protected dialog and a user-initiated Storage Access Framework (`CreateDocument`) export gated by an explicit security warning.
-- Excluded any legacy `Pictures/Nizhal/nizhal_recovery_*` files from the in-app media timeline (`MediaRepositoryImpl`).
-- Clarified PIN rules in UI and documentation: new PINs require strictly 4 or 6 digits while existing 5/7/8-digit legacy PINs keep verifying cleanly.
-- Upgraded `AppLockManager` PBKDF2-HMAC-SHA256 credential records to versioned `v2:iterations:salt:hash` (`100,000` iterations tuned for responsive mobile unlock alongside KeyStore wrapping and exponential lockout) with transparent off-main-thread migration of legacy `65,536`-iteration entries on successful verification.
+- **Hardware Keystore & Cache Isolation:** Upgraded vault master key to `nizhal_vault_aes256_gcm_key_v2` with `setUnlockedDeviceRequired(true)` and StrongBox fallback; enforced Coil `CachePolicy.DISABLED` on all vault previews; wiped decrypted `cacheDir/vault_preview` and legacy caches on lock, `onStop`, timeout, and cold start.
+- **Fast Hardened Authentication & Lock Storage:** Replaced blocking `EncryptedSharedPreferences` initialization with recoverable encrypted DataStore storage (`LockStoreRecoveryTest`); stored PBKDF2-HMAC-SHA256 credentials in versioned `v2:iterations:salt:hash` (`100,000` iterations for sub-second mobile unlock alongside shared cross-factor exponential lockout and monotonic `elapsedRealtime` + boot-count tracking), transparently migrating legacy `65,536` and older `600,000` records off the main thread.
+- **Recovery Code Protection:** Removed silent public `MediaStore.Images` recovery-code screenshots and excluded legacy `Pictures/Nizhal/nizhal_recovery_*` paths from the media timeline; replaced with a `FLAG_SECURE`-protected dialog and warning-gated SAF (`CreateDocument`) export.
+- **Room Metadata Encryption & Write Safety:** Encrypted vault filenames and original paths in Room (`VaultMediaEntity`) with schema export and `vault_index` rebuild; verified encrypted `.nzl` writes and thumbnails before deleting originals, verified staged restores, sanitized media/vault filenames, and enforced minimum strength and uniqueness on security question answers.
+- **Window, Intent & FileProvider Hardening:** Added reference-counted `FLAG_SECURE` + Android 13+ `setRecentsScreenshotEnabled(false)`, defaulted cold-start lock state behind the splash gate, validated external `ACTION_VIEW` intents behind `isAppUnlocked`, and scoped `FileProvider` strictly to `cacheDir/share/`.
+- **Docs & Threat Model:** Reconciled `README.md`, `SECURITY.md`, and `DEVELOPMENT_STATUS.md` and documented the full Threat Model.
+
+### Fixed
+- **Private Vault Unlock Responsiveness & Recovery Save Loop:** Fixed 10+ second vault unlock delay via `100,000`-iteration `v2` PBKDF2 records with immediate `LinearProgressIndicator` unlocking feedback; fixed first-time PIN setup recovery dialog loop by persisting export state across configuration/lifecycle transitions and hiding `Save to File…` once saved so only **Done** appears.
+- **Settings Cache Management Layout:** Removed redundant `VaultStorageWarningBanner` from below Cache Management in Settings while retaining it inside Private Vault.
+- **Scoped Storage, Coroutines, Safety & Accessibility:** Handled Android 10 `RecoverableSecurityException` across delete, move, and rename (`MediaRepositoryApi29ScopedStorageTest`); propagated coroutine `CancellationException` with PII-free logging; eliminated unsafe `!!` assertions across `*/src/main`; added TalkBack semantics, merged grid states, `48dp` touch targets, and full EN/TA resource extraction (`UiText`).
+
+### CI/CD & Supply Chain
+- Expanded unit/UI/`androidTest` suites (**43 unit test suites / 93 tests** + `:core:security` instrumented tests) with enforced `>= 70%` `:core:security` JaCoCo verification (`85.05%` line coverage).
+- Added Detekt, ktlint, strict Android Lint security checks, CodeQL, Dependabot, tightened R8/ProGuard rules, pinned GitHub Actions to commit SHAs, collision-free semver `versionCode` derivation (`1010099`), automatic `CHANGELOG.md` release-note extraction, R8 `mapping.txt`, and CycloneDX SBOM (`cyclonedxBom`).
 
 ---
 
