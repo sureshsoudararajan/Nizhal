@@ -84,6 +84,10 @@ class RecoveryCodeDialogTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             targetFile.exists() && targetFile.length() > 100L
         }
+        composeRule.waitForIdle()
+        // Once saved, Save to File button must disappear leaving only Done
+        composeRule.onNodeWithText("Save to File…").assertDoesNotExist()
+        composeRule.onNodeWithText("Done").assertIsDisplayed()
         val header = targetFile.readBytes().take(4).map { it.toInt() and 0xFF }
         assertEquals(listOf(0x89, 0x50, 0x4E, 0x47), header)
         targetFile.delete()

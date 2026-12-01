@@ -137,11 +137,12 @@ class AppLockManagerTest {
         prefs.edit().clear().commit()
 
         val manager = AppLockManager(context, prefs)
+        val expectedPrefix = "v2:${AppLockManager.CURRENT_PBKDF2_ITERATIONS}:"
         val recovery = manager.setPinOffMain("4920")
         val storedPinRecord = prefs.getString("pin_hash", null) ?: ""
         val storedRecoveryRecord = prefs.getString("recovery_hash", null) ?: ""
-        assertTrue(storedPinRecord.startsWith("v2:600000:"))
-        assertTrue(storedRecoveryRecord.startsWith("v2:600000:"))
+        assertTrue(storedPinRecord.startsWith(expectedPrefix))
+        assertTrue(storedRecoveryRecord.startsWith(expectedPrefix))
         assertFalse(prefs.contains("pin_salt"))
         assertFalse(prefs.contains("recovery_salt"))
 
@@ -177,21 +178,32 @@ class AppLockManagerTest {
             .commit()
 
         assertTrue(manager.verifyPinOffMain("6410", LockTarget.VAULT))
-        assertTrue((prefs.getString("pin_hash", "") ?: "").startsWith("v2:600000:"))
+        assertTrue((prefs.getString("pin_hash", "") ?: "").startsWith(expectedPrefix))
         assertFalse(prefs.contains("pin_salt"))
 
         assertTrue(manager.checkRecoveryCodeOffMain("ABCD-EFGH-2345"))
-        assertTrue((prefs.getString("recovery_hash", "") ?: "").startsWith("v2:600000:"))
+        assertTrue((prefs.getString("recovery_hash", "") ?: "").startsWith(expectedPrefix))
         assertFalse(prefs.contains("recovery_salt"))
 
         assertTrue(manager.verifySecurityAnswersOffMain("NizhalPet", "Madurai", LockTarget.VAULT))
-        assertTrue((prefs.getString("sq_a1_hash", "") ?: "").startsWith("v2:600000:"))
-        assertTrue((prefs.getString("sq_a2_hash", "") ?: "").startsWith("v2:600000:"))
+        assertTrue((prefs.getString("sq_a1_hash", "") ?: "").startsWith(expectedPrefix))
+        assertTrue((prefs.getString("sq_a2_hash", "") ?: "").startsWith(expectedPrefix))
         assertFalse(prefs.contains("sq_a1_salt"))
         assertFalse(prefs.contains("sq_a2_salt"))
 
         // Re-verify upgraded entries succeed without downgrade
         assertTrue(manager.checkCurrentPinOffMain("6410"))
+
+        // Existing v2:600000: entries also verify cleanly and migrate down to fast CURRENT_PBKDF2_ITERATIONS
+        val slowSalt = ByteArray(16) { 77 }
+        val slowHash = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(javax.crypto.spec.PBEKeySpec("1357".toCharArray(), slowSalt, 600_000, 256))
+            .encoded
+        val slowRecord = "v2:600000:${android.util.Base64.encodeToString(slowSalt, android.util.Base64.NO_WRAP)}:" +
+            android.util.Base64.encodeToString(slowHash, android.util.Base64.NO_WRAP)
+        prefs.edit().putString("pin_hash", slowRecord).commit()
+        assertTrue(manager.verifyPinOffMain("1357", LockTarget.VAULT))
+        assertTrue((prefs.getString("pin_hash", "") ?: "").startsWith(expectedPrefix))
     }
 
     @Test

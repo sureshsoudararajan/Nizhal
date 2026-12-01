@@ -48,6 +48,7 @@ data class PrivacyUiState(
     val vaultItems: List<VaultMediaEntity> = emptyList(),
     val publicMedia: List<MediaItem> = emptyList(),
     val generatedRecoveryCode: String? = null,
+    val isRecoveryExported: Boolean = false,
     val fullPreviewFiles: Map<Long, File> = emptyMap(),
     val previewErrors: Map<Long, UiText> = emptyMap(),
     val selectedVaultIds: Set<Long> = emptySet(),
@@ -77,6 +78,7 @@ class PrivacyViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val generatedRecoveryCode = MutableStateFlow<String?>(null)
+    private val isRecoveryExported = MutableStateFlow(false)
     private val fullPreviewFiles = MutableStateFlow<Map<Long, File>>(emptyMap())
     private val previewErrors = MutableStateFlow<Map<Long, UiText>>(emptyMap())
     private val selectedVaultIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -96,15 +98,16 @@ class PrivacyViewModel @Inject constructor(
     ) { itemIds, errors, lockout, resetNotice -> QuadMeta(itemIds, errors, lockout, resetNotice) }
 
     private val transientState = combine(
-        generatedRecoveryCode,
+        combine(generatedRecoveryCode, isRecoveryExported) { rec, exp -> rec to exp },
         fullPreviewFiles,
         selectedVaultIds,
         combine(processingMessage, pinError, securityRevision, decryptMetaFlow) { msg, err, rev, dec ->
             TransientMeta(msg, err, rev, dec.first, dec.second, dec.third, dec.fourth)
         }
-    ) { rec, fulls, selected, meta ->
+    ) { recPair, fulls, selected, meta ->
         TransientPrivacyState(
-            recoveryCode = rec,
+            recoveryCode = recPair.first,
+            isRecoveryExported = recPair.second,
             fulls = fulls,
             previewErrors = meta.previewErrors,
             selectedIds = selected,
@@ -142,6 +145,7 @@ class PrivacyViewModel @Inject constructor(
             vaultItems = vaultList,
             publicMedia = media,
             generatedRecoveryCode = transient.recoveryCode,
+            isRecoveryExported = transient.isRecoveryExported,
             fullPreviewFiles = transient.fulls,
             previewErrors = transient.previewErrors,
             selectedVaultIds = transient.selectedIds,
@@ -200,6 +204,7 @@ class PrivacyViewModel @Inject constructor(
                 val recoveryCode = appLockManager.setPinOffMain(pin)
                 appLockManager.setAppLockEnabled(enableAppLock)
                 preferencesRepository.updateAppLockEnabled(enableAppLock)
+                isRecoveryExported.value = false
                 generatedRecoveryCode.value = recoveryCode
                 pinError.value = null
                 securityRevision.value += 1
@@ -214,8 +219,13 @@ class PrivacyViewModel @Inject constructor(
         }
     }
 
+    fun markRecoveryExported() {
+        isRecoveryExported.value = true
+    }
+
     fun clearRecoveryBanner() {
         generatedRecoveryCode.value = null
+        isRecoveryExported.value = false
     }
 
     fun clearPinError() {
@@ -729,6 +739,7 @@ private data class TransientMeta(
 
 private data class TransientPrivacyState(
     val recoveryCode: String?,
+    val isRecoveryExported: Boolean,
     val fulls: Map<Long, File>,
     val previewErrors: Map<Long, UiText>,
     val selectedIds: Set<Long>,

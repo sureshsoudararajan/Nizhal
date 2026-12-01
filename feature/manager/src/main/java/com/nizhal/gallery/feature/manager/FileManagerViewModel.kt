@@ -1,11 +1,16 @@
 package com.nizhal.gallery.feature.manager
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
+import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +35,10 @@ import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.util.Locale
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,9 +51,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
 
 enum class FileSortField { NAME, SIZE, DATE, TYPE }
+
+enum class FileTypeFilter { ALL, PHOTOS, VIDEOS, LARGE, SCREENSHOTS }
 
 data class SafEntry(
     val uri: Uri,
@@ -55,27 +65,46 @@ data class SafEntry(
     val lastModified: Long
 )
 
+data class SafBreadcrumb(val uri: Uri, val label: String)
+
 data class StorageVolumeUi(
     val description: String,
     val isRemovable: Boolean,
-    val state: String
+    val state: String,
+    val isPrimary: Boolean = false,
+    val totalBytes: Long = 0L,
+    val freeBytes: Long = 0L,
+    val usedBytes: Long = 0L
 )
+
+data class FormatBreakdownUi(val extension: String, val count: Int, val totalBytes: Long)
+
+data class FolderUsageUi(val folderName: String, val itemCount: Int, val totalBytes: Long)
 
 data class FileManagerUiState(
     val allItems: List<MediaItem> = emptyList(),
     val filteredFiles: List<MediaItem> = emptyList(),
     val folders: List<String> = emptyList(),
     val selectedFolder: String? = null,
+    val typeFilter: FileTypeFilter = FileTypeFilter.ALL,
+    val isGridView: Boolean = false,
     val searchQuery: String = "",
+    val safSearchQuery: String = "",
     val sortField: FileSortField = FileSortField.DATE,
     val sortAscending: Boolean = false,
     val selectedIds: Set<Long> = emptySet(),
     val storageStats: StorageStats? = null,
     val statsSummary: MediaStatisticsSummary? = null,
+    val formatBreakdown: List<FormatBreakdownUi> = emptyList(),
+    val topFolders: List<FolderUsageUi> = emptyList(),
     val storageVolumes: List<StorageVolumeUi> = emptyList(),
     val safTreeUri: Uri? = null,
+    val safBreadcrumbs: List<SafBreadcrumb> = emptyList(),
+    val savedSafRoots: List<SafBreadcrumb> = emptyList(),
     val safEntries: List<SafEntry> = emptyList(),
+    val filteredSafEntries: List<SafEntry> = emptyList(),
     val trashItems: List<RecentlyDeletedEntity> = emptyList(),
+    val trashTotalBytes: Long = 0L,
     val exactDuplicates: List<DuplicateGroup> = emptyList(),
     val similarImages: List<DuplicateGroup> = emptyList(),
     val largeFiles: List<MediaItem> = emptyList(),
@@ -106,13 +135,18 @@ class FileManagerViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
+    private val safSearchQuery = MutableStateFlow("")
     private val selectedFolder = MutableStateFlow<String?>(null)
+    private val typeFilter = MutableStateFlow(FileTypeFilter.ALL)
+    private val isGridView = MutableStateFlow(false)
     private val sortField = MutableStateFlow(FileSortField.DATE)
     private val sortAscending = MutableStateFlow(false)
     private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     private val storageStats = MutableStateFlow<StorageStats?>(null)
     private val statsSummary = MutableStateFlow<MediaStatisticsSummary?>(null)
     private val safTreeUri = MutableStateFlow<Uri?>(null)
+    private val safBreadcrumbs = MutableStateFlow<List<SafBreadcrumb>>(emptyList())
+    private val savedSafRoots = MutableStateFlow<List<SafBreadcrumb>>(emptyList())
     private val safEntries = MutableStateFlow<List<SafEntry>>(emptyList())
     private val exactDuplicates = MutableStateFlow<List<DuplicateGroup>>(emptyList())
     private val similarImages = MutableStateFlow<List<DuplicateGroup>>(emptyList())
@@ -137,118 +171,157 @@ class FileManagerViewModel @Inject constructor(
         mediaRepository.getAlbums(includeHidden = true),
         mediaRepository.getRecentlyDeleted(),
         selectedFolder,
-        searchQuery
-    ) { items, albums, trash, folder, query ->
-        listOf(items, albums, trash, folder, query)
+        combine(searchQuery, typeFilter, isGridView) { q, tf, grid -> Triple(q, tf, grid) }
+    ) { items, albums, trash, folder, filterMeta ->
+        BaseDataBundle(items, albums, trash, folder, filterMeta.first, filterMeta.second, filterMeta.third)
+    }
+
+    private val safFlow = combine(
+        safTreeUri,
+        safBreadcrumbs,
+        savedSafRoots,
+        safEntries,
+        safSearchQuery
+    ) { tree, crumbs, roots, entries, query ->
+        SafStateBundle(tree, crumbs, roots, entries, query)
     }
 
     val uiState: StateFlow<FileManagerUiState> = combine(
         baseDataFlow,
         combine(sortField, sortAscending, selectedIds, storageStats, statsSummary) { sf, asc, sel, st, sum ->
-            listOf(sf, asc, sel, st, sum)
+            SortStatsBundle(sf, asc, sel, st, sum)
         },
-        combine(safTreeUri, safEntries, exactDuplicates, similarImages, largeFiles) { safUri, saf, dup, sim, large ->
-            listOf(safUri, saf, dup, sim, large)
+        safFlow,
+        combine(exactDuplicates, similarImages, largeFiles, emptyAlbums, brokenFiles) { dup, sim, large, emptyAlb, broken ->
+            DiagnosticBundle(dup, sim, large, emptyAlb, broken)
         },
-        combine(emptyAlbums, brokenFiles, blurryImages, screenshots, isScanningUtilities, isBusy) { vals ->
-            vals.toList()
-        },
-        combine(hashInspectName, activeFileHashes, isComputingHashes, hashError) { hName, hashes, hBusy, hErr ->
-            listOf(hName, hashes, hBusy, hErr)
+        combine(
+            blurryImages,
+            screenshots,
+            isScanningUtilities,
+            isBusy,
+            hashInspectName,
+            activeFileHashes,
+            isComputingHashes,
+            hashError
+        ) { vals ->
+            @Suppress("UNCHECKED_CAST")
+            TailStateBundle(
+                blurry = vals[0] as List<BlurryImageResult>,
+                screenshots = vals[1] as List<MediaItem>,
+                isScanning = vals[2] as Boolean,
+                isBusy = vals[3] as Boolean,
+                hashName = vals[4] as String?,
+                hashes = vals[5] as FileHashInfo?,
+                isHashing = vals[6] as Boolean,
+                hashError = vals[7] as UiText?
+            )
         }
-    ) { base, mid, util, flags, hashMeta ->
-        @Suppress("UNCHECKED_CAST")
-        val items = base[0] as List<MediaItem>
-        @Suppress("UNCHECKED_CAST")
-        val albums = base[1] as List<Album>
-        @Suppress("UNCHECKED_CAST")
-        val trash = base[2] as List<RecentlyDeletedEntity>
-        val folder = base[3] as String?
-        val query = base[4] as String
+    ) { base, mid, saf, diag, tail ->
+        val screenshotIds = tail.screenshots.mapTo(HashSet(tail.screenshots.size)) { it.id }
+        val largeIds = diag.large.mapTo(HashSet(diag.large.size)) { it.id }
 
-        val sf = mid[0] as FileSortField
-        val asc = mid[1] as Boolean
-        @Suppress("UNCHECKED_CAST")
-        val selected = mid[2] as Set<Long>
-        val st = mid[3] as StorageStats?
-        val sum = mid[4] as MediaStatisticsSummary?
-
-        val safUri = util[0] as Uri?
-        @Suppress("UNCHECKED_CAST")
-        val safList = util[1] as List<SafEntry>
-        @Suppress("UNCHECKED_CAST")
-        val dups = util[2] as List<DuplicateGroup>
-        @Suppress("UNCHECKED_CAST")
-        val sims = util[3] as List<DuplicateGroup>
-        @Suppress("UNCHECKED_CAST")
-        val large = util[4] as List<MediaItem>
-
-        @Suppress("UNCHECKED_CAST")
-        val emptyAlb = flags[0] as List<Album>
-        @Suppress("UNCHECKED_CAST")
-        val broken = flags[1] as List<MediaItem>
-        @Suppress("UNCHECKED_CAST")
-        val blurry = flags[2] as List<BlurryImageResult>
-        @Suppress("UNCHECKED_CAST")
-        val screenshotList = flags[3] as List<MediaItem>
-        val scanning = flags[4] as Boolean
-        val busy = flags[5] as Boolean
-
-        val hName = hashMeta[0] as String?
-        val hashes = hashMeta[1] as FileHashInfo?
-        val hBusy = hashMeta[2] as Boolean
-        val hErr = hashMeta[3] as UiText?
-
-        val folders = items.mapNotNull { item ->
+        val folders = base.items.mapNotNull { item ->
             item.bucketName.takeIf { it.isNotBlank() }
         }.distinct().sorted()
 
-        val q = query.trim().lowercase()
-        val filtered = items.filter { item ->
-            val matchesFolder = folder == null || item.bucketName == folder
+        val formatBreakdown = base.items
+            .groupBy { it.name.getFileExtension().uppercase(Locale.US).ifBlank { "OTHER" } }
+            .map { (ext, list) ->
+                FormatBreakdownUi(
+                    extension = ext,
+                    count = list.size,
+                    totalBytes = list.sumOf { it.size.coerceAtLeast(0L) }
+                )
+            }
+            .sortedByDescending { it.totalBytes }
+            .take(6)
+
+        val topFolders = base.items
+            .filter { it.bucketName.isNotBlank() }
+            .groupBy { it.bucketName }
+            .map { (bucket, list) ->
+                FolderUsageUi(
+                    folderName = bucket,
+                    itemCount = list.size,
+                    totalBytes = list.sumOf { it.size.coerceAtLeast(0L) }
+                )
+            }
+            .sortedByDescending { it.totalBytes }
+            .take(6)
+
+        val q = base.query.trim().lowercase(Locale.US)
+        val filtered = base.items.filter { item ->
+            val matchesType = when (base.typeFilter) {
+                FileTypeFilter.ALL -> true
+                FileTypeFilter.PHOTOS -> item.isImage
+                FileTypeFilter.VIDEOS -> item.isVideo
+                FileTypeFilter.LARGE -> item.id in largeIds
+                FileTypeFilter.SCREENSHOTS -> item.id in screenshotIds
+            }
+            val matchesFolder = base.folder == null || item.bucketName == base.folder
             val matchesQuery = q.isEmpty() ||
-                item.name.lowercase().contains(q) ||
-                item.mimeType.lowercase().contains(q) ||
-                item.name.getFileExtension().contains(q)
-            matchesFolder && matchesQuery
+                item.name.lowercase(Locale.US).contains(q) ||
+                item.mimeType.lowercase(Locale.US).contains(q) ||
+                item.name.getFileExtension().lowercase(Locale.US).contains(q)
+            matchesType && matchesFolder && matchesQuery
         }.let { list ->
-            val sorted = when (sf) {
-                FileSortField.NAME -> list.sortedBy { it.name.lowercase() }
+            val sorted = when (mid.sortField) {
+                FileSortField.NAME -> list.sortedBy { it.name.lowercase(Locale.US) }
                 FileSortField.SIZE -> list.sortedBy { it.size }
                 FileSortField.DATE -> list.sortedBy { it.effectiveTimestampMillis }
                 FileSortField.TYPE -> list.sortedBy { it.mimeType }
             }
-            if (asc) sorted else sorted.reversed()
+            if (mid.sortAscending) sorted else sorted.reversed()
+        }
+
+        val safQ = saf.query.trim().lowercase(Locale.US)
+        val filteredSaf = if (safQ.isEmpty()) {
+            saf.entries
+        } else {
+            saf.entries.filter {
+                it.name.lowercase(Locale.US).contains(safQ) ||
+                    it.mimeType.lowercase(Locale.US).contains(safQ)
+            }
         }
 
         FileManagerUiState(
-            allItems = items,
+            allItems = base.items,
             filteredFiles = filtered,
             folders = folders,
-            selectedFolder = folder,
-            searchQuery = query,
-            sortField = sf,
-            sortAscending = asc,
-            selectedIds = selected,
-            storageStats = st,
-            statsSummary = sum,
+            selectedFolder = base.folder,
+            typeFilter = base.typeFilter,
+            isGridView = base.isGridView,
+            searchQuery = base.query,
+            safSearchQuery = saf.query,
+            sortField = mid.sortField,
+            sortAscending = mid.sortAscending,
+            selectedIds = mid.selectedIds,
+            storageStats = mid.storageStats,
+            statsSummary = mid.statsSummary,
+            formatBreakdown = formatBreakdown,
+            topFolders = topFolders,
             storageVolumes = readStorageVolumes(),
-            safTreeUri = safUri,
-            safEntries = safList,
-            trashItems = trash,
-            exactDuplicates = dups,
-            similarImages = sims,
-            largeFiles = large,
-            emptyAlbums = emptyAlb,
-            brokenFiles = broken,
-            blurryImages = blurry,
-            screenshots = screenshotList,
-            hashInspectName = hName,
-            activeFileHashes = hashes,
-            isComputingHashes = hBusy,
-            hashError = hErr,
-            isScanningUtilities = scanning,
-            isBusy = busy
+            safTreeUri = saf.treeUri,
+            safBreadcrumbs = saf.crumbs,
+            savedSafRoots = saf.roots,
+            safEntries = saf.entries,
+            filteredSafEntries = filteredSaf,
+            trashItems = base.trash,
+            trashTotalBytes = base.trash.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+            exactDuplicates = diag.exactDuplicates,
+            similarImages = diag.similarImages,
+            largeFiles = diag.large,
+            emptyAlbums = diag.emptyAlbums,
+            brokenFiles = diag.broken,
+            blurryImages = tail.blurry,
+            screenshots = tail.screenshots,
+            hashInspectName = tail.hashName,
+            activeFileHashes = tail.hashes,
+            isComputingHashes = tail.isHashing,
+            hashError = tail.hashError,
+            isScanningUtilities = tail.isScanning,
+            isBusy = tail.isBusy
         )
     }.stateIn(
         scope = viewModelScope,
@@ -258,6 +331,7 @@ class FileManagerViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            refreshSavedSafRoots()
             mediaRepository.getMedia(filter = MediaFilter.ALL, includeHidden = true).collectLatest { items ->
                 storageStats.value = utilitiesManager.computeStorageStats(items)
                 largeFiles.value = utilitiesManager.findLargeFiles(items)
@@ -269,22 +343,48 @@ class FileManagerViewModel @Inject constructor(
 
     private fun readStorageVolumes(): List<StorageVolumeUi> {
         val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager ?: return emptyList()
+        val appDirs = runCatching { context.getExternalFilesDirs(null).filterNotNull() }.getOrDefault(emptyList())
         return sm.storageVolumes.map { vol ->
+            val (total, free) = measureVolumeCapacity(sm, vol, appDirs)
             StorageVolumeUi(
                 description = vol.getDescription(context) ?: context.getString(UiR.string.storage_default_label),
                 isRemovable = vol.isRemovable,
-                state = vol.state
+                state = vol.state,
+                isPrimary = vol.isPrimary,
+                totalBytes = total,
+                freeBytes = free,
+                usedBytes = (total - free).coerceAtLeast(0L)
             )
         }
+    }
+
+    private fun measureVolumeCapacity(sm: StorageManager, vol: StorageVolume, appDirs: List<File>): Pair<Long, Long> {
+        val dir = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            vol.directory
+        } else {
+            null
+        } ?: appDirs.firstOrNull { candidate ->
+            runCatching { sm.getStorageVolume(candidate) == vol }.getOrDefault(false)
+        } ?: if (vol.isPrimary) Environment.getDataDirectory() else null
+
+        if (dir == null || !dir.exists()) return 0L to 0L
+        return runCatching {
+            val stat = StatFs(dir.absolutePath)
+            stat.totalBytes.coerceAtLeast(0L) to stat.availableBytes.coerceAtLeast(0L)
+        }.getOrDefault(0L to 0L)
     }
 
     fun refreshStorageAnalysis() {
         viewModelScope.launch {
             val items = mediaRepository.getMedia(filter = MediaFilter.ALL, includeHidden = true).first()
-            val stats = utilitiesManager.computeStorageStats(items)
-            storageStats.value = stats
+            storageStats.value = utilitiesManager.computeStorageStats(items)
             largeFiles.value = utilitiesManager.findLargeFiles(items)
             brokenFiles.value = utilitiesManager.findZeroByteOrBrokenMedia(items)
+            screenshots.value = utilitiesManager.findScreenshots(items)
+            refreshSavedSafRoots()
+            safBreadcrumbs.value.lastOrNull()?.let { current ->
+                loadSafEntries(current.uri)
+            }
         }
     }
 
@@ -292,8 +392,20 @@ class FileManagerViewModel @Inject constructor(
         searchQuery.value = query
     }
 
+    fun setSafSearchQuery(query: String) {
+        safSearchQuery.value = query
+    }
+
     fun setSelectedFolder(folder: String?) {
         selectedFolder.value = folder
+    }
+
+    fun setTypeFilter(filter: FileTypeFilter) {
+        typeFilter.value = filter
+    }
+
+    fun toggleViewMode() {
+        isGridView.value = !isGridView.value
     }
 
     fun setSort(field: FileSortField) {
@@ -318,6 +430,28 @@ class FileManagerViewModel @Inject constructor(
         selectedIds.value = uiState.value.filteredFiles.map { it.id }.toSet()
     }
 
+    private fun refreshSavedSafRoots() {
+        val roots = runCatching {
+            context.contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission }
+                .map { perm ->
+                    val label = runCatching {
+                        DocumentFile.fromTreeUri(context, perm.uri)?.name
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: perm.uri.lastPathSegment
+                        ?: context.getString(UiR.string.external_storage)
+                    SafBreadcrumb(uri = perm.uri, label = label)
+                }
+        }.getOrDefault(emptyList())
+        savedSafRoots.value = roots
+        if (safTreeUri.value == null && roots.isNotEmpty()) {
+            val firstRoot = roots.first()
+            safTreeUri.value = firstRoot.uri
+            safBreadcrumbs.value = listOf(firstRoot)
+            loadSafEntries(firstRoot.uri)
+        }
+    }
+
     fun onSafTreeSelected(uri: Uri) {
         viewModelScope.launch {
             runCatching {
@@ -326,16 +460,70 @@ class FileManagerViewModel @Inject constructor(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
+            val label = withContext(ioDispatcher) {
+                DocumentFile.fromTreeUri(context, uri)?.name
+            }?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: context.getString(UiR.string.external_storage)
+            refreshSavedSafRoots()
+            val rootCrumb = SafBreadcrumb(uri = uri, label = label)
             safTreeUri.value = uri
+            safBreadcrumbs.value = listOf(rootCrumb)
+            safSearchQuery.value = ""
             loadSafEntries(uri)
         }
     }
 
-    private fun loadSafEntries(treeUri: Uri) {
+    fun openSavedSafRoot(root: SafBreadcrumb) {
+        safTreeUri.value = root.uri
+        safBreadcrumbs.value = listOf(root)
+        safSearchQuery.value = ""
+        loadSafEntries(root.uri)
+    }
+
+    fun openSafDirectory(entry: SafEntry) {
+        if (!entry.isDirectory) return
+        val nextCrumb = SafBreadcrumb(uri = entry.uri, label = entry.name)
+        safBreadcrumbs.value = safBreadcrumbs.value + nextCrumb
+        safSearchQuery.value = ""
+        loadSafEntries(entry.uri)
+    }
+
+    fun navigateSafToBreadcrumb(index: Int) {
+        val crumbs = safBreadcrumbs.value
+        if (index !in crumbs.indices) return
+        val updated = crumbs.take(index + 1)
+        safBreadcrumbs.value = updated
+        safSearchQuery.value = ""
+        updated.lastOrNull()?.let { loadSafEntries(it.uri) }
+    }
+
+    fun navigateSafUp() {
+        val crumbs = safBreadcrumbs.value
+        if (crumbs.size <= 1) return
+        navigateSafToBreadcrumb(crumbs.lastIndex - 1)
+    }
+
+    fun forgetSafRoot(treeUri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                context.contentResolver.releasePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            if (safTreeUri.value == treeUri) {
+                safTreeUri.value = null
+                safBreadcrumbs.value = emptyList()
+                safEntries.value = emptyList()
+            }
+            refreshSavedSafRoots()
+        }
+    }
+
+    private fun loadSafEntries(directoryUri: Uri) {
         viewModelScope.launch {
             val entries = withContext(ioDispatcher) {
-                val root = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext emptyList()
-                root.listFiles().map { doc ->
+                val dir = resolveSafDirectory(directoryUri) ?: return@withContext emptyList()
+                dir.listFiles().map { doc ->
                     SafEntry(
                         uri = doc.uri,
                         name = doc.name ?: "Unnamed",
@@ -344,20 +532,156 @@ class FileManagerViewModel @Inject constructor(
                         mimeType = doc.type ?: (if (doc.isDirectory) "inode/directory" else "application/octet-stream"),
                         lastModified = doc.lastModified()
                     )
-                }.sortedWith(compareByDescending<SafEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
+                }.sortedWith(compareByDescending<SafEntry> { it.isDirectory }.thenBy { it.name.lowercase(Locale.US) })
             }
             safEntries.value = entries
         }
     }
 
+    private fun resolveSafDirectory(uri: Uri): DocumentFile? {
+        val tree = safTreeUri.value
+        if (tree != null && uri == tree) {
+            return DocumentFile.fromTreeUri(context, tree)
+        }
+        return DocumentFile.fromTreeUri(context, uri)
+    }
+
+    fun createSafFolder(folderName: String) {
+        val cleanName = folderName.trim()
+        val currentUri = safBreadcrumbs.value.lastOrNull()?.uri ?: safTreeUri.value
+        if (cleanName.isBlank() || currentUri == null) return
+        viewModelScope.launch {
+            isBusy.value = true
+            val created = withContext(ioDispatcher) {
+                resolveSafDirectory(currentUri)?.createDirectory(cleanName) != null
+            }
+            isBusy.value = false
+            if (created) {
+                loadSafEntries(currentUri)
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_folder_created_msg, cleanName)))
+            } else {
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_action_failed_msg)))
+            }
+        }
+    }
+
+    fun renameSafEntry(entry: SafEntry, newName: String) {
+        val cleanName = newName.trim()
+        val currentUri = safBreadcrumbs.value.lastOrNull()?.uri ?: safTreeUri.value
+        if (cleanName.isBlank() || currentUri == null) return
+        viewModelScope.launch {
+            isBusy.value = true
+            val renamed = withContext(ioDispatcher) {
+                DocumentFile.fromSingleUri(context, entry.uri)?.renameTo(cleanName) ?: false
+            }
+            isBusy.value = false
+            if (renamed) {
+                loadSafEntries(currentUri)
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
+            } else {
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_action_failed_msg)))
+            }
+        }
+    }
+
+    fun importSafEntryToGallery(entry: SafEntry) {
+        if (entry.isDirectory) return
+        viewModelScope.launch {
+            isBusy.value = true
+            val imported = withContext(ioDispatcher) {
+                runCatching {
+                    val isVideo = entry.mimeType.startsWith("video/")
+                    val collection = when {
+                        isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    val targetFolder = if (isVideo) {
+                        "${Environment.DIRECTORY_MOVIES}/NizhalImported"
+                    } else {
+                        "${Environment.DIRECTORY_PICTURES}/NizhalImported"
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, entry.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, entry.mimeType)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, targetFolder)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    val destUri = context.contentResolver.insert(collection, values)
+                        ?: error("Could not allocate MediaStore entry")
+                    copyUriStream(entry.uri, destUri)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        context.contentResolver.update(destUri, values, null, null)
+                    }
+                    true
+                }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    false
+                }
+            }
+            if (imported) {
+                mediaRepository.refreshMedia()
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_imported_msg, entry.name)))
+            } else {
+                _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_action_failed_msg)))
+            }
+            isBusy.value = false
+        }
+    }
+
+    fun exportSelectedToSaf() {
+        val items = uiState.value.allItems.filter { it.id in selectedIds.value }
+        val targetDirUri = safBreadcrumbs.value.lastOrNull()?.uri ?: safTreeUri.value
+        if (items.isEmpty() || targetDirUri == null) return
+        viewModelScope.launch {
+            isBusy.value = true
+            val exported = withContext(ioDispatcher) {
+                val targetDir = resolveSafDirectory(targetDirUri) ?: return@withContext 0
+                var count = 0
+                for (item in items) {
+                    val copied = runCatching {
+                        val destDoc = targetDir.createFile(item.mimeType, item.name)
+                            ?: return@runCatching false
+                        copyUriStream(item.uri, destDoc.uri)
+                        true
+                    }.getOrElse { err ->
+                        if (err is CancellationException) throw err
+                        false
+                    }
+                    if (copied) count++
+                }
+                count
+            }
+            selectedIds.value = emptySet()
+            isBusy.value = false
+            loadSafEntries(targetDirUri)
+            _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_exported_count_msg, exported)))
+        }
+    }
+
+    private fun copyUriStream(sourceUri: Uri, destinationUri: Uri) {
+        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            context.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                input.copyTo(output)
+            } ?: error("Cannot write destination stream")
+        } ?: error("Cannot read source stream")
+    }
+
     fun deleteSafEntry(entry: SafEntry) {
-        val treeUri = safTreeUri.value ?: return
+        val currentUri = safBreadcrumbs.value.lastOrNull()?.uri ?: safTreeUri.value ?: return
         viewModelScope.launch {
             val deleted = withContext(ioDispatcher) {
                 DocumentFile.fromSingleUri(context, entry.uri)?.delete() ?: false
             }
             if (deleted) {
-                loadSafEntries(treeUri)
+                loadSafEntries(currentUri)
                 _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_deleted_msg, entry.name)))
             } else {
                 _events.emit(ManagerEvent.ShowMessage(UiText.StringResource(UiR.string.saf_delete_failed_msg, entry.name)))
@@ -383,8 +707,11 @@ class FileManagerViewModel @Inject constructor(
                     val detail = err.message
                     _events.emit(
                         ManagerEvent.ShowMessage(
-                            if (detail != null) UiText.DynamicString(detail)
-                            else UiText.StringResource(UiR.string.copy_failed)
+                            if (detail != null) {
+                                UiText.DynamicString(detail)
+                            } else {
+                                UiText.StringResource(UiR.string.copy_failed)
+                            }
                         )
                     )
                 }
@@ -558,8 +885,11 @@ class FileManagerViewModel @Inject constructor(
                     val detail = err.message
                     _events.emit(
                         ManagerEvent.ShowMessage(
-                            if (detail != null) UiText.DynamicString(detail)
-                            else UiText.StringResource(UiR.string.restore_failed_msg)
+                            if (detail != null) {
+                                UiText.DynamicString(detail)
+                            } else {
+                                UiText.StringResource(UiR.string.restore_failed_msg)
+                            }
                         )
                     )
                 }
@@ -658,8 +988,11 @@ class FileManagerViewModel @Inject constructor(
                     val detail = err.message
                     _events.emit(
                         ManagerEvent.ShowMessage(
-                            if (detail != null) UiText.DynamicString(detail)
-                            else UiText.StringResource(UiR.string.collage_failed_msg)
+                            if (detail != null) {
+                                UiText.DynamicString(detail)
+                            } else {
+                                UiText.StringResource(UiR.string.collage_failed_msg)
+                            }
                         )
                     )
                 }
@@ -743,8 +1076,11 @@ class FileManagerViewModel @Inject constructor(
                     val detail = err.message
                     _events.emit(
                         ManagerEvent.ShowMessage(
-                            if (detail != null) UiText.DynamicString(detail)
-                            else UiText.StringResource(UiR.string.pdf_export_failed_msg)
+                            if (detail != null) {
+                                UiText.DynamicString(detail)
+                            } else {
+                                UiText.StringResource(UiR.string.pdf_export_failed_msg)
+                            }
                         )
                     )
                 }
@@ -781,3 +1117,48 @@ class FileManagerViewModel @Inject constructor(
         }
     }
 }
+
+private data class BaseDataBundle(
+    val items: List<MediaItem>,
+    val albums: List<Album>,
+    val trash: List<RecentlyDeletedEntity>,
+    val folder: String?,
+    val query: String,
+    val typeFilter: FileTypeFilter,
+    val isGridView: Boolean
+)
+
+private data class SortStatsBundle(
+    val sortField: FileSortField,
+    val sortAscending: Boolean,
+    val selectedIds: Set<Long>,
+    val storageStats: StorageStats?,
+    val statsSummary: MediaStatisticsSummary?
+)
+
+private data class SafStateBundle(
+    val treeUri: Uri?,
+    val crumbs: List<SafBreadcrumb>,
+    val roots: List<SafBreadcrumb>,
+    val entries: List<SafEntry>,
+    val query: String
+)
+
+private data class DiagnosticBundle(
+    val exactDuplicates: List<DuplicateGroup>,
+    val similarImages: List<DuplicateGroup>,
+    val large: List<MediaItem>,
+    val emptyAlbums: List<Album>,
+    val broken: List<MediaItem>
+)
+
+private data class TailStateBundle(
+    val blurry: List<BlurryImageResult>,
+    val screenshots: List<MediaItem>,
+    val isScanning: Boolean,
+    val isBusy: Boolean,
+    val hashName: String?,
+    val hashes: FileHashInfo?,
+    val isHashing: Boolean,
+    val hashError: UiText?
+)

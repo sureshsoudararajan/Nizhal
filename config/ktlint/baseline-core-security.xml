@@ -31,10 +31,11 @@
         <error line="647" column="9" source="standard:function-signature" />
         <error line="648" column="9" source="standard:function-signature" />
         <error line="648" column="31" source="standard:function-signature" />
-        <error line="675" column="9" source="standard:function-signature" />
-        <error line="676" column="9" source="standard:function-signature" />
-        <error line="677" column="9" source="standard:function-signature" />
-        <error line="677" column="49" source="standard:function-signature" />
+        <error line="662" column="49" source="standard:condition-wrapping" />
+        <error line="679" column="9" source="standard:function-signature" />
+        <error line="680" column="9" source="standard:function-signature" />
+        <error line="681" column="9" source="standard:function-signature" />
+        <error line="681" column="49" source="standard:function-signature" />
     </file>
     <file name="src/main/java/com/nizhal/gallery/core/security/BiometricHelper.kt">
         <error line="14" column="5" source="standard:class-signature" />
@@ -115,27 +116,27 @@
     </file>
     <file name="src/test/java/com/nizhal/gallery/core/security/AppLockManagerTest.kt">
         <error line="3" column="1" source="standard:import-ordering" />
-        <error line="217" column="24" source="standard:argument-list-wrapping" />
-        <error line="217" column="43" source="standard:argument-list-wrapping" />
-        <error line="217" column="56" source="standard:argument-list-wrapping" />
-        <error line="217" column="79" source="standard:argument-list-wrapping" />
-        <error line="217" column="94" source="standard:argument-list-wrapping" />
-        <error line="217" column="141" source="standard:argument-list-wrapping" />
-        <error line="217" column="141" source="standard:max-line-length" />
-        <error line="227" column="24" source="standard:argument-list-wrapping" />
-        <error line="227" column="51" source="standard:argument-list-wrapping" />
-        <error line="227" column="64" source="standard:argument-list-wrapping" />
-        <error line="227" column="87" source="standard:argument-list-wrapping" />
-        <error line="227" column="101" source="standard:argument-list-wrapping" />
-        <error line="227" column="141" source="standard:max-line-length" />
-        <error line="227" column="151" source="standard:argument-list-wrapping" />
-        <error line="228" column="24" source="standard:argument-list-wrapping" />
-        <error line="228" column="51" source="standard:argument-list-wrapping" />
-        <error line="228" column="64" source="standard:argument-list-wrapping" />
-        <error line="228" column="87" source="standard:argument-list-wrapping" />
-        <error line="228" column="102" source="standard:argument-list-wrapping" />
-        <error line="228" column="141" source="standard:max-line-length" />
-        <error line="228" column="152" source="standard:argument-list-wrapping" />
+        <error line="229" column="24" source="standard:argument-list-wrapping" />
+        <error line="229" column="43" source="standard:argument-list-wrapping" />
+        <error line="229" column="56" source="standard:argument-list-wrapping" />
+        <error line="229" column="79" source="standard:argument-list-wrapping" />
+        <error line="229" column="94" source="standard:argument-list-wrapping" />
+        <error line="229" column="141" source="standard:argument-list-wrapping" />
+        <error line="229" column="141" source="standard:max-line-length" />
+        <error line="239" column="24" source="standard:argument-list-wrapping" />
+        <error line="239" column="51" source="standard:argument-list-wrapping" />
+        <error line="239" column="64" source="standard:argument-list-wrapping" />
+        <error line="239" column="87" source="standard:argument-list-wrapping" />
+        <error line="239" column="101" source="standard:argument-list-wrapping" />
+        <error line="239" column="141" source="standard:max-line-length" />
+        <error line="239" column="151" source="standard:argument-list-wrapping" />
+        <error line="240" column="24" source="standard:argument-list-wrapping" />
+        <error line="240" column="51" source="standard:argument-list-wrapping" />
+        <error line="240" column="64" source="standard:argument-list-wrapping" />
+        <error line="240" column="87" source="standard:argument-list-wrapping" />
+        <error line="240" column="102" source="standard:argument-list-wrapping" />
+        <error line="240" column="141" source="standard:max-line-length" />
+        <error line="240" column="152" source="standard:argument-list-wrapping" />
     </file>
     <file name="src/test/java/com/nizhal/gallery/core/security/AutoLockAndUpgradeSafetyTest.kt">
         <error line="3" column="1" source="standard:import-ordering" />

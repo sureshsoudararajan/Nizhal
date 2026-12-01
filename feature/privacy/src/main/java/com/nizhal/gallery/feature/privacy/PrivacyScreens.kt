@@ -98,6 +98,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -417,6 +418,11 @@ fun AppLockScreen(
                 }
             }
 
+            if (isVerifying) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(modifier = Modifier.width(120.dp))
+            }
+
             (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -673,7 +679,9 @@ fun VaultScreen(
     uiState.generatedRecoveryCode?.let { code ->
         RecoveryCodeDialog(
             code = code,
-            onDone = viewModel::clearRecoveryBanner
+            onDone = viewModel::clearRecoveryBanner,
+            initialExported = uiState.isRecoveryExported,
+            onExportSuccess = viewModel::markRecoveryExported
         )
     }
 
@@ -1661,14 +1669,21 @@ private fun VaultPermanentDeleteDialog(
 @Composable
 internal fun RecoveryCodeDialog(
     code: String,
-    onDone: () -> Unit
+    onDone: () -> Unit,
+    initialExported: Boolean = false,
+    onExportSuccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val scope = rememberCoroutineScope()
     var isSavingFile by remember { mutableStateOf(false) }
     var showExportWarning by remember { mutableStateOf(false) }
-    var exportStatus by remember { mutableStateOf<String?>(null) }
+    var isExported by rememberSaveable(code) { mutableStateOf(initialExported) }
+    var exportStatus by rememberSaveable(code) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialExported) {
+        if (initialExported) isExported = true
+    }
 
     // Keep screenshots blocked while recovery code is displayed.
     SecureScreenEffect(allowScreenshot = false)
@@ -1683,7 +1698,13 @@ internal fun RecoveryCodeDialog(
         isSavingFile = true
         scope.launch {
             val saved = writeRecoveryBitmapToDocument(context, uri, code)
-            exportStatus = if (saved) savedMsg else failedMsg
+            if (saved) {
+                isExported = true
+                exportStatus = savedMsg
+                onExportSuccess()
+            } else {
+                exportStatus = failedMsg
+            }
             Toast.makeText(context, exportStatus, Toast.LENGTH_SHORT).show()
             isSavingFile = false
         }
@@ -1716,7 +1737,11 @@ internal fun RecoveryCodeDialog(
 
     AlertDialog(
         onDismissRequest = onDone,
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            securePolicy = SecureFlagPolicy.SecureOn
+        ),
         containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(stringResource(R.string.recovery_code)) },
         text = {
@@ -1753,32 +1778,51 @@ internal fun RecoveryCodeDialog(
                         )
                     }
                 }
+                val displayStatus = when {
+                    exportStatus != null -> exportStatus
+                    isExported -> savedMsg
+                    else -> null
+                }
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
+                    color = if (isExported) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = exportStatus ?: stringResource(R.string.recovery_write_down_warning),
+                        text = displayStatus ?: stringResource(R.string.recovery_write_down_warning),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        color = if (isExported) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
                         modifier = Modifier.padding(10.dp)
                     )
                 }
             }
         },
-        dismissButton = {
-            FilledTonalButton(
-                enabled = !isSavingFile,
-                onClick = { showExportWarning = true }
-            ) {
-                Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.export_recovery_code))
+        dismissButton = if (!isExported) {
+            {
+                FilledTonalButton(
+                    enabled = !isSavingFile,
+                    onClick = { showExportWarning = true }
+                ) {
+                    Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.export_recovery_code))
+                }
             }
-        },
+        } else null,
         confirmButton = {
-            TextButton(onClick = onDone) { Text(stringResource(R.string.done)) }
+            if (isExported) {
+                Button(onClick = onDone) { Text(stringResource(R.string.done)) }
+            } else {
+                TextButton(onClick = onDone) { Text(stringResource(R.string.done)) }
+            }
         }
     )
 }
@@ -2151,7 +2195,12 @@ fun PrivacySecuritySettingsCard(
     var a2Input by remember { mutableStateOf("") }
 
     uiState.generatedRecoveryCode?.let { code ->
-        RecoveryCodeDialog(code = code, onDone = viewModel::clearRecoveryBanner)
+        RecoveryCodeDialog(
+            code = code,
+            onDone = viewModel::clearRecoveryBanner,
+            initialExported = uiState.isRecoveryExported,
+            onExportSuccess = viewModel::markRecoveryExported
+        )
     }
 
     if (uiState.lockResetRequiredNotice) {

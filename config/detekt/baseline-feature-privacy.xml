@@ -5,5 +5,6 @@
     <ID>ComplexCondition:PrivacyScreens.kt:!currentItem.isVideo || isCurrentDecrypting || (!canStreamCurrent &amp;&amp; currentDecryptedFile == null)</ID>
     <ID>ComplexCondition:PrivacyScreens.kt:(pin1.isNotEmpty() &amp;&amp; !exactLenOk) || (pin2.isNotEmpty() &amp;&amp; !matchOk)</ID>
     <ID>EmptyFunctionBlock:PrivacyViewModelTest.kt:PrivacyViewModelTest.&lt;no name provided>${}</ID>
+    <ID>LargeClass:PrivacyViewModel.kt:PrivacyViewModel : ViewModel</ID>
   </CurrentIssues>
 </SmellBaseline>

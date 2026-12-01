@@ -388,4 +388,47 @@
     <string name="delete_all_screenshots">Clean All</string>
     <string name="blur_score_label">Sharpness score: %.1f</string>
     <string name="cd_scan_blurry">Detect blurry images</string>
+
+    <!-- UPI QR Support -->
+    <string name="upi_qr_title">Scan &amp; Pay via UPI</string>
+    <string name="scan_upi_qr">Scan with another mobile to open any UPI app (tap QR to enlarge)</string>
+    <string name="cd_upi_qr_code">UPI payment QR code for %s</string>
+
+    <!-- File Manager Redesign -->
+    <string name="tab_storage">Storage</string>
+    <string name="filter_all">All</string>
+    <string name="filter_large">Large</string>
+    <string name="filter_screenshots">Screenshots</string>
+    <string name="storage_percent_used">%d%% used</string>
+    <string name="storage_other_and_system">System &amp; Other</string>
+    <string name="storage_app_cache_trash">Cache &amp; Trash</string>
+    <string name="storage_format_breakdown">Media by Format</string>
+    <string name="storage_top_folders">Largest Folders</string>
+    <string name="storage_quick_actions">Quick Actions</string>
+    <string name="refresh_storage">Refresh</string>
+    <string name="browse_all_files">Browse Files</string>
+    <string name="storage_volumes_title">Storage Volumes</string>
+    <string name="saf_explorer_title">External Drive Explorer</string>
+    <string name="saf_empty_folder">No items in this folder</string>
+    <string name="saf_no_folder_connected">Connect an SD Card or USB OTG folder to browse subfolders, create folders, rename, import, or export media offline.</string>
+    <string name="saf_saved_roots">Connected Folders</string>
+    <string name="saf_new_folder">New Folder</string>
+    <string name="saf_folder_name_hint">Folder name</string>
+    <string name="saf_create_folder">Create</string>
+    <string name="saf_import_to_gallery">Import to Gallery</string>
+    <string name="saf_export_selected">Export (%d) Here</string>
+    <string name="saf_disconnect_root">Disconnect</string>
+    <string name="saf_navigate_up">Parent folder</string>
+    <string name="saf_search_hint">Search external folder…</string>
+    <string name="saf_folder_created_msg">Created folder %s</string>
+    <string name="saf_action_failed_msg">External storage action failed</string>
+    <string name="saf_imported_msg">Imported %s to Gallery</string>
+    <string name="saf_exported_count_msg">Exported %d file(s) to external storage</string>
+    <string name="list_view">List view</string>
+    <string name="grid_view">Grid view</string>
+    <string name="more_tools">More tools</string>
+    <string name="storage_summary_banner">%1$s free • %2$d files</string>
+    <string name="trash_usage_summary">%1$d item(s) • %2$s</string>
+    <string name="utilities_reclaimable_summary">Potential cleanup savings: %s</string>
+    <string name="files_count_badge">%d files</string>
 </resources>

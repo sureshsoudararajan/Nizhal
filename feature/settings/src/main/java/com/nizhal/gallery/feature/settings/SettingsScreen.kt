@@ -66,7 +66,6 @@ import kotlinx.coroutines.launch
 import com.nizhal.gallery.core.ui.components.NizhalDivider
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SupportDeveloperCard
-import com.nizhal.gallery.core.ui.components.VaultStorageWarningBanner
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import com.nizhal.gallery.feature.privacy.PrivacySecuritySettingsCard
 
@@ -412,8 +411,6 @@ fun SettingsScreen(
                                 Text(stringResource(R.string.clear_cache))
                             }
                         }
-
-                        VaultStorageWarningBanner()
                     }
                 }
             }

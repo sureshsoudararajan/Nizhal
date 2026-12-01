@@ -659,7 +659,11 @@ class AppLockManager @VisibleForTesting internal constructor(
                 ?: return false to false
             val actualHash = pbkdf2Hash(chars, salt, iterations)
             val matches = MessageDigest.isEqual(expectedHash, actualHash)
-            return matches to (matches && iterations < targetPbkdf2Iterations)
+            val needsIterationSync = matches && (
+                iterations < targetPbkdf2Iterations ||
+                    (iterations > targetPbkdf2Iterations && targetPbkdf2Iterations == CURRENT_PBKDF2_ITERATIONS)
+                )
+            return matches to needsIterationSync
         }
         if (legacySaltB64.isNullOrBlank()) return false to false
         val salt = runCatching { Base64.decode(legacySaltB64, Base64.NO_WRAP) }.getOrNull()
@@ -717,7 +721,7 @@ class AppLockManager @VisibleForTesting internal constructor(
 
         internal const val HASH_FORMAT_VERSION = "v2"
         internal const val LEGACY_PBKDF2_ITERATIONS = 65_536
-        internal const val CURRENT_PBKDF2_ITERATIONS = 600_000
+        internal const val CURRENT_PBKDF2_ITERATIONS = 100_000
         internal const val MIN_SECURITY_ANSWER_LENGTH = 6
         internal const val LOCKOUT_THRESHOLD = 5
         internal const val NO_BOOT_COUNT = -1

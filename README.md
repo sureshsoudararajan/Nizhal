@@ -52,7 +52,7 @@
   - **`NZL3` & `NZL4` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index/header AAD (`NZL4` also seals metadata inside the authenticated archive header) so ExoPlayer seeks and plays multi-GB movies directly via [VaultStreamDataSource.kt](feature/viewer/src/main/java/com/nizhal/gallery/feature/viewer/VaultStreamDataSource.kt) + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext video temp files on disk.
   - **`NZL2` & Photo Envelope Format:** Buffered AES-256-GCM encryption for photos and smaller items. Grid thumbnails stay encrypted as `.thumb` sidecars inside `filesDir/nizhal_vault` and decode directly into memory (no plaintext thumbnail files written to disk; Coil `CachePolicy.DISABLED`); full-resolution photo previews decrypt on demand into private `cacheDir/vault_preview` during the active unlocked session and are wiped on every lock transition, `onStop`, timeout expiry, and cold start.
 - **Swipeable Vault Pager Viewer:** Swipe horizontally across decrypted Vault photos and directly-streamed videos with pinch-to-zoom, automatic off-page video pause, and strict **Restore** lock protection until decryption completes cleanly.
-- **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (600,000 iterations, versioned `v2:iterations:salt:hash` with transparent legacy migration) hashed PIN (4 or 6 digits; existing 5/7/8-digit PINs keep working), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code shown on a screenshot-protected (`FLAG_SECURE`) dialog with an optional warning-gated Storage Access Framework (`CreateDocument`) export.
+- **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (100,000 iterations, versioned `v2:iterations:salt:hash` with transparent migration of legacy `65,536` and older `600,000` records) hashed PIN (4 or 6 digits; existing 5/7/8-digit PINs keep working), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code shown on a screenshot-protected (`FLAG_SECURE`) dialog with an optional warning-gated Storage Access Framework (`CreateDocument`) export.
 - **Stealth & Safety Controls:** Configurable bottom navigation bar **Show/Hide Vault** toggle, configurable auto-lock timeout, and a clear **App Storage Warning** reminding users that clearing Android App Storage permanently deletes private vault archives.
 
 ### Personalization, Localization & Inspector
@@ -121,7 +121,7 @@ flowchart LR
     NZL3 -->|vault://stream/id| Stream["VaultRandomAccessReader + VaultStreamDataSource\nO(1) Chunk Seek in ~1 MiB RAM"]
     Stream --> Exo["AndroidX Media3 ExoPlayer\n(Zero Plaintext Disk File)"]
 
-    Pin["PIN / Recovery Code / Answers"] -->|PBKDF2WithHmacSHA256\n600,000 iters (v2) + 16B Salt| EncPrefs["Encrypted DataStore\n(AndroidKeyStore AES-256-GCM)"]
+    Pin["PIN / Recovery Code / Answers"] -->|PBKDF2WithHmacSHA256\n100,000 iters (v2) + 16B Salt| EncPrefs["Encrypted DataStore\n(AndroidKeyStore AES-256-GCM)"]
 ```
 
 ### 3. CI / Signed Release Pipeline

@@ -379,4 +379,47 @@
     <string name="delete_all_screenshots">அனைத்தையும் நீக்கு</string>
     <string name="blur_score_label">கூர்மை மதிப்பீடு: %.1f</string>
     <string name="cd_scan_blurry">மங்கலான படங்களைக் கண்டறி</string>
+
+    <!-- UPI QR Support -->
+    <string name="upi_qr_title">UPI வழியே ஸ்கேன் செய்து செலுத்தவும்</string>
+    <string name="scan_upi_qr">வேறு மொபைலில் ஸ்கேன் செய்தால் UPI செயலிகள் தானாகத் திறக்கும் (பெரிதாக்க தட்டவும்)</string>
+    <string name="cd_upi_qr_code">%s க்கான UPI கட்டண QR குறியீடு</string>
+
+    <!-- File Manager Redesign -->
+    <string name="tab_storage">சேமிப்பகம்</string>
+    <string name="filter_all">அனைத்தும்</string>
+    <string name="filter_large">பெரியவை</string>
+    <string name="filter_screenshots">திரைப்பிடிப்பு</string>
+    <string name="storage_percent_used">%d%% பயன்பாட்டில்</string>
+    <string name="storage_other_and_system">கணினி &amp; பிற</string>
+    <string name="storage_app_cache_trash">தற்காலிகம் &amp; குப்பை</string>
+    <string name="storage_format_breakdown">வடிவமைப்பு வாரியாக</string>
+    <string name="storage_top_folders">பெரிய கோப்புறைகள்</string>
+    <string name="storage_quick_actions">விரைவுச் செயல்கள்</string>
+    <string name="refresh_storage">புதுப்பி</string>
+    <string name="browse_all_files">கோப்புகளைப் பார்</string>
+    <string name="storage_volumes_title">சேமிப்பக இயக்கிகள்</string>
+    <string name="saf_explorer_title">வெளிப்புற இயக்கி உலாவி</string>
+    <string name="saf_empty_folder">இந்தக் கோப்புறையில் உருப்படிகள் இல்லை</string>
+    <string name="saf_no_folder_connected">SD கார்டு அல்லது USB OTG கோப்புறையை இணைத்து துணைக் கோப்புறைகளைப் பார்க்க, உருவாக்க, பெயர் மாற்ற, இறக்குமதி அல்லது ஏற்றுமதி செய்யலாம்.</string>
+    <string name="saf_saved_roots">இணைக்கப்பட்ட கோப்புறைகள்</string>
+    <string name="saf_new_folder">புதிய கோப்புறை</string>
+    <string name="saf_folder_name_hint">கோப்புறைப் பெயர்</string>
+    <string name="saf_create_folder">உருவாக்கு</string>
+    <string name="saf_import_to_gallery">கேலரியில் சேமி</string>
+    <string name="saf_export_selected">(%d) இங்கே ஏற்றுமதி</string>
+    <string name="saf_disconnect_root">துண்டி</string>
+    <string name="saf_navigate_up">மேல் கோப்புறை</string>
+    <string name="saf_search_hint">வெளிப்புறக் கோப்புறையில் தேடு…</string>
+    <string name="saf_folder_created_msg">%s கோப்புறை உருவாக்கப்பட்டது</string>
+    <string name="saf_action_failed_msg">வெளிப்புறச் சேமிப்பகச் செயல் தோல்வியடைந்தது</string>
+    <string name="saf_imported_msg">%s கேலரியில் சேமிக்கப்பட்டது</string>
+    <string name="saf_exported_count_msg">%d கோப்பு(கள்) வெளிப்புறச் சேமிப்பகத்தில் சேமிக்கப்பட்டன</string>
+    <string name="list_view">பட்டியல் காட்சி</string>
+    <string name="grid_view">கட்ட காட்சி</string>
+    <string name="more_tools">மேலும் கருவிகள்</string>
+    <string name="storage_summary_banner">%1$s காலி • %2$d கோப்புகள்</string>
+    <string name="trash_usage_summary">%1$d உருப்படி(கள்) • %2$s</string>
+    <string name="utilities_reclaimable_summary">மீட்கக்கூடிய இடம்: %s</string>
+    <string name="files_count_badge">%d கோப்புகள்</string>
 </resources>

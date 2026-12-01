@@ -23,7 +23,7 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 
 3. **Authentication, Rate Limiting & Recovery Secrets:**
    - Stored in Jetpack Preferences DataStore encrypted with an AndroidKeyStore AES-256-GCM key (with atomic one-time migration and corruption recovery from legacy `EncryptedSharedPreferences`).
-   - New PINs (4 or 6 digits; existing 5/7/8-digit legacy PINs keep working), Recovery Codes (12-char alphanumeric), and normalized Security Question answers are hashed with **`PBKDF2WithHmacSHA256`** stored in versioned `v2:iterations:salt:hash` format (`600,000` iterations, `256`-bit derived key, per-secret 16-byte random `SecureRandom` salt), with transparent off-main-thread upgrade from legacy `65,536`-iteration entries on successful verification via [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt).
+   - New PINs (4 or 6 digits; existing 5/7/8-digit legacy PINs keep working), Recovery Codes (12-char alphanumeric), and normalized Security Question answers are hashed with **`PBKDF2WithHmacSHA256`** stored in versioned `v2:iterations:salt:hash` format (`100,000` iterations tuned for sub-second mobile unlock alongside exponential attempt lockout, `256`-bit derived key, per-secret 16-byte random `SecureRandom` salt), with transparent off-main-thread migration from legacy `65,536` / older `600,000` records on successful verification via [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt).
    - Exponential lockout across PIN, recovery code, and security-question attempts persists across process restarts and device reboots (tracking monotonic elapsed realtime + device boot counter).
 
 4. **UI Window & IPC Hardening:**
