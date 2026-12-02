@@ -116,6 +116,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -1102,9 +1103,10 @@ private fun StorageVolumeRow(volume: StorageVolumeUi) {
                     text = volume.description,
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer
@@ -1115,6 +1117,8 @@ private fun StorageVolumeRow(volume: StorageVolumeUi) {
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
@@ -1180,11 +1184,23 @@ private fun ExternalSafExplorerCard(
                 Text(
                     text = stringResource(R.string.saf_explorer_title),
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                FilledTonalButton(onClick = onOpenSafPicker) {
-                    Text(stringResource(R.string.pick_external_folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            }
+            FilledTonalButton(
+                onClick = onOpenSafPicker,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.pick_external_folder),
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             if (uiState.savedSafRoots.isNotEmpty()) {

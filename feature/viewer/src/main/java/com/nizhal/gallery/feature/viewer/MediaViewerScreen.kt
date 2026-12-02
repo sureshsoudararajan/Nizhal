@@ -114,6 +114,7 @@ fun MediaViewerScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showWallpaperDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
 
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -214,6 +215,18 @@ fun MediaViewerScreen(
                 viewModel.deleteItem(currentItem, moveToTrash = false)
             },
             onDismiss = { showDeleteConfirm = false }
+        )
+    }
+
+    if (showRenameDialog) {
+        com.nizhal.gallery.core.ui.components.RenameMediaDialog(
+            initialName = currentItem.name,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            onConfirm = { newName ->
+                showRenameDialog = false
+                viewModel.renameItem(currentItem, newName)
+            },
+            onDismiss = { showRenameDialog = false }
         )
     }
 
@@ -438,6 +451,13 @@ fun MediaViewerScreen(
                                         }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.rename)) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showRenameDialog = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.open_with)) },
                                     onClick = {

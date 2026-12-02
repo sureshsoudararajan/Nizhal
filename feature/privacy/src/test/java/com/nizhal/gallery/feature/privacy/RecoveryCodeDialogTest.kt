@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
@@ -82,7 +83,9 @@ class RecoveryCodeDialogTest {
         assertTrue(suggestedName.endsWith(".png"))
 
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            targetFile.exists() && targetFile.length() > 100L
+            targetFile.exists() &&
+                targetFile.length() > 100L &&
+                composeRule.onAllNodesWithText("Save to File…").fetchSemanticsNodes().isEmpty()
         }
         composeRule.waitForIdle()
         // Once saved, Save to File button must disappear leaving only Done

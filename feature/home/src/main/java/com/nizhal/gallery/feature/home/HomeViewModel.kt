@@ -21,6 +21,7 @@ import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
 import com.nizhal.gallery.core.ui.R as UiR
@@ -74,7 +75,10 @@ sealed interface HomeEvent {
     data class LaunchIntentSender(val intentSender: IntentSender) : HomeEvent
     data class ShareUris(val uris: List<Uri>) : HomeEvent
     data class ShowMessage(val message: UiText) : HomeEvent
+    data class ShowRenameDialog(val initialName: String) : HomeEvent
 }
+
+private enum class PendingHomeConfirmation { DELETE, RENAME, VAULT }
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -343,6 +347,7 @@ class HomeViewModel @Inject constructor(
                 )
             ) {
                 is DeleteRequestOutcome.RequiresConfirmation -> {
+                    pendingConfirmation = PendingHomeConfirmation.VAULT
                     clearSelection()
                     _events.emit(
                         HomeEvent.ShowMessage(
@@ -398,9 +403,37 @@ class HomeViewModel @Inject constructor(
     }
 
     private var pendingDeleteToTrash: Boolean = true
+    private var pendingConfirmation: PendingHomeConfirmation = PendingHomeConfirmation.DELETE
+
+    fun requestRenameSelected() {
+        viewModelScope.launch {
+            val target = resolveSelectedItems().singleOrNull() ?: return@launch
+            _events.emit(HomeEvent.ShowRenameDialog(target.name))
+        }
+    }
+
+    fun renameSelected(newName: String) {
+        viewModelScope.launch {
+            val target = resolveSelectedItems().singleOrNull() ?: return@launch
+            when (val outcome = mediaRepository.renameMediaItem(target, newName)) {
+                is RenameOutcome.Success -> {
+                    clearSelection()
+                    _events.emit(HomeEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
+                }
+                is RenameOutcome.RequiresWritePermission -> {
+                    pendingConfirmation = PendingHomeConfirmation.RENAME
+                    _events.emit(HomeEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is RenameOutcome.Failed -> {
+                    _events.emit(HomeEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
 
     fun deleteSelected(moveToTrash: Boolean = true) {
         pendingDeleteToTrash = moveToTrash
+        pendingConfirmation = PendingHomeConfirmation.DELETE
         viewModelScope.launch {
             val items = resolveSelectedItems()
             if (items.isEmpty()) return@launch
@@ -430,6 +463,7 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onDeleteConfirmedBySystem() {
+        val actionType = pendingConfirmation
         clearSelection()
         viewModelScope.launch {
             when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
@@ -438,6 +472,9 @@ class HomeViewModel @Inject constructor(
                 }
                 is DeleteRequestOutcome.Completed -> {
                     refresh()
+                    if (actionType == PendingHomeConfirmation.RENAME) {
+                        _events.emit(HomeEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
+                    }
                 }
                 is DeleteRequestOutcome.Failed -> {
                     _events.emit(HomeEvent.ShowMessage(outcome.error))

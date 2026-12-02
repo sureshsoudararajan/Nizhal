@@ -37,10 +37,6 @@
         <error line="681" column="9" source="standard:function-signature" />
         <error line="681" column="49" source="standard:function-signature" />
     </file>
-    <file name="src/main/java/com/nizhal/gallery/core/security/BiometricHelper.kt">
-        <error line="14" column="5" source="standard:class-signature" />
-        <error line="14" column="53" source="standard:class-signature" />
-    </file>
     <file name="src/main/java/com/nizhal/gallery/core/security/SecureLockStore.kt">
         <error line="3" column="1" source="standard:import-ordering" />
         <error line="62" column="5" source="standard:class-signature" />

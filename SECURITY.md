@@ -24,6 +24,7 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 3. **Authentication, Rate Limiting & Recovery Secrets:**
    - Stored in Jetpack Preferences DataStore encrypted with an AndroidKeyStore AES-256-GCM key (with atomic one-time migration and corruption recovery from legacy `EncryptedSharedPreferences`).
    - New PINs (4 or 6 digits; existing 5/7/8-digit legacy PINs keep working), Recovery Codes (12-char alphanumeric), and normalized Security Question answers are hashed with **`PBKDF2WithHmacSHA256`** stored in versioned `v2:iterations:salt:hash` format (`100,000` iterations tuned for sub-second mobile unlock alongside exponential attempt lockout, `256`-bit derived key, per-secret 16-byte random `SecureRandom` salt), with transparent off-main-thread migration from legacy `65,536` / older `600,000` records on successful verification via [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt).
+   - Biometric unlock (`BiometricHelper.kt`) enforces `BIOMETRIC_STRONG` bound to an `AndroidKeyStore` AES-256-GCM key (`nizhal_biometric_auth_key_v1` with `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`) inside `BiometricPrompt.CryptoObject`, verifying sealed random challenges inside `onAuthenticationSucceeded` before granting access.
    - Exponential lockout across PIN, recovery code, and security-question attempts persists across process restarts and device reboots (tracking monotonic elapsed realtime + device boot counter).
 
 4. **UI Window & IPC Hardening:**
@@ -56,7 +57,7 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.1.x` | Yes | Current release with active security & cryptographic maintenance |
+| `1.1.x` | Yes | Current release (`v1.1.1`) with active security & cryptographic maintenance |
 | `1.0.x` | Security fixes | Upgrade to `v1.1.0` for `NZL4`, `NZLT`, fast `100,000`-iter PBKDF2 & lock hardening |
 | `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.1.0` or newer |
 

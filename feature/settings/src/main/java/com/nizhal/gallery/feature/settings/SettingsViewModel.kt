@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.DateFormatOption
+import com.nizhal.gallery.core.common.GalleryWidgetController
 import com.nizhal.gallery.core.common.LayoutType
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.SubtitleBackground
@@ -15,6 +16,7 @@ import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.datastore.BottomNavTab
 import com.nizhal.gallery.core.datastore.ColorPreset
+import com.nizhal.gallery.core.datastore.GalleryWidgetSource
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
@@ -40,7 +42,8 @@ data class SettingsUiState(
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesRepository: UserPreferencesRepository,
-    private val utilitiesManager: MediaUtilitiesManager
+    private val utilitiesManager: MediaUtilitiesManager,
+    private val widgetController: GalleryWidgetController
 ) : ViewModel() {
 
     private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
@@ -174,6 +177,38 @@ class SettingsViewModel @Inject constructor(
 
     fun refreshCacheSize() {
         cacheSizeBytes.value = utilitiesManager.getAppCacheSizeBytes()
+    }
+
+    fun setWidgetSource(source: GalleryWidgetSource) = viewModelScope.launch {
+        preferencesRepository.updateWidgetSource(source)
+        widgetController.refreshWidgets()
+    }
+
+    fun setWidgetRefreshHours(hours: Int) = viewModelScope.launch {
+        preferencesRepository.updateWidgetRefreshHours(hours)
+        widgetController.refreshWidgets()
+    }
+
+    fun setWidgetShowCaption(show: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateWidgetShowCaption(show)
+        widgetController.refreshWidgets()
+    }
+
+    fun setWidgetRespectAppLock(respect: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateWidgetRespectAppLock(respect)
+        widgetController.refreshWidgets()
+    }
+
+    fun refreshGalleryWidgets() {
+        widgetController.refreshWidgets()
+        statusMessage.value = UiText.StringResource(UiR.string.widget_refreshed_msg)
+    }
+
+    fun requestPinGalleryWidget() {
+        val supported = widgetController.requestPinWidget()
+        statusMessage.value = UiText.StringResource(
+            if (supported) UiR.string.widget_pin_requested else UiR.string.widget_pin_unsupported
+        )
     }
 
     fun clearMessage() {

@@ -84,6 +84,12 @@ enum class BottomNavTab(val route: String) {
     }
 }
 
+enum class GalleryWidgetSource {
+    RECENT,
+    FAVORITES,
+    RANDOM
+}
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val colorPreset: ColorPreset = ColorPreset.MATERIAL_PURPLE,
@@ -119,7 +125,11 @@ data class UserPreferences(
     val showManageTab: Boolean = true,
     val showBottomBar: Boolean = true,
     val appLanguage: String = "system",
-    val hasPromptedAllFilesAccess: Boolean = false
+    val hasPromptedAllFilesAccess: Boolean = false,
+    val widgetSource: GalleryWidgetSource = GalleryWidgetSource.RECENT,
+    val widgetRefreshHours: Int = 6,
+    val widgetShowCaption: Boolean = true,
+    val widgetRespectAppLock: Boolean = true
 )
 
 @Singleton
@@ -165,6 +175,10 @@ class UserPreferencesRepository @Inject constructor(
         val SHOW_BOTTOM_BAR = booleanPreferencesKey("show_bottom_bar")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val PROMPTED_ALL_FILES_ACCESS = booleanPreferencesKey("prompted_all_files_access")
+        val WIDGET_SOURCE = stringPreferencesKey("widget_source")
+        val WIDGET_REFRESH_HOURS = intPreferencesKey("widget_refresh_hours")
+        val WIDGET_SHOW_CAPTION = booleanPreferencesKey("widget_show_caption")
+        val WIDGET_RESPECT_APP_LOCK = booleanPreferencesKey("widget_respect_app_lock")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -213,7 +227,13 @@ class UserPreferencesRepository @Inject constructor(
             showManageTab = prefs[Keys.SHOW_MANAGE_TAB] ?: true,
             showBottomBar = prefs[Keys.SHOW_BOTTOM_BAR] ?: true,
             appLanguage = prefs[Keys.APP_LANGUAGE] ?: "system",
-            hasPromptedAllFilesAccess = prefs[Keys.PROMPTED_ALL_FILES_ACCESS] ?: false
+            hasPromptedAllFilesAccess = prefs[Keys.PROMPTED_ALL_FILES_ACCESS] ?: false,
+            widgetSource = prefs[Keys.WIDGET_SOURCE]
+                ?.let { runCatching { GalleryWidgetSource.valueOf(it) }.getOrNull() }
+                ?: GalleryWidgetSource.RECENT,
+            widgetRefreshHours = prefs[Keys.WIDGET_REFRESH_HOURS] ?: 6,
+            widgetShowCaption = prefs[Keys.WIDGET_SHOW_CAPTION] ?: true,
+            widgetRespectAppLock = prefs[Keys.WIDGET_RESPECT_APP_LOCK] ?: true
         )
     }
 
@@ -311,5 +331,17 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun updateAppLanguage(lang: String) { dataStore.edit { it[Keys.APP_LANGUAGE] = lang } }
     suspend fun updateHasPromptedAllFilesAccess(prompted: Boolean) {
         dataStore.edit { it[Keys.PROMPTED_ALL_FILES_ACCESS] = prompted }
+    }
+    suspend fun updateWidgetSource(source: GalleryWidgetSource) {
+        dataStore.edit { it[Keys.WIDGET_SOURCE] = source.name }
+    }
+    suspend fun updateWidgetRefreshHours(hours: Int) {
+        dataStore.edit { it[Keys.WIDGET_REFRESH_HOURS] = hours.coerceAtLeast(0) }
+    }
+    suspend fun updateWidgetShowCaption(show: Boolean) {
+        dataStore.edit { it[Keys.WIDGET_SHOW_CAPTION] = show }
+    }
+    suspend fun updateWidgetRespectAppLock(respect: Boolean) {
+        dataStore.edit { it[Keys.WIDGET_RESPECT_APP_LOCK] = respect }
     }
 }

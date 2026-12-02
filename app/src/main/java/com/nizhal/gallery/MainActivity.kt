@@ -66,6 +66,7 @@ import com.nizhal.gallery.core.ui.theme.NizhalTheme
 import com.nizhal.gallery.feature.privacy.AppLockScreen
 import com.nizhal.gallery.feature.viewer.VideoPlayerView
 import com.nizhal.gallery.navigation.NizhalNavHost
+import com.nizhal.gallery.widget.GalleryWidgetProvider
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -92,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private var latestPrefs: UserPreferences = UserPreferences()
     private var externalViewUri by mutableStateOf<Uri?>(null)
     private var externalViewMime by mutableStateOf<String?>(null)
+    private var pendingWidgetMediaId by mutableStateOf(-1L)
     private var isInPipMode by mutableStateOf(false)
     private var isAutoPipVideoActive by mutableStateOf(false)
 
@@ -157,6 +159,9 @@ class MainActivity : AppCompatActivity() {
                     externalViewMime = null
                 }
                 wasUnlocked = isAppUnlocked
+                if (prefs.widgetRespectAppLock) {
+                    GalleryWidgetProvider.refreshAllWidgets(this@MainActivity)
+                }
             }
             AppLockRecentsGuardEffect(enabled = appLockActive)
             if (appLockActive && !isAppUnlocked) {
@@ -294,6 +299,8 @@ class MainActivity : AppCompatActivity() {
                             isLimitedMediaAccess = isLimitedMediaAccess,
                             onRequestPermission = ::requestMediaPermissions,
                             userPreferences = prefs,
+                            pendingWidgetMediaId = pendingWidgetMediaId,
+                            onConsumeWidgetMediaId = { pendingWidgetMediaId = -1L },
                             onToggleBottomBar = { show ->
                                 lifecycleScope.launch {
                                     preferencesRepository.updateShowBottomBar(show)
@@ -313,6 +320,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        val widgetMediaId = intent?.getLongExtra(GalleryWidgetProvider.EXTRA_WIDGET_MEDIA_ID, -1L) ?: -1L
+        if (widgetMediaId > 0L) {
+            pendingWidgetMediaId = widgetMediaId
+        }
         if (intent?.action != Intent.ACTION_VIEW) return
         val validated = ExternalIntentValidator.validate(this, intent)
         if (validated != null) {

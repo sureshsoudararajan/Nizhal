@@ -204,4 +204,62 @@ class HomeViewModelTest {
             job.cancel()
         }
     }
+
+    @Test
+    fun `renameSelected renames single selected media item and emits confirmation`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesRepository(context)
+        val renamedCalls = mutableListOf<Pair<Long, String>>()
+        val spyRepo = object : MediaRepository by repo {
+            override suspend fun renameMediaItem(item: MediaItem, newName: String): com.nizhal.gallery.core.media.repository.RenameOutcome {
+                renamedCalls.add(item.id to newName)
+                return com.nizhal.gallery.core.media.repository.RenameOutcome.Success
+            }
+        }
+        val fakeVaultDao = object : VaultMediaDao {
+            private val store = MutableStateFlow<List<VaultMediaEntity>>(emptyList())
+            override fun getAllVaultMedia(): Flow<List<VaultMediaEntity>> = store
+            override suspend fun getById(id: Long): VaultMediaEntity? = store.value.find { it.id == id }
+            override suspend fun insert(item: VaultMediaEntity): Long = 1L
+            override suspend fun deleteById(id: Long) {}
+        }
+        val vm = HomeViewModel(spyRepo, prefs, VaultManager(context, fakeVaultDao))
+        val renameDialogDeferred = CompletableDeferred<HomeEvent.ShowRenameDialog>()
+        val renameMessageDeferred = CompletableDeferred<HomeEvent.ShowMessage>()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            vm.events.collect { event ->
+                when (event) {
+                    is HomeEvent.ShowRenameDialog -> if (!renameDialogDeferred.isCompleted) {
+                        renameDialogDeferred.complete(event)
+                    }
+                    is HomeEvent.ShowMessage -> if (!renameMessageDeferred.isCompleted) {
+                        renameMessageDeferred.complete(event)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        try {
+            val loaded = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>()
+            val firstPhoto = loaded.first { it.item.id == 1L }.item
+            vm.toggleSelect(firstPhoto)
+            vm.uiState.first { 1L in it.selectedIds }
+
+            vm.requestRenameSelected()
+            val promptEvent = withContext(Dispatchers.Default) {
+                withTimeout(5_000L) { renameDialogDeferred.await() }
+            }
+            assertEquals("IMG_001.jpg", promptEvent.initialName)
+
+            vm.renameSelected("Holiday_Sunset.jpg")
+            vm.uiState.first { it.selectedIds.isEmpty() }
+            val confirmMsg = withContext(Dispatchers.Default) {
+                withTimeout(5_000L) { renameMessageDeferred.await() }
+            }
+            assertEquals(listOf(1L to "Holiday_Sunset.jpg"), renamedCalls)
+            assertTrue(confirmMsg.message.asString(context).isNotBlank())
+        } finally {
+            job.cancel()
+        }
+    }
 }

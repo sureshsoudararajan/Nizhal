@@ -8,9 +8,9 @@ Thank you for contributing to **Nizhal**! Every improvement keeps the app fast, 
 
 ### Prerequisites
 - **JDK:** Java 21 (Temurin or OpenJDK 21)
-- **Gradle Wrapper:** `9.6.0` (`./gradlew`)
+- **Gradle Wrapper:** `9.9.3` (`./gradlew`)
 - **Android SDK:** Compile & Target SDK `37` (`minorApiLevel = 2`), Minimum SDK `26`
-- **Android Studio:** Ladybug / Meerkat or newer with Kotlin `2.2.10` / AGP `9.5.3` support
+- **Android Studio:** Ladybug / Meerkat or newer with Kotlin `2.4.21` / AGP `9.5.3` support
 
 ### Verification Commands
 

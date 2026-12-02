@@ -116,7 +116,7 @@ class MediaPagingBenchmarkTest {
                 val id = (totalCount - i).toLong()
                 val day = 1_700_000_000L + (id / 50L) * 86_400L
                 cursor.addRow(
-                    arrayOf(
+                    arrayOf<Any?>(
                         id,
                         "IMG_$id.jpg",
                         "image/jpeg",

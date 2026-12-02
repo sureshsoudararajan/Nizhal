@@ -2,12 +2,12 @@
 
 **A completely offline, open-source, Material 3 photo & video gallery for Android — engineered for speed, complete on-device privacy, hardware-backed encryption, and zero network telemetry.**
 
-> **Version `1.1.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
+> **Version `1.1.1`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%20(Android%208.0)-3DDC84.svg?logo=android)](app/build.gradle.kts)
 [![Target SDK](https://img.shields.io/badge/Target%20SDK-37-3DDC84.svg?logo=android)](app/build.gradle.kts)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF.svg?logo=kotlin)](gradle/libs.versions.toml)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF.svg?logo=kotlin)](gradle/libs.versions.toml)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.11.01-4285F4.svg)](gradle/libs.versions.toml)
 [![Offline](https://img.shields.io/badge/Network-100%25%20Offline%20(Zero%20INTERNET%20Perm)-critical.svg)](app/src/main/AndroidManifest.xml)
 
@@ -35,8 +35,8 @@
 ## Core Features
 
 ### Media Browsing, Viewer & Playback
-- **Adaptive Paging 3 Timeline & Grid:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with day/month/year grouping, configurable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, and TalkBack-accessible multi-selection batch actions (move to Vault, favorite, share, move to Trash, delete permanently).
-- **Full-Screen Pager Viewer:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, and wallpaper setter (Home / Lock / Both).
+- **Adaptive Paging 3 Timeline & Grid:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with day/month/year grouping, configurable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, and TalkBack-accessible multi-selection batch actions (move to Vault, favorite, pin, rename single item, share, move to Trash, delete permanently).
+- **Full-Screen Pager Viewer:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, in-viewer rename, and wallpaper setter (Home / Lock / Both).
 - **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Right-side vertical swipe for sound and left-side vertical swipe for brightness with live bar HUDs, `-10s` / `+10s` seek buttons and double-tap seek, Portrait/Landscape orientation toggle, automatic clean Picture-in-Picture (PiP) on minimize, speed/audio/subtitle track switching, playback position memory, mute-on-start toggle, and direct `vault://stream/` encrypted streaming.
 - **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, and `.nomedia` toggle support.
 
@@ -57,8 +57,9 @@
 - **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (100,000 iterations, versioned `v2:iterations:salt:hash` with transparent migration of legacy `65,536` and older `600,000` records) hashed PIN (4 or 6 digits; existing 5/7/8-digit PINs keep working), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code shown on a screenshot-protected (`FLAG_SECURE`) dialog with an optional warning-gated Storage Access Framework (`CreateDocument`) export.
 - **Stealth & Safety Controls:** Configurable bottom navigation bar **Show/Hide Vault** toggle, configurable auto-lock timeout, and a clear **App Storage Warning** reminding users that clearing Android App Storage permanently deletes private vault archives.
 
-### Personalization, Localization & Inspector
+### Personalization, Widgets, Localization & Inspector
 - **Theming Engine:** `SYSTEM`, `LIGHT`, `DARK`, true-black `AMOLED`, and `CUSTOM` theme modes, **18 presets** (17 curated palettes + Android 12+ Material You Dynamic Color), custom HSV accent color wheel, live font scaling, and Reduced Animations accessibility toggle.
+- **Offline Home Screen Gallery Widget:** Resizable Material widget (`GalleryWidgetProvider`) displaying **Recent Photos**, **Favorites**, or **Random Memories** with configurable auto-refresh schedule (`Manual`, `1h`, `6h`, `Daily`), photo captions, instant next-photo button, tap-to-open viewer, one-tap **Add Widget to Home Screen** from Settings, and automatic **App Lock privacy shielding**.
 - **Bilingual UI (English & Tamil / தமிழ்):** Complete English and Tamil translations (`values/strings_v2.xml`, `values-ta/strings_v2.xml`) switchable in-app.
 - **Device & Storage Inspector:** Offline SoC, ABI, display DPI/refresh rate, memory, and sensor hardware diagnostics screen.
 
@@ -130,7 +131,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Tag["Git Push Tag v1.1.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Tag["Git Push Tag v1.1.1"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
     Secrets --> Tests["./gradlew testDebugUnitTest"]
     Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
     Release --> Debug["./gradlew :app:assembleDebug"]
@@ -142,20 +143,20 @@ flowchart LR
 
 ## APK Variants & Installation
 
-Download pre-built binaries from the **[GitHub Releases (`v1.1.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.1.0)** page.
+Download pre-built binaries from the **[GitHub Releases (`v1.1.1`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.1.1)** page.
 
-### Release Asset Matrix (`v1.1.0`)
+### Release Asset Matrix (`v1.1.1`)
 
 | File Name | ABI / Variant | Recommended For | Signing Status |
 | :--- | :--- | :--- | :--- |
-| `nizhal-v1.1.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
-| `nizhal-v1.1.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
-| `nizhal-v1.1.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
+| `nizhal-v1.1.1-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.1-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.1-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.1-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.1-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.1.1-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `nizhal-v1.1.1-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
+| `nizhal-v1.1.1-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
 | `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every release artifact | Checksum Manifest |
 
 ### Verify & Install via ADB
@@ -165,10 +166,10 @@ Download pre-built binaries from the **[GitHub Releases (`v1.1.0`)](https://gith
 sha256sum -c SHA256SUMS.txt
 
 # Install the arm64-v8a release APK onto a connected device
-adb install -r nizhal-v1.1.0-arm64-v8a.apk
+adb install -r nizhal-v1.1.1-arm64-v8a.apk
 
 # Or install the standalone debug APK side-by-side
-adb install -r nizhal-v1.1.0-debug.apk
+adb install -r nizhal-v1.1.1-debug.apk
 ```
 
 > [!CAUTION]
@@ -213,9 +214,9 @@ Nizhal/
 | Component | Required Version | Configuration File |
 | :--- | :--- | :--- |
 | **JDK** | Java 21 (Temurin / OpenJDK 21) | [app/build.gradle.kts](app/build.gradle.kts), [android-ci.yml](.github/workflows/android-ci.yml) |
-| **Gradle Wrapper** | `9.6.0` (bundled `./gradlew`) | [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties) |
+| **Gradle Wrapper** | `9.9.3` (bundled `./gradlew`) | [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties) |
 | **Android Gradle Plugin** | `9.5.3` | [gradle/libs.versions.toml](gradle/libs.versions.toml) |
-| **Kotlin / KSP** | Kotlin `2.2.10` · KSP `2.3.14` | [gradle/libs.versions.toml](gradle/libs.versions.toml) |
+| **Kotlin / KSP** | Kotlin `2.4.21` · KSP `2.3.14` | [gradle/libs.versions.toml](gradle/libs.versions.toml) |
 | **Android SDK** | Compile/Target SDK `37` (`minorApiLevel = 2`) · Min SDK `26` | [app/build.gradle.kts](app/build.gradle.kts) |
 
 ### Local Build Commands
@@ -272,7 +273,7 @@ All library coordinates and exact versions below match [gradle/libs.versions.tom
 | Category | Dependency / Artifact | Version | Purpose | License |
 | :--- | :--- | :---: | :--- | :--- |
 | **Build & Language** | `com.android.application` / `com.android.library` (AGP) | `9.5.3` | Android build system & ABI splits | Apache-2.0 |
-| **Build & Language** | Kotlin & `org.jetbrains.kotlin.plugin.compose` | `2.2.10` | Kotlin compiler & Compose compiler plugin | Apache-2.0 |
+| **Build & Language** | Kotlin & `org.jetbrains.kotlin.plugin.compose` | `2.4.21` | Kotlin compiler & Compose compiler plugin | Apache-2.0 |
 | **Build & Language** | `com.google.devtools.ksp` (KSP) | `2.3.14` | Symbol processing for Room & Hilt | Apache-2.0 |
 | **Build & Language** | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.11.0` | Asynchronous coroutines & Flow | Apache-2.0 |
 | **UI & Compose** | `androidx.compose:compose-bom` (`ui`, `ui-graphics`, `ui-tooling-preview`, `material3`, `material3-window-size-class`, `material-icons-extended`, `animation`, `foundation`, `runtime`) | `2026.11.01` | Declarative Material 3 UI, Pager & animations | Apache-2.0 |
@@ -321,6 +322,6 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
 - **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
-- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.1.0`.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.1.1`.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.

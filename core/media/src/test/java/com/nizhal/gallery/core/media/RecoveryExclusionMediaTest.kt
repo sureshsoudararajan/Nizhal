@@ -120,7 +120,7 @@ class RecoveryExclusionMediaTest {
                 )
                 return MatrixCursor(cols).apply {
                     addRow(
-                        arrayOf(
+                        arrayOf<Any?>(
                             1L,
                             "nizhal_recovery_20261128_100000.png",
                             "image/png",
@@ -140,7 +140,7 @@ class RecoveryExclusionMediaTest {
                         )
                     )
                     addRow(
-                        arrayOf(
+                        arrayOf<Any?>(
                             2L,
                             "vacation_photo.jpg",
                             "image/jpeg",

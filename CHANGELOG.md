@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.1.1] - 2026-12-02
+
+Quality, security, gallery widgets, photo rename, and dependency maintenance release for **Nizhal** (`com.nizhal.gallery`).
+
+### Added
+- **Photo, Video & Album Item Rename (`HomeScreen`, `AlbumDetailScreen`, `MediaViewerScreen`):**
+  - Added a shared `RenameMediaDialog` component in [NizhalDialogs.kt](core/ui/src/main/java/com/nizhal/gallery/core/ui/components/NizhalDialogs.kt) wired to `MediaRepository.renameMediaItem` (with Android 10 `RecoverableSecurityException` and Android 11+ `createWriteRequest` confirmation handling).
+  - Enabled **Rename** for single selected items in the Photos tab (`HomeScreen`), inside Albums (`AlbumDetailScreen`), and inside the full-screen viewer overflow menu (`MediaViewerScreen`).
+- **Offline Home Screen Gallery Widget & Settings Options (`GalleryWidgetProvider`, `GalleryWidgetConfigActivity`, `SettingsScreen`):**
+  - Added an interactive Home Screen Gallery AppWidget supporting **Recent Photos**, **Favorites**, and **Random Memory** sources, configurable auto-refresh intervals (`Manual`, `1 Hour`, `6 Hours`, `Daily` via WorkManager), photo name captions, next-photo cycling button, deep-link tap-to-open viewer, and **App Lock privacy shielding**.
+  - Added a **Home Screen Widget** configuration card in Settings with live widget refresh and one-tap **Add Widget to Home Screen** (`AppWidgetManager.requestPinAppWidget`).
+
+### Security
+- **Hardware-Bound Biometric `CryptoObject` Verification (CodeQL `java/android/insecure-local-authentication`):**
+  - Hardened [BiometricHelper.kt](core/security/src/main/java/com/nizhal/gallery/core/security/BiometricHelper.kt) to require `BIOMETRIC_STRONG` paired with `BiometricPrompt.CryptoObject` backed by an `AndroidKeyStore` AES-256-GCM key (`nizhal_biometric_auth_key_v1`, `setUserAuthenticationRequired(true)`, `setInvalidatedByBiometricEnrollment(true)`).
+  - Sealed random challenges and `onAuthenticationSucceeded` cipher verification ensure biometric unlock requires hardware cryptographic verification, automatically resetting key material if biometrics change.
+
+### Fixed
+- **Android 12 External Drive Text Wrapping (`FileManagerScreen`):** Stacked the `External Drive Explorer` header and `Select SAF Folder` button cleanly so long localized button labels never squeeze `"External Drive Explorer"` character-by-character on narrow screens, and marked the storage volume badge `Internal` / `External` as single-line (`softWrap = false`).
+- **Build, Test & Dependency Maintenance (Gradle `9.9.3`, Kotlin `2.4.21`):**
+  - Fixed async UI synchronization race in `RecoveryCodeDialogTest` and explicit `arrayOf<Any?>` types in `:core:media` cursor tests for Kotlin `2.4.21` compatibility.
+  - Upgraded Gradle Wrapper from `9.6.0` to `9.9.3`, Kotlin from `2.2.10` to `2.4.21`, and tuned `org.gradle.jvmargs` (`-Xmx2560m -XX:MaxMetaspaceSize=768m`) so CI builds and Android Lint run cleanly without memory exhaustion.
+
+---
+
 ## [1.1.0] - 2026-12-01
 
 Major security, offline UX, performance, and File Manager release for **Nizhal** (`com.nizhal.gallery`).
