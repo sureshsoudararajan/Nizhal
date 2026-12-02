@@ -14,6 +14,7 @@ import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.HIDDEN_FILES_ALBUM_ID
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MoveOutcome
+import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
 import com.nizhal.gallery.core.ui.R as UiR
@@ -365,18 +366,44 @@ class AlbumsViewModel @Inject constructor(
         }
     }
 
+    private var pendingRenameConfirmation: Boolean = false
+
+    fun renameMediaItem(item: MediaItem, newName: String) {
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.renameMediaItem(item, newName)) {
+                is RenameOutcome.Success -> {
+                    _events.emit(AlbumsEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
+                }
+                is RenameOutcome.RequiresWritePermission -> {
+                    pendingRenameConfirmation = true
+                    _events.emit(AlbumsEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is RenameOutcome.Failed -> {
+                    _events.emit(AlbumsEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
+
     fun onSystemConfirmResult(confirmed: Boolean) {
         if (!confirmed) {
+            pendingRenameConfirmation = false
             mediaRepository.clearPendingSystemConfirmation()
             return
         }
+        val wasRename = pendingRenameConfirmation
+        pendingRenameConfirmation = false
         viewModelScope.launch {
             when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
                 is DeleteRequestOutcome.RequiresConfirmation -> {
+                    pendingRenameConfirmation = wasRename
                     _events.emit(AlbumsEvent.LaunchIntentSender(outcome.intentSender))
                 }
                 is DeleteRequestOutcome.Completed -> {
                     mediaRepository.refreshMedia()
+                    if (wasRename) {
+                        _events.emit(AlbumsEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
+                    }
                 }
                 is DeleteRequestOutcome.Failed -> {
                     _events.emit(AlbumsEvent.ShowMessage(outcome.error))

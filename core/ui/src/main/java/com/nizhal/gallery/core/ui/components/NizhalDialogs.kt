@@ -398,3 +398,45 @@ fun HashVerificationDialog(
         }
     )
 }
+
+/**
+ * Reusable dialog to rename a single photo, video, album, or SAF entry.
+ */
+@Composable
+fun RenameMediaDialog(
+    initialName: String,
+    title: String = stringResource(R.string.rename),
+    fieldLabel: String = stringResource(R.string.new_name),
+    containerColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var input by remember(initialName) { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = containerColor,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text(fieldLabel) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = input.isNotBlank() && input.trim() != initialName.trim(),
+                onClick = { onConfirm(input.trim()) }
+            ) {
+                Text(stringResource(R.string.confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+    )
+}

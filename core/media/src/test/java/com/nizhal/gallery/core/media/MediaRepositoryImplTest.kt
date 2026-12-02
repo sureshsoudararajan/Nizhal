@@ -97,7 +97,7 @@ class MediaRepositoryImplTest {
             val nowSec = System.currentTimeMillis() / 1000L
             // 1. Photo in Camera
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     1L, "alpha.jpg", "image/jpeg", nowSec - 10, nowSec - 10, (nowSec - 10) * 1000L,
                     sampleJpgWithGps.length(), 64, 64, 0L, 100L, "Camera", 0,
                     sampleJpgWithGps.absolutePath, "DCIM/Camera/",
@@ -106,7 +106,7 @@ class MediaRepositoryImplTest {
             )
             // 2. Old photo in SecretBucket
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     2L, "zulu.png", "image/png", 1000L, 1000L, 1000_000L,
                     50_000L, 800, 600, 0L, 200L, "ExcludedFolder", 0,
                     "/sdcard/ExcludedFolder/zulu.png", "ExcludedFolder/",
@@ -115,7 +115,7 @@ class MediaRepositoryImplTest {
             )
             // 3. Video in Movies
             cursor.addRow(
-                arrayOf(
+                arrayOf<Any?>(
                     3L, "beta_clip.mp4", "video/mp4", nowSec - 5, nowSec - 5, (nowSec - 5) * 1000L,
                     200_000L, 1920, 1080, 12_000L, 300L, "Movies", 0,
                     "/sdcard/Movies/beta_clip.mp4", "Movies/",

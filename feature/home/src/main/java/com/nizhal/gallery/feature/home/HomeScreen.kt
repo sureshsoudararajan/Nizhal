@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
@@ -121,6 +122,7 @@ fun HomeScreen(
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var renameInitialName by remember { mutableStateOf<String?>(null) }
 
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -163,8 +165,23 @@ fun HomeScreen(
                 is HomeEvent.ShowMessage -> {
                     snackbarHostState.showSnackbar(event.message.asString(context))
                 }
+                is HomeEvent.ShowRenameDialog -> {
+                    renameInitialName = event.initialName
+                }
             }
         }
+    }
+
+    renameInitialName?.let { currentName ->
+        com.nizhal.gallery.core.ui.components.RenameMediaDialog(
+            initialName = currentName,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            onConfirm = { newName ->
+                renameInitialName = null
+                viewModel.renameSelected(newName)
+            },
+            onDismiss = { renameInitialName = null }
+        )
     }
 
     if (showDeleteConfirm) {
@@ -200,6 +217,11 @@ fun HomeScreen(
                             enabled = uiState.processingMessage == null
                         ) {
                             Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.move_to_vault))
+                        }
+                        if (uiState.selectedIds.size == 1) {
+                            IconButton(onClick = viewModel::requestRenameSelected) {
+                                Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.rename))
+                            }
                         }
                         IconButton(onClick = viewModel::shareSelected) {
                             Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share))
@@ -278,6 +300,13 @@ fun HomeScreen(
                             Icon(Icons.Filled.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.hide_album))
+                        }
+                        if (uiState.selectedIds.size == 1) {
+                            FilledTonalButton(onClick = viewModel::requestRenameSelected) {
+                                Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.rename))
+                            }
                         }
                         FilledTonalButton(onClick = viewModel::shareSelected) {
                             Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))

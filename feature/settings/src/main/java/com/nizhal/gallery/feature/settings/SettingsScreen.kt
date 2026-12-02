@@ -23,13 +23,17 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -59,6 +63,7 @@ import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.datastore.BottomNavTab
 import com.nizhal.gallery.core.datastore.ColorPreset
+import com.nizhal.gallery.core.datastore.GalleryWidgetSource
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.asString
@@ -409,6 +414,98 @@ fun SettingsScreen(
                             }
                             TextButton(onClick = viewModel::clearCache) {
                                 Text(stringResource(R.string.clear_cache))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Home Screen Widget Options
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Widgets, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.widget_options_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.widget_options_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(stringResource(R.string.widget_source_label), style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                GalleryWidgetSource.RECENT to stringResource(R.string.widget_source_recent),
+                                GalleryWidgetSource.FAVORITES to stringResource(R.string.widget_source_favorites),
+                                GalleryWidgetSource.RANDOM to stringResource(R.string.widget_source_random)
+                            ).forEach { (source, label) ->
+                                FilterChip(
+                                    selected = prefs.widgetSource == source,
+                                    onClick = { viewModel.setWidgetSource(source) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        Text(stringResource(R.string.widget_refresh_label), style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                0 to stringResource(R.string.widget_refresh_manual),
+                                1 to stringResource(R.string.widget_refresh_1h),
+                                6 to stringResource(R.string.widget_refresh_6h),
+                                24 to stringResource(R.string.widget_refresh_24h)
+                            ).forEach { (hours, label) ->
+                                FilterChip(
+                                    selected = prefs.widgetRefreshHours == hours,
+                                    onClick = { viewModel.setWidgetRefreshHours(hours) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        SettingSwitchRow(
+                            title = stringResource(R.string.widget_show_caption),
+                            checked = prefs.widgetShowCaption,
+                            onCheckedChange = viewModel::setWidgetShowCaption
+                        )
+                        SettingSwitchRow(
+                            title = stringResource(R.string.widget_respect_lock),
+                            checked = prefs.widgetRespectAppLock,
+                            onCheckedChange = viewModel::setWidgetRespectAppLock
+                        )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilledTonalButton(
+                                onClick = viewModel::requestPinGalleryWidget,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.widget_add_to_home))
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::refreshGalleryWidgets,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.widget_refresh_now))
                             }
                         }
                     }

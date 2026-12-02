@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -35,9 +36,19 @@ fun NizhalNavHost(
     isLimitedMediaAccess: Boolean,
     onRequestPermission: () -> Unit,
     userPreferences: UserPreferences,
+    pendingWidgetMediaId: Long = -1L,
+    onConsumeWidgetMediaId: () -> Unit = {},
     onToggleBottomBar: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(pendingWidgetMediaId) {
+        if (pendingWidgetMediaId > 0L) {
+            navController.navigate(Screen.MediaViewer.createRoute(pendingWidgetMediaId)) {
+                launchSingleTop = true
+            }
+            onConsumeWidgetMediaId()
+        }
+    }
     val reduceAnimations = userPreferences.reduceAnimations
     val enterDuration = if (reduceAnimations) 80 else 200
     val fadeDuration = if (reduceAnimations) 80 else 160

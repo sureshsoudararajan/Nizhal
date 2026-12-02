@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SelectAll
@@ -85,6 +86,7 @@ fun AlbumDetailScreen(
     var folderActionMode by remember { mutableStateOf<String?>(null) } // "copy" or "move"
     var targetFolderText by remember { mutableStateOf("NizhalExports") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<com.nizhal.gallery.core.media.model.MediaItem?>(null) }
     val isHiddenAlbum = albumId == HIDDEN_FILES_ALBUM_ID
 
     val intentSenderLauncher = rememberLauncherForActivityResult(
@@ -127,6 +129,19 @@ fun AlbumDetailScreen(
                 selectedIds = emptySet()
             },
             onDismiss = { showDeleteConfirm = false }
+        )
+    }
+
+    renameTarget?.let { target ->
+        com.nizhal.gallery.core.ui.components.RenameMediaDialog(
+            initialName = target.name,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            onConfirm = { newName ->
+                renameTarget = null
+                selectedIds = emptySet()
+                viewModel.renameMediaItem(target, newName)
+            },
+            onDismiss = { renameTarget = null }
         )
     }
 
@@ -275,6 +290,13 @@ fun AlbumDetailScreen(
                             Icon(Icons.Filled.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.move))
+                        }
+                        selectedItems.singleOrNull()?.let { singleItem ->
+                            FilledTonalButton(onClick = { renameTarget = singleItem }) {
+                                Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.rename))
+                            }
                         }
                         if (isHiddenAlbum) {
                             FilledTonalButton(

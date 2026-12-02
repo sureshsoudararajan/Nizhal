@@ -3,26 +3,26 @@
     <file name="src/main/java/com/nizhal/gallery/feature/home/HomeScreen.kt">
         <error line="11" column="1" source="standard:no-unused-imports" />
         <error line="20" column="1" source="standard:no-unused-imports" />
-        <error line="100" column="1" source="standard:no-unused-imports" />
-        <error line="529" column="62" source="standard:multiline-if-else" />
-        <error line="530" column="38" source="standard:multiline-if-else" />
-        <error line="620" column="66" source="standard:multiline-if-else" />
-        <error line="621" column="42" source="standard:multiline-if-else" />
+        <error line="101" column="1" source="standard:no-unused-imports" />
+        <error line="558" column="62" source="standard:multiline-if-else" />
+        <error line="559" column="38" source="standard:multiline-if-else" />
+        <error line="649" column="66" source="standard:multiline-if-else" />
+        <error line="650" column="42" source="standard:multiline-if-else" />
     </file>
     <file name="src/main/java/com/nizhal/gallery/feature/home/HomeViewModel.kt">
         <error line="3" column="1" source="standard:import-ordering" />
         <error line="3" column="1" source="standard:no-unused-imports" />
-        <error line="49" column="9" source="standard:class-signature" />
         <error line="50" column="9" source="standard:class-signature" />
-        <error line="50" column="30" source="standard:class-signature" />
-        <error line="54" column="9" source="standard:class-signature" />
+        <error line="51" column="9" source="standard:class-signature" />
+        <error line="51" column="30" source="standard:class-signature" />
         <error line="55" column="9" source="standard:class-signature" />
-        <error line="55" column="30" source="standard:class-signature" />
-        <error line="157" column="1" source="standard:spacing-between-declarations-with-annotations" />
-        <error line="178" column="9" source="standard:class-signature" />
-        <error line="179" column="9" source="standard:class-signature" />
-        <error line="180" column="9" source="standard:class-signature" />
-        <error line="180" column="35" source="standard:class-signature" />
+        <error line="56" column="9" source="standard:class-signature" />
+        <error line="56" column="30" source="standard:class-signature" />
+        <error line="161" column="1" source="standard:spacing-between-declarations-with-annotations" />
+        <error line="182" column="9" source="standard:class-signature" />
+        <error line="183" column="9" source="standard:class-signature" />
+        <error line="184" column="9" source="standard:class-signature" />
+        <error line="184" column="35" source="standard:class-signature" />
     </file>
     <file name="src/test/java/com/nizhal/gallery/feature/home/HomeViewModelTest.kt">
         <error line="55" column="33" source="standard:argument-list-wrapping" />

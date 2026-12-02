@@ -18,6 +18,7 @@ import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -178,6 +179,7 @@ class MediaViewerViewModel @Inject constructor(
             result.onSuccess {
                 when (val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = false)) {
                     is DeleteRequestOutcome.RequiresConfirmation -> {
+                        pendingConfirmationType = PendingViewerAction.VAULT
                         _events.emit(
                             ViewerEvent.ShowMessage(
                                 UiText.StringResource(UiR.string.vault_encrypted_single_confirm_public_delete)
@@ -208,10 +210,31 @@ class MediaViewerViewModel @Inject constructor(
         }
     }
 
+    private enum class PendingViewerAction { DELETE, RENAME, VAULT }
+
     private var pendingDeleteToTrash: Boolean = true
+    private var pendingConfirmationType: PendingViewerAction = PendingViewerAction.DELETE
+
+    fun renameItem(item: MediaItem, newName: String) {
+        viewModelScope.launch {
+            when (val outcome = mediaRepository.renameMediaItem(item, newName)) {
+                is RenameOutcome.Success -> {
+                    _events.emit(ViewerEvent.ShowMessage(UiText.StringResource(UiR.string.renamed_success_msg)))
+                }
+                is RenameOutcome.RequiresWritePermission -> {
+                    pendingConfirmationType = PendingViewerAction.RENAME
+                    _events.emit(ViewerEvent.LaunchIntentSender(outcome.intentSender))
+                }
+                is RenameOutcome.Failed -> {
+                    _events.emit(ViewerEvent.ShowMessage(outcome.error))
+                }
+            }
+        }
+    }
 
     fun deleteItem(item: MediaItem, moveToTrash: Boolean = true) {
         pendingDeleteToTrash = moveToTrash
+        pendingConfirmationType = PendingViewerAction.DELETE
         viewModelScope.launch {
             when (val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = moveToTrash)) {
                 is DeleteRequestOutcome.RequiresConfirmation -> {
@@ -242,6 +265,7 @@ class MediaViewerViewModel @Inject constructor(
             mediaRepository.clearPendingSystemConfirmation()
             return
         }
+        val actionType = pendingConfirmationType
         viewModelScope.launch {
             when (val outcome = mediaRepository.completePendingSystemConfirmation()) {
                 is DeleteRequestOutcome.RequiresConfirmation -> {
@@ -249,13 +273,17 @@ class MediaViewerViewModel @Inject constructor(
                 }
                 is DeleteRequestOutcome.Completed -> {
                     mediaRepository.refreshMedia()
-                    val msg = if (pendingDeleteToTrash) {
-                        UiText.StringResource(UiR.string.moved_to_trash_single)
-                    } else {
-                        UiText.StringResource(UiR.string.permanently_deleted_single)
+                    val msg = when (actionType) {
+                        PendingViewerAction.RENAME -> UiText.StringResource(UiR.string.renamed_success_msg)
+                        PendingViewerAction.VAULT -> UiText.StringResource(UiR.string.vault_moved_single)
+                        PendingViewerAction.DELETE -> if (pendingDeleteToTrash) {
+                            UiText.StringResource(UiR.string.moved_to_trash_single)
+                        } else {
+                            UiText.StringResource(UiR.string.permanently_deleted_single)
+                        }
                     }
                     _events.emit(ViewerEvent.ShowMessage(msg))
-                    if (uiState.value.items.size <= 1) {
+                    if (actionType != PendingViewerAction.RENAME && uiState.value.items.size <= 1) {
                         _events.emit(ViewerEvent.CloseViewer)
                     }
                 }
