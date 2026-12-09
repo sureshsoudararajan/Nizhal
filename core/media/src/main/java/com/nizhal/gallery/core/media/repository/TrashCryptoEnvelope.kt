@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import androidx.annotation.VisibleForTesting
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -15,7 +16,9 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -67,9 +70,19 @@ internal object TrashCryptoEnvelope {
     const val DEFAULT_TRASH_RETENTION_DAYS = 30
 
     private val ENVELOPE_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte())
+    private val FOOTER_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte())
+    private val FOOTER_AAD_TAG = "NZLT_V2_FOOTER".toByteArray(Charsets.US_ASCII)
+    private val KEY_WRAP_AAD_V2 = "NZLT_V2_KEY".toByteArray(Charsets.US_ASCII)
+
+    private const val CHUNKED_VERSION_2 = 2
     private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_TAG_BITS = 128
+    private const val GCM_TAG_BYTES = 16
+    private const val GCM_NONCE_BYTES = 12
+    internal const val CHUNK_PLAIN_SIZE = 1_048_576 // 1 MiB fixed streaming chunk buffer
     private const val STREAM_BUFFER_SIZE = 131_072
     private const val SECURE_WIPE_BYTES = 65_536L
+    private const val FOOTER_SENTINEL = -1
 
     private val secureRandom = SecureRandom()
 
@@ -81,77 +94,269 @@ internal object TrashCryptoEnvelope {
         keyProvider = provider ?: AndroidTrashMasterKeyProvider
     }
 
+    /**
+     * Streams [input] into [destFile] using chunked NZLT v2 authenticated encryption (1 MiB AES-256-GCM chunks)
+     * so multi-gigabyte videos encrypt with constant ~2 MiB heap overhead.
+     */
     fun encryptStreamToFile(input: InputStream, destFile: File): Long {
         val rawDataKey = ByteArray(32).also { secureRandom.nextBytes(it) }
         val dataKey = SecretKeySpec(rawDataKey, "AES")
-        val masterKey = keyProvider.getOrCreateKey()
-        val wrapCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-            init(Cipher.ENCRYPT_MODE, masterKey)
+        val wrappedKey: ByteArray
+        val wrapIv: ByteArray
+        try {
+            val masterKey = keyProvider.getOrCreateKey()
+            val wrapCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, masterKey)
+                updateAAD(KEY_WRAP_AAD_V2)
+            }
+            wrapIv = wrapCipher.iv
+            wrappedKey = wrapCipher.doFinal(rawDataKey)
+        } finally {
+            rawDataKey.fill(0)
         }
-        val wrapIv = wrapCipher.iv
-        val wrappedKey = wrapCipher.doFinal(rawDataKey)
-        rawDataKey.fill(0)
 
-        val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-            init(Cipher.ENCRYPT_MODE, dataKey)
-        }
-        val dataIv = payloadCipher.iv
+        val baseNonce = ByteArray(GCM_NONCE_BYTES).also { secureRandom.nextBytes(it) }
+        val headerBytes = ByteArrayOutputStream().apply {
+            DataOutputStream(this).use { hdr ->
+                hdr.write(ENVELOPE_MAGIC)
+                hdr.writeByte(CHUNKED_VERSION_2)
+                hdr.writeByte(wrapIv.size)
+                hdr.write(wrapIv)
+                hdr.writeShort(wrappedKey.size)
+                hdr.write(wrappedKey)
+                hdr.write(baseNonce)
+                hdr.writeInt(CHUNK_PLAIN_SIZE)
+                hdr.flush()
+            }
+        }.toByteArray()
+        val headerHash = MessageDigest.getInstance("SHA-256").digest(headerBytes)
 
-        var plainBytesWritten = 0L
-        BufferedOutputStream(FileOutputStream(destFile), STREAM_BUFFER_SIZE).use { bos ->
-            val dos = DataOutputStream(bos)
-            dos.write(ENVELOPE_MAGIC)
-            dos.writeByte(wrapIv.size)
-            dos.write(wrapIv)
-            dos.writeShort(wrappedKey.size)
-            dos.write(wrappedKey)
-            dos.writeByte(dataIv.size)
-            dos.write(dataIv)
-            dos.flush()
-            plainBytesWritten = transformStream(input, bos, payloadCipher)
-            bos.flush()
+        val plainBuf = ByteArray(CHUNK_PLAIN_SIZE)
+        val cipherBuf = ByteArray(CHUNK_PLAIN_SIZE + GCM_TAG_BYTES + 32)
+        val chunkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        var totalPlainBytes = 0L
+        var chunkIndex = 0L
+
+        try {
+            BufferedOutputStream(FileOutputStream(destFile), STREAM_BUFFER_SIZE).use { bos ->
+                val dos = DataOutputStream(bos)
+                dos.write(headerBytes)
+
+                // Read with 1-chunk lookahead so we authenticate isFinalChunk before writing EOF sentinel
+                var currentRead = readFullChunk(input, plainBuf)
+                if (currentRead == 0) {
+                    val chunkNonce = deriveChunkNonce(baseNonce, 0L)
+                    chunkCipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(GCM_TAG_BITS, chunkNonce))
+                    chunkCipher.updateAAD(buildChunkAad(headerHash, 0L, isFinal = true))
+                    val written = chunkCipher.doFinal(plainBuf, 0, 0, cipherBuf, 0)
+                    dos.writeInt(0)
+                    dos.write(cipherBuf, 0, written)
+                    chunkIndex = 1L
+                } else {
+                    val nextBuf = ByteArray(CHUNK_PLAIN_SIZE)
+                    try {
+                        while (currentRead > 0) {
+                            val nextRead = if (currentRead == CHUNK_PLAIN_SIZE) {
+                                readFullChunk(input, nextBuf)
+                            } else {
+                                0
+                            }
+                            val isFinal = nextRead == 0
+                            val chunkNonce = deriveChunkNonce(baseNonce, chunkIndex)
+                            chunkCipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(GCM_TAG_BITS, chunkNonce))
+                            chunkCipher.updateAAD(buildChunkAad(headerHash, chunkIndex, isFinal))
+                            val written = chunkCipher.doFinal(plainBuf, 0, currentRead, cipherBuf, 0)
+                            dos.writeInt(currentRead)
+                            dos.write(cipherBuf, 0, written)
+                            totalPlainBytes += currentRead.toLong()
+                            chunkIndex += 1L
+
+                            if (nextRead > 0) {
+                                System.arraycopy(nextBuf, 0, plainBuf, 0, nextRead)
+                            }
+                            currentRead = nextRead
+                        }
+                    } finally {
+                        nextBuf.fill(0)
+                    }
+                }
+
+                // Authenticated footer binds totalPlainBytes and chunkCount to prevent truncation/extension
+                val footerNonce = ByteArray(GCM_NONCE_BYTES).also { secureRandom.nextBytes(it) }
+                val footerPayload = ByteBuffer.allocate(16)
+                    .putLong(totalPlainBytes)
+                    .putLong(chunkIndex)
+                    .array()
+                val footerAad = ByteArray(headerHash.size + FOOTER_AAD_TAG.size).apply {
+                    System.arraycopy(headerHash, 0, this, 0, headerHash.size)
+                    System.arraycopy(FOOTER_AAD_TAG, 0, this, headerHash.size, FOOTER_AAD_TAG.size)
+                }
+                chunkCipher.init(Cipher.ENCRYPT_MODE, dataKey, GCMParameterSpec(GCM_TAG_BITS, footerNonce))
+                chunkCipher.updateAAD(footerAad)
+                val sealedFooter = chunkCipher.doFinal(footerPayload)
+
+                dos.writeInt(FOOTER_SENTINEL)
+                dos.write(FOOTER_MAGIC)
+                dos.write(footerNonce)
+                dos.writeShort(sealedFooter.size)
+                dos.write(sealedFooter)
+                dos.flush()
+            }
+        } finally {
+            plainBuf.fill(0)
+            cipherBuf.fill(0)
         }
-        return plainBytesWritten
+        return totalPlainBytes
     }
 
     fun decryptFileToStream(sourceFile: File, output: OutputStream) {
         BufferedInputStream(FileInputStream(sourceFile), STREAM_BUFFER_SIZE).use { bis ->
             val headerProbe = ByteArray(4)
-            bis.mark(8)
+            bis.mark(16)
             val probeRead = bis.read(headerProbe)
             if (probeRead == 4 && headerProbe.contentEquals(ENVELOPE_MAGIC)) {
-                val dis = DataInputStream(bis)
-                val wrapIvLen = dis.readUnsignedByte()
-                require(wrapIvLen in 12..16) { "Corrupt trash wrap IV" }
-                val wrapIv = ByteArray(wrapIvLen)
-                dis.readFully(wrapIv)
-
-                val wrappedLen = dis.readUnsignedShort()
-                require(wrappedLen in 32..128) { "Corrupt trash wrapped key" }
-                val wrappedKey = ByteArray(wrappedLen)
-                dis.readFully(wrappedKey)
-
-                val rawDataKey = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                    init(Cipher.DECRYPT_MODE, keyProvider.getOrCreateKey(), GCMParameterSpec(128, wrapIv))
-                }.doFinal(wrappedKey)
-                val dataKey = SecretKeySpec(rawDataKey, "AES")
-                rawDataKey.fill(0)
-
-                val dataIvLen = dis.readUnsignedByte()
-                require(dataIvLen in 12..16) { "Corrupt trash data IV" }
-                val dataIv = ByteArray(dataIvLen)
-                dis.readFully(dataIv)
-
-                val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
-                    init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(128, dataIv))
+                val marker = bis.read()
+                require(marker >= 0) { "Corrupt trash header marker" }
+                if (marker == CHUNKED_VERSION_2) {
+                    decryptChunkedV2(bis, output)
+                } else {
+                    decryptLegacyV1(bis, marker, output)
                 }
-                transformStream(bis, output, payloadCipher)
             } else {
                 // Backwards compatibility: restore legacy plaintext trash file created prior to NZLT
                 bis.reset()
                 bis.copyTo(output, STREAM_BUFFER_SIZE)
             }
         }
+    }
+
+    private fun decryptChunkedV2(bis: BufferedInputStream, output: OutputStream) {
+        val dis = DataInputStream(bis)
+        val wrapIvLen = dis.readUnsignedByte()
+        require(wrapIvLen in 12..16) { "Corrupt trash v2 wrap IV" }
+        val wrapIv = ByteArray(wrapIvLen)
+        dis.readFully(wrapIv)
+
+        val wrappedLen = dis.readUnsignedShort()
+        require(wrappedLen in 32..128) { "Corrupt trash v2 wrapped key" }
+        val wrappedKey = ByteArray(wrappedLen)
+        dis.readFully(wrappedKey)
+
+        val baseNonce = ByteArray(GCM_NONCE_BYTES)
+        dis.readFully(baseNonce)
+        val chunkPlainSize = dis.readInt()
+        require(chunkPlainSize in 4096..4_194_304) { "Invalid trash chunk size: $chunkPlainSize" }
+
+        val headerBytes = ByteArrayOutputStream().apply {
+            DataOutputStream(this).use { hdr ->
+                hdr.write(ENVELOPE_MAGIC)
+                hdr.writeByte(CHUNKED_VERSION_2)
+                hdr.writeByte(wrapIvLen)
+                hdr.write(wrapIv)
+                hdr.writeShort(wrappedLen)
+                hdr.write(wrappedKey)
+                hdr.write(baseNonce)
+                hdr.writeInt(chunkPlainSize)
+                hdr.flush()
+            }
+        }.toByteArray()
+        val headerHash = MessageDigest.getInstance("SHA-256").digest(headerBytes)
+
+        val rawDataKey = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, keyProvider.getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, wrapIv))
+            updateAAD(KEY_WRAP_AAD_V2)
+        }.doFinal(wrappedKey)
+        val dataKey = SecretKeySpec(rawDataKey, "AES")
+        rawDataKey.fill(0)
+
+        val cipherBuf = ByteArray(chunkPlainSize + GCM_TAG_BYTES)
+        val plainBuf = ByteArray(chunkPlainSize + 32)
+        val chunkCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        var chunkIndex = 0L
+        var totalPlainBytes = 0L
+
+        try {
+            var pendingPlainLen = dis.readInt()
+            if (pendingPlainLen == FOOTER_SENTINEL) {
+                throw IllegalArgumentException("Truncated NZLT v2 archive with zero chunks")
+            }
+            while (pendingPlainLen != FOOTER_SENTINEL) {
+                require(pendingPlainLen in 0..chunkPlainSize) { "Corrupt NZLT v2 chunk length: $pendingPlainLen" }
+                val cipherLen = pendingPlainLen + GCM_TAG_BYTES
+                dis.readFully(cipherBuf, 0, cipherLen)
+
+                val nextMarker = dis.readInt()
+                val isFinal = nextMarker == FOOTER_SENTINEL
+
+                val chunkNonce = deriveChunkNonce(baseNonce, chunkIndex)
+                chunkCipher.init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(GCM_TAG_BITS, chunkNonce))
+                chunkCipher.updateAAD(buildChunkAad(headerHash, chunkIndex, isFinal))
+                val decryptedLen = chunkCipher.doFinal(cipherBuf, 0, cipherLen, plainBuf, 0)
+                require(decryptedLen == pendingPlainLen) { "Unexpected decrypted chunk size" }
+                if (decryptedLen > 0) {
+                    output.write(plainBuf, 0, decryptedLen)
+                    totalPlainBytes += decryptedLen.toLong()
+                }
+                chunkIndex += 1L
+                pendingPlainLen = nextMarker
+            }
+
+            val footerMagic = ByteArray(FOOTER_MAGIC.size)
+            dis.readFully(footerMagic)
+            require(footerMagic.contentEquals(FOOTER_MAGIC)) { "Invalid NZLT v2 footer magic" }
+            val footerNonce = ByteArray(GCM_NONCE_BYTES)
+            dis.readFully(footerNonce)
+            val sealedFooterLen = dis.readUnsignedShort()
+            require(sealedFooterLen in 32..128) { "Invalid NZLT v2 footer length" }
+            val sealedFooter = ByteArray(sealedFooterLen)
+            dis.readFully(sealedFooter)
+
+            val footerAad = ByteArray(headerHash.size + FOOTER_AAD_TAG.size).apply {
+                System.arraycopy(headerHash, 0, this, 0, headerHash.size)
+                System.arraycopy(FOOTER_AAD_TAG, 0, this, headerHash.size, FOOTER_AAD_TAG.size)
+            }
+            chunkCipher.init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(GCM_TAG_BITS, footerNonce))
+            chunkCipher.updateAAD(footerAad)
+            val footerPlain = chunkCipher.doFinal(sealedFooter)
+            require(footerPlain.size == 16) { "Invalid NZLT v2 footer payload" }
+            val buf = ByteBuffer.wrap(footerPlain)
+            val expectedTotalPlain = buf.long
+            val expectedChunkCount = buf.long
+            require(expectedTotalPlain == totalPlainBytes && expectedChunkCount == chunkIndex) {
+                "NZLT v2 archive length or chunk count mismatch"
+            }
+        } finally {
+            cipherBuf.fill(0)
+            plainBuf.fill(0)
+        }
+    }
+
+    private fun decryptLegacyV1(bis: BufferedInputStream, wrapIvLen: Int, output: OutputStream) {
+        val dis = DataInputStream(bis)
+        require(wrapIvLen in 12..16) { "Corrupt trash wrap IV" }
+        val wrapIv = ByteArray(wrapIvLen)
+        dis.readFully(wrapIv)
+
+        val wrappedLen = dis.readUnsignedShort()
+        require(wrappedLen in 32..128) { "Corrupt trash wrapped key" }
+        val wrappedKey = ByteArray(wrappedLen)
+        dis.readFully(wrappedKey)
+
+        val rawDataKey = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, keyProvider.getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, wrapIv))
+        }.doFinal(wrappedKey)
+        val dataKey = SecretKeySpec(rawDataKey, "AES")
+        rawDataKey.fill(0)
+
+        val dataIvLen = dis.readUnsignedByte()
+        require(dataIvLen in 12..16) { "Corrupt trash data IV" }
+        val dataIv = ByteArray(dataIvLen)
+        dis.readFully(dataIv)
+
+        val payloadCipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, dataKey, GCMParameterSpec(GCM_TAG_BITS, dataIv))
+        }
+        transformStream(bis, output, payloadCipher)
     }
 
     fun secureDeleteFile(file: File): Boolean {
@@ -183,6 +388,33 @@ internal object TrashCryptoEnvelope {
             statBytes
         }
     }.getOrDefault(Long.MAX_VALUE)
+
+    private fun readFullChunk(input: InputStream, dst: ByteArray): Int {
+        var total = 0
+        while (total < dst.size) {
+            val read = input.read(dst, total, dst.size - total)
+            if (read < 0) break
+            total += read
+        }
+        return total
+    }
+
+    private fun deriveChunkNonce(baseNonce: ByteArray, chunkIndex: Long): ByteArray {
+        val nonce = baseNonce.copyOf()
+        for (i in 0 until 8) {
+            val shift = (7 - i) * 8
+            nonce[4 + i] = (nonce[4 + i].toInt() xor ((chunkIndex ushr shift).toInt() and 0xFF)).toByte()
+        }
+        return nonce
+    }
+
+    private fun buildChunkAad(headerHash: ByteArray, chunkIndex: Long, isFinal: Boolean): ByteArray {
+        return ByteBuffer.allocate(headerHash.size + 9)
+            .put(headerHash)
+            .putLong(chunkIndex)
+            .put(if (isFinal) 1.toByte() else 0.toByte())
+            .array()
+    }
 
     private fun transformStream(input: InputStream, output: OutputStream, cipher: Cipher): Long {
         var total = 0L

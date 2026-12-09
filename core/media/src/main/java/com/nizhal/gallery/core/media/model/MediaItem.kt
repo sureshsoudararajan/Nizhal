@@ -1,6 +1,7 @@
 package com.nizhal.gallery.core.media.model
 
 import android.net.Uri
+import com.nizhal.gallery.core.common.isVideoMediaFile
 
 data class MediaItem(
     val id: Long,
@@ -22,11 +23,11 @@ data class MediaItem(
     val isFavorite: Boolean = false,
     val isPinned: Boolean = false,
     val isHidden: Boolean = false,
-    val isTrashed: Boolean = false,
+    val isTrashed: Boolean = false
 ) {
-    val isVideo: Boolean get() = mimeType.startsWith("video/")
-    val isImage: Boolean get() = mimeType.startsWith("image/")
-    val isGif: Boolean get() = mimeType == "image/gif"
+    val isVideo: Boolean get() = isVideoMediaFile(name = name, path = path, mimeType = mimeType)
+    val isImage: Boolean get() = !isVideo && mimeType.startsWith("image/", ignoreCase = true)
+    val isGif: Boolean get() = mimeType.equals("image/gif", ignoreCase = true)
     val effectiveTimestampMillis: Long
         get() = when {
             dateTaken > 0L -> dateTaken

@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -98,7 +96,6 @@ import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.asString
-import com.nizhal.gallery.core.ui.components.ConfirmDialog
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.LoadingState
 import com.nizhal.gallery.core.ui.components.MediaThumbnail
@@ -555,8 +552,11 @@ private fun MediaGridContent(
                             showOverlayInfo = uiState.preferences.showMediaOverlayInfo,
                             decodeSizePx = decodePx,
                             onClick = {
-                                if (uiState.inSelectionMode) onToggleSelect(item)
-                                else onOpenMedia(item.id)
+                                if (uiState.inSelectionMode) {
+                                    onToggleSelect(item)
+                                } else {
+                                    onOpenMedia(item.id)
+                                }
                             },
                             onLongClick = { onToggleSelect(item) }
                         )
@@ -646,8 +646,11 @@ private fun MediaListContent(
                                 onClickLabel = clickLabel,
                                 onLongClickLabel = selectLabel,
                                 onClick = {
-                                    if (uiState.inSelectionMode) onToggleSelect(item)
-                                    else onOpenMedia(item.id)
+                                    if (uiState.inSelectionMode) {
+                                        onToggleSelect(item)
+                                    } else {
+                                        onOpenMedia(item.id)
+                                    }
                                 },
                                 onLongClick = { onToggleSelect(item) }
                             ),

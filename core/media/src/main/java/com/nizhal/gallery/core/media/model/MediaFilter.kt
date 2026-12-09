@@ -7,5 +7,5 @@ enum class MediaFilter {
     FAVORITES,
     PINNED,
     RECENTLY_ADDED,
-    RECENTLY_VIEWED,
+    RECENTLY_VIEWED
 }

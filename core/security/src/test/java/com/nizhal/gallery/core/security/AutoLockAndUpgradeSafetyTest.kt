@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import java.io.File
+import java.io.IOException
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -13,10 +17,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
-import java.io.IOException
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 class AutoLockAndUpgradeSafetyTest {

@@ -19,6 +19,7 @@ import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -37,7 +38,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -46,9 +46,11 @@ class EditorViewModelTest {
     private val testDispatcher = UnconfinedTestDispatcher()
 
     private val stubRepo = object : MediaRepository {
-        override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
+        override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
+            flowOf(emptyList())
         override fun getMediaById(id: Long): Flow<MediaItem?> = flowOf(null)
-        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
+        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
+            flowOf(emptyList())
         override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
         override fun getAlbums(sortOrder: AlbumSortOrder, includeHidden: Boolean): Flow<List<Album>> = flowOf(emptyList())
         override fun getAlbumById(albumId: String): Flow<Album?> = flowOf(null)
@@ -69,10 +71,12 @@ class EditorViewModelTest {
         override suspend fun setAlbumCover(album: Album, coverUri: String?) {}
         override suspend fun excludeFolder(path: String, bucketId: Long?) {}
         override suspend fun includeFolder(path: String) {}
-        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> = Result.success(0)
+        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> =
+            Result.success(0)
         override suspend fun moveMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String): MoveOutcome = MoveOutcome.Completed(0)
         override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = RenameOutcome.Success
-        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
+        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome =
+            DeleteRequestOutcome.Completed(0)
         override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) {}
         override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = 0

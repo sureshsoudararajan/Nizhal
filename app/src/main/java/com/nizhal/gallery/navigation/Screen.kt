@@ -21,8 +21,7 @@ sealed class Screen(val route: String) {
 
     data object PhotoEditor : Screen("photo_editor/{mediaUri}") {
         const val ARG_MEDIA_URI = "mediaUri"
-        fun createRoute(mediaUri: String): String =
-            "photo_editor/${encodeRouteArg(mediaUri)}"
+        fun createRoute(mediaUri: String): String = "photo_editor/${encodeRouteArg(mediaUri)}"
 
         fun decodeUri(encoded: String): String = decodeRouteArg(encoded)
     }
@@ -30,8 +29,7 @@ sealed class Screen(val route: String) {
     data object AlbumDetail : Screen("album_detail/{albumId}/{albumName}") {
         const val ARG_ALBUM_ID = "albumId"
         const val ARG_ALBUM_NAME = "albumName"
-        fun createRoute(albumId: String, albumName: String): String =
-            "album_detail/${encodeRouteArg(albumId)}/${encodeRouteArg(albumName)}"
+        fun createRoute(albumId: String, albumName: String): String = "album_detail/${encodeRouteArg(albumId)}/${encodeRouteArg(albumName)}"
 
         fun decode(encoded: String): String = decodeRouteArg(encoded)
     }
@@ -51,7 +49,6 @@ sealed class Screen(val route: String) {
 private fun encodeRouteArg(raw: String): String =
     Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray(StandardCharsets.UTF_8))
 
-private fun decodeRouteArg(encoded: String): String =
-    runCatching {
-        String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8)
-    }.getOrElse { encoded }
+private fun decodeRouteArg(encoded: String): String = runCatching {
+    String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8)
+}.getOrElse { encoded }

@@ -13,24 +13,10 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.KeyStore
@@ -41,6 +27,19 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 
 private val dataStoreRegistry = ConcurrentHashMap<String, DataStore<Preferences>>()
 
@@ -53,20 +52,31 @@ private fun lockStoreFor(context: Context): DataStore<Preferences> {
     }
 }
 
+enum class LockStoreStatus {
+    UNINITIALIZED,
+    READY,
+    CORRUPTED_LOCKED
+}
+
 /**
- * Crash-safe lock credential store backed by Jetpack Preferences DataStore + an AndroidKeyStore
- * AES-256-GCM key, with a one-time migration from legacy [EncryptedSharedPreferences] and automatic
- * recovery ("needs re-setup" notice instead of startup crash loop) if Keystore material is invalidated.
+ * Crash-safe, fail-closed lock credential store backed by Jetpack Preferences DataStore + an
+ * AndroidKeyStore AES-256-GCM key, with backup-slot atomic resilience and one-time migration from
+ * legacy [EncryptedSharedPreferences].
+ *
+ * Security invariant: decryption/read errors NEVER erase the stored PIN blob, NEVER delete
+ * Keystore keys, and NEVER make an existing vault claimable for a new PIN. Any unreadable or
+ * inconsistent state fails closed into [LockStoreStatus.CORRUPTED_LOCKED].
  */
-internal class SecureLockStore(
-    private val context: Context
-) : SharedPreferences {
+internal class SecureLockStore(private val context: Context) : SharedPreferences {
 
     @VisibleForTesting
     internal var legacyPrefsProvider: ((Context, String) -> SharedPreferences)? = null
 
     @VisibleForTesting
     internal var storeKeyProvider: (() -> SecretKey)? = null
+
+    @VisibleForTesting
+    internal var existingVaultPresenceChecker: (() -> Boolean)? = null
 
     private val appContext: Context = context.applicationContext
     private val cache = ConcurrentHashMap<String, Any>()
@@ -78,6 +88,9 @@ internal class SecureLockStore(
     @Volatile
     private var loaded: Boolean = false
 
+    private val _storeStatus = MutableStateFlow(LockStoreStatus.UNINITIALIZED)
+    val storeStatus: StateFlow<LockStoreStatus> = _storeStatus.asStateFlow()
+
     private val _lockResetRequiredNotice = MutableStateFlow(false)
     val lockResetRequiredNotice: StateFlow<Boolean> = _lockResetRequiredNotice.asStateFlow()
 
@@ -86,6 +99,7 @@ internal class SecureLockStore(
         synchronized(initLock) {
             cache.clear()
             loaded = false
+            _storeStatus.value = LockStoreStatus.UNINITIALIZED
             _lockResetRequiredNotice.value = false
         }
     }
@@ -99,8 +113,17 @@ internal class SecureLockStore(
         }
     }
 
+    fun retryLoad(): LockStoreStatus {
+        synchronized(initLock) {
+            loaded = false
+        }
+        loadOrRecover()
+        return _storeStatus.value
+    }
+
     fun acknowledgeResetNotice() {
         ensureLoaded()
+        if (_storeStatus.value == LockStoreStatus.CORRUPTED_LOCKED) return
         _lockResetRequiredNotice.value = false
         persistScope.launch {
             persistMutex.withLock {
@@ -113,10 +136,74 @@ internal class SecureLockStore(
         }
     }
 
+    fun markUnconfigured() {
+        synchronized(initLock) {
+            if (_storeStatus.value == LockStoreStatus.CORRUPTED_LOCKED) return
+            cache.clear()
+            _storeStatus.value = LockStoreStatus.UNINITIALIZED
+            _lockResetRequiredNotice.value = false
+        }
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                persistMutex.withLock {
+                    dataStore.edit { prefs ->
+                        prefs.remove(KEY_SECURE_BLOB)
+                        prefs.remove(KEY_SECURE_BLOB_BACKUP)
+                        prefs[KEY_STORE_INITIALIZED] = false
+                        prefs[KEY_RESET_NOTICE] = false
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Destructively resets lock state ONLY after explicit user confirmation, wiping vault data
+     * via [wipeVaultData] first so existing encrypted vault files can never be claimed under a new PIN.
+     */
+    fun performConfirmedDestructiveReset(wipeVaultData: () -> Unit) {
+        synchronized(initLock) {
+            wipeVaultData()
+            cache.clear()
+            deleteLegacyPrefsFiles()
+            deleteKeystoreAlias(LOCK_STORE_KEY_ALIAS)
+            deleteKeystoreAlias(LEGACY_MASTER_KEY_ALIAS)
+            runCatching {
+                runBlocking(Dispatchers.IO) {
+                    persistMutex.withLock {
+                        dataStore.edit { prefs ->
+                            prefs.remove(KEY_SECURE_BLOB)
+                            prefs.remove(KEY_SECURE_BLOB_BACKUP)
+                            prefs[KEY_STORE_INITIALIZED] = false
+                            prefs[KEY_RESET_NOTICE] = false
+                        }
+                    }
+                }
+            }
+            _storeStatus.value = LockStoreStatus.UNINITIALIZED
+            _lockResetRequiredNotice.value = false
+            loaded = true
+        }
+    }
+
     private fun ensureLoaded() {
         if (!loaded) {
             loadOrRecover()
         }
+    }
+
+    private fun hasExistingVaultData(): Boolean {
+        existingVaultPresenceChecker?.let { return it() }
+        val vaultDir = File(appContext.filesDir, "nizhal_vault")
+        if (!vaultDir.exists() || !vaultDir.isDirectory) return false
+        return vaultDir.listFiles()?.any { it.isFile && it.name.endsWith(".nzl") } == true
+    }
+
+    private fun failClosedLocked() {
+        // Preserve existing encrypted blobs, legacy files, and Keystore keys intact; fail closed.
+        cache.clear()
+        _storeStatus.value = LockStoreStatus.CORRUPTED_LOCKED
+        _lockResetRequiredNotice.value = true
     }
 
     private fun loadOrRecover() {
@@ -124,35 +211,63 @@ internal class SecureLockStore(
             if (loaded) return
             val dataStorePrefs = try {
                 runBlocking(Dispatchers.IO) {
-                    dataStore.data
-                        .catch { err ->
-                            if (err is CorruptionException) emit(emptyPreferences()) else throw err
-                        }
-                        .first()
+                    dataStore.data.first()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: CorruptionException) {
+                failClosedLocked()
+                loaded = true
+                return
             } catch (_: Throwable) {
-                recoverFromCorruptionLocked(clearResetNotice = false)
+                failClosedLocked()
                 loaded = true
                 return
             }
 
-            if (dataStorePrefs[KEY_RESET_NOTICE] == true) {
-                _lockResetRequiredNotice.value = true
-            }
-
             val existingBlob = dataStorePrefs[KEY_SECURE_BLOB]
+            val backupBlob = dataStorePrefs[KEY_SECURE_BLOB_BACKUP]
+            val storeInitialized = dataStorePrefs[KEY_STORE_INITIALIZED] == true
+
             if (!existingBlob.isNullOrBlank()) {
-                try {
-                    val decodedMap = decryptMapBlob(existingBlob)
+                val primaryDecoded = runCatching { decryptMapBlob(existingBlob) }.getOrNull()
+                if (primaryDecoded != null) {
                     cache.clear()
-                    cache.putAll(decodedMap)
-                    loaded = true
-                    return
-                } catch (_: Throwable) {
-                    recoverFromCorruptionLocked(clearResetNotice = false)
+                    cache.putAll(primaryDecoded)
+                    _storeStatus.value = LockStoreStatus.READY
+                    _lockResetRequiredNotice.value = false
                     loaded = true
                     return
                 }
+                if (!backupBlob.isNullOrBlank()) {
+                    val backupDecoded = runCatching { decryptMapBlob(backupBlob) }.getOrNull()
+                    if (backupDecoded != null) {
+                        cache.clear()
+                        cache.putAll(backupDecoded)
+                        _storeStatus.value = LockStoreStatus.READY
+                        _lockResetRequiredNotice.value = false
+                        loaded = true
+                        return
+                    }
+                }
+                failClosedLocked()
+                loaded = true
+                return
+            }
+
+            if (!backupBlob.isNullOrBlank()) {
+                val backupDecoded = runCatching { decryptMapBlob(backupBlob) }.getOrNull()
+                if (backupDecoded != null) {
+                    cache.clear()
+                    cache.putAll(backupDecoded)
+                    _storeStatus.value = LockStoreStatus.READY
+                    _lockResetRequiredNotice.value = false
+                    loaded = true
+                    return
+                }
+                failClosedLocked()
+                loaded = true
+                return
             }
 
             val legacyFile = legacySharedPrefsFile()
@@ -169,38 +284,36 @@ internal class SecureLockStore(
                     cache.clear()
                     cache.putAll(migrated)
                     if (migrated.isNotEmpty()) {
+                        _storeStatus.value = LockStoreStatus.READY
                         runBlocking(Dispatchers.IO) { persistSnapshotLocked() }
+                    } else if (storeInitialized || hasExistingVaultData()) {
+                        failClosedLocked()
+                        loaded = true
+                        return
+                    } else {
+                        _storeStatus.value = LockStoreStatus.UNINITIALIZED
                     }
                     deleteLegacyPrefsFiles()
+                    _lockResetRequiredNotice.value = false
                     loaded = true
                     return
                 } catch (_: Throwable) {
-                    recoverFromCorruptionLocked(clearResetNotice = false)
+                    failClosedLocked()
                     loaded = true
                     return
                 }
             }
 
+            if (storeInitialized || hasExistingVaultData()) {
+                failClosedLocked()
+                loaded = true
+                return
+            }
+
+            _storeStatus.value = LockStoreStatus.UNINITIALIZED
+            _lockResetRequiredNotice.value = false
             loaded = true
         }
-    }
-
-    private fun recoverFromCorruptionLocked(clearResetNotice: Boolean) {
-        cache.clear()
-        deleteLegacyPrefsFiles()
-        deleteKeystoreAlias(LOCK_STORE_KEY_ALIAS)
-        deleteKeystoreAlias(LEGACY_MASTER_KEY_ALIAS)
-        runCatching {
-            runBlocking(Dispatchers.IO) {
-                persistMutex.withLock {
-                    dataStore.edit { prefs ->
-                        prefs.remove(KEY_SECURE_BLOB)
-                        prefs[KEY_RESET_NOTICE] = !clearResetNotice
-                    }
-                }
-            }
-        }
-        _lockResetRequiredNotice.value = !clearResetNotice
     }
 
     private fun legacySharedPrefsFile(): File {
@@ -334,20 +447,31 @@ internal class SecureLockStore(
     }
 
     private suspend fun persistSnapshotLocked() {
+        if (_storeStatus.value == LockStoreStatus.CORRUPTED_LOCKED) return
         val snapshot = HashMap(cache)
         val resetFlag = _lockResetRequiredNotice.value
         persistMutex.withLock {
+            if (_storeStatus.value == LockStoreStatus.CORRUPTED_LOCKED) return@withLock
             if (snapshot.isEmpty()) {
                 dataStore.edit { prefs ->
                     prefs.remove(KEY_SECURE_BLOB)
+                    prefs.remove(KEY_SECURE_BLOB_BACKUP)
+                    prefs[KEY_STORE_INITIALIZED] = false
                     prefs[KEY_RESET_NOTICE] = resetFlag
                 }
+                _storeStatus.value = LockStoreStatus.UNINITIALIZED
             } else {
                 val blob = encryptMapBlob(snapshot)
                 dataStore.edit { prefs ->
+                    val previous = prefs[KEY_SECURE_BLOB]
+                    if (!previous.isNullOrBlank()) {
+                        prefs[KEY_SECURE_BLOB_BACKUP] = previous
+                    }
                     prefs[KEY_SECURE_BLOB] = blob
+                    prefs[KEY_STORE_INITIALIZED] = true
                     prefs[KEY_RESET_NOTICE] = resetFlag
                 }
+                _storeStatus.value = LockStoreStatus.READY
             }
         }
     }
@@ -439,10 +563,13 @@ internal class SecureLockStore(
             clearRequested = true
         }
 
-        private fun applyToCache(): List<String> {
+        private fun applyToCache(): Pair<Boolean, List<String>> {
             ensureLoaded()
-            val changed = ArrayList<String>(pending.size)
             synchronized(initLock) {
+                if (_storeStatus.value == LockStoreStatus.CORRUPTED_LOCKED) {
+                    return false to emptyList()
+                }
+                val changed = ArrayList<String>(pending.size)
                 if (clearRequested) {
                     changed.addAll(cache.keys)
                     cache.clear()
@@ -456,14 +583,16 @@ internal class SecureLockStore(
                     }
                 }
                 if (cache.containsKey("pin_hash")) {
+                    _storeStatus.value = LockStoreStatus.READY
                     _lockResetRequiredNotice.value = false
                 }
+                return true to changed
             }
-            return changed
         }
 
         override fun commit(): Boolean {
-            val changed = applyToCache()
+            val (allowed, changed) = applyToCache()
+            if (!allowed) return false
             val persisted = runCatching {
                 runBlocking(Dispatchers.IO) { persistSnapshotLocked() }
                 true
@@ -475,7 +604,8 @@ internal class SecureLockStore(
         }
 
         override fun apply() {
-            val changed = applyToCache()
+            val (allowed, changed) = applyToCache()
+            if (!allowed) return
             persistScope.launch {
                 runCatching { persistSnapshotLocked() }
             }
@@ -493,6 +623,8 @@ internal class SecureLockStore(
         private const val LOCK_STORE_KEY_ALIAS = "nizhal_lock_store_aes256_gcm_key"
 
         internal val KEY_SECURE_BLOB = stringPreferencesKey("secure_lock_blob")
+        internal val KEY_SECURE_BLOB_BACKUP = stringPreferencesKey("secure_lock_blob_backup")
+        internal val KEY_STORE_INITIALIZED = booleanPreferencesKey("lock_store_initialized")
         internal val KEY_RESET_NOTICE = booleanPreferencesKey("lock_reset_notice")
 
         private val robolectricFallbackKey: SecretKey by lazy {

@@ -36,13 +36,22 @@ object DatabaseModule {
     }
 
     @Provides fun provideFavoriteDao(db: NizhalDatabase): FavoriteDao = db.favoriteDao()
+
     @Provides fun providePinnedMediaDao(db: NizhalDatabase): PinnedMediaDao = db.pinnedMediaDao()
+
     @Provides fun provideHiddenMediaDao(db: NizhalDatabase): HiddenMediaDao = db.hiddenMediaDao()
+
     @Provides fun provideAlbumDao(db: NizhalDatabase): AlbumDao = db.albumDao()
+
     @Provides fun provideCustomAlbumMediaDao(db: NizhalDatabase): CustomAlbumMediaDao = db.customAlbumMediaDao()
+
     @Provides fun provideFolderAlbumPrefDao(db: NizhalDatabase): FolderAlbumPrefDao = db.folderAlbumPrefDao()
+
     @Provides fun provideRecentlyViewedDao(db: NizhalDatabase): RecentlyViewedDao = db.recentlyViewedDao()
+
     @Provides fun provideVaultMediaDao(db: NizhalDatabase): VaultMediaDao = db.vaultMediaDao()
+
     @Provides fun provideExcludedFolderDao(db: NizhalDatabase): ExcludedFolderDao = db.excludedFolderDao()
+
     @Provides fun provideRecentlyDeletedDao(db: NizhalDatabase): RecentlyDeletedDao = db.recentlyDeletedDao()
 }

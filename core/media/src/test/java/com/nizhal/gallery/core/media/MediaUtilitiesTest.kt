@@ -21,6 +21,7 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -31,7 +32,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class MediaUtilitiesTest {
@@ -40,9 +40,11 @@ class MediaUtilitiesTest {
     private lateinit var utilities: MediaUtilitiesManager
 
     private val fakeRepo = object : MediaRepository {
-        override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
+        override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
+            flowOf(emptyList())
         override fun getMediaById(id: Long): Flow<MediaItem?> = flowOf(null)
-        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
+        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
+            flowOf(emptyList())
         override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
         override fun getAlbums(sortOrder: AlbumSortOrder, includeHidden: Boolean): Flow<List<Album>> = flowOf(emptyList())
         override fun getAlbumById(albumId: String): Flow<Album?> = flowOf(null)
@@ -63,10 +65,12 @@ class MediaUtilitiesTest {
         override suspend fun setAlbumCover(album: Album, coverUri: String?) {}
         override suspend fun excludeFolder(path: String, bucketId: Long?) {}
         override suspend fun includeFolder(path: String) {}
-        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> = Result.success(0)
+        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> =
+            Result.success(0)
         override suspend fun moveMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String): MoveOutcome = MoveOutcome.Completed(0)
         override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = RenameOutcome.Success
-        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
+        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome =
+            DeleteRequestOutcome.Completed(0)
         override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) {}
         override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = 0
@@ -206,7 +210,13 @@ class MediaUtilitiesTest {
             width = 64,
             height = 64
         )
-        val sharpItem = base.copy(id = 2L, uri = Uri.fromFile(sharpFile), name = "sharp.png", path = sharpFile.absolutePath, size = sharpFile.length())
+        val sharpItem = base.copy(
+            id = 2L,
+            uri = Uri.fromFile(sharpFile),
+            name = "sharp.png",
+            path = sharpFile.absolutePath,
+            size = sharpFile.length()
+        )
         val videoItem = base.copy(id = 3L, name = "clip.mp4", mimeType = "video/mp4")
 
         val blurryResults = utilities.findBlurryImages(listOf(base, sharpItem, videoItem), varianceThreshold = 45.0)
@@ -234,7 +244,13 @@ class MediaUtilitiesTest {
         val ssBucket = base.copy(id = 2L, name = "capture.png", mimeType = "image/png", bucketName = "Screenshots", dateTaken = 200L)
         val ssRel = base.copy(id = 3L, name = "img.png", mimeType = "image/png", relativePath = "Pictures/Screenshots/", dateTaken = 300L)
         val ssName = base.copy(id = 4L, name = "Screenshot_20261129.png", mimeType = "image/png", dateTaken = 250L)
-        val ssVideo = base.copy(id = 5L, name = "Screenshot_record.mp4", mimeType = "video/mp4", bucketName = "Screenshots", dateTaken = 400L)
+        val ssVideo = base.copy(
+            id = 5L,
+            name = "Screenshot_record.mp4",
+            mimeType = "video/mp4",
+            bucketName = "Screenshots",
+            dateTaken = 400L
+        )
 
         val found = utilities.findScreenshots(listOf(base, ssBucket, ssRel, ssName, ssVideo))
         assertEquals(listOf(3L, 4L, 2L), found.map { it.id })

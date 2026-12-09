@@ -17,5 +17,5 @@ data class Album(
     val lastModified: Long,
     val isPinned: Boolean = false,
     val isHidden: Boolean = false,
-    val isCustom: Boolean = false,
+    val isCustom: Boolean = false
 )

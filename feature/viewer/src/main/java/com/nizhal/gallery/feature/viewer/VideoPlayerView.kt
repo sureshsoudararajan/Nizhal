@@ -3,17 +3,21 @@ package com.nizhal.gallery.feature.viewer
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -21,27 +25,38 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
@@ -78,6 +93,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -92,6 +108,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as Media3Item
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -99,6 +116,9 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.CaptionStyleCompat
@@ -112,8 +132,9 @@ import com.nizhal.gallery.core.ui.LocalSubtitleBackground
 import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.components.SecureScreenEffect
-import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private const val SEEK_STEP_MS = 10_000L
 
@@ -179,6 +200,8 @@ fun VideoPlayerView(
     var isPlaying by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableLongStateOf(0L) }
     var isMuted by remember(startMuted) { mutableStateOf(startMuted) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var playbackError by remember { mutableStateOf<String?>(null) }
@@ -187,6 +210,44 @@ fun VideoPlayerView(
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     var trackSelectionVersion by remember { mutableIntStateOf(0) }
+    var externalSubtitle by remember(uri) { mutableStateOf<ExternalSubtitleSelection?>(null) }
+    var appliedExternalSubtitle by remember(uri) { mutableStateOf<ExternalSubtitleSelection?>(null) }
+    var subtitleStatusMessage by remember(uri) { mutableStateOf<String?>(null) }
+
+    val unsupportedSubtitleMessage = stringResource(R.string.subtitle_unsupported_format)
+
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { pickedUri ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                pickedUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val displayName = resolveOpenableDisplayName(context, pickedUri)
+        val systemMime = runCatching { context.contentResolver.getType(pickedUri) }.getOrNull()
+        val resolvedMime = resolveSubtitleMimeType(displayName, systemMime)
+        if (resolvedMime != null) {
+            externalSubtitle = ExternalSubtitleSelection(
+                uri = pickedUri,
+                displayName = displayName ?: "External Subtitle",
+                mimeType = resolvedMime
+            )
+            subtitleStatusMessage = null
+            controlsInteractionVersion += 1
+        } else {
+            subtitleStatusMessage = unsupportedSubtitleMessage
+        }
+    }
+
+    LaunchedEffect(subtitleStatusMessage) {
+        if (subtitleStatusMessage != null) {
+            delay(3000L)
+            subtitleStatusMessage = null
+        }
+    }
 
     var containerWidthPx by remember { mutableIntStateOf(0) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -214,17 +275,44 @@ fun VideoPlayerView(
     val exoPlayer = remember(uri, vaultReaderProvider) {
         val builder = ExoPlayer.Builder(context)
         if (vaultReaderProvider != null) {
+            val localFactory = DefaultDataSource.Factory(context)
             builder.setMediaSourceFactory(
-                DefaultMediaSourceFactory(DataSource.Factory { VaultStreamDataSource(vaultReaderProvider) })
+                DefaultMediaSourceFactory(
+                    DataSource.Factory {
+                        DelegatingVaultOrLocalDataSource(
+                            vaultVideoUri = uri,
+                            vaultSourceFactory = { VaultStreamDataSource(vaultReaderProvider) },
+                            localSource = localFactory.createDataSource()
+                        )
+                    }
+                )
             )
         }
         builder.build().apply {
-            setMediaItem(Media3Item.fromUri(uri))
+            setMediaItem(buildPlayerMediaItem(uri))
             prepare()
             if (resumePositionMs > 0L) seekTo(resumePositionMs)
             volume = if (startMuted) 0f else 1f
             playWhenReady = isActivePage
         }
+    }
+
+    LaunchedEffect(exoPlayer, externalSubtitle) {
+        if (externalSubtitle == appliedExternalSubtitle) return@LaunchedEffect
+        val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val keepPlaying = exoPlayer.playWhenReady
+        exoPlayer.setMediaItem(buildPlayerMediaItem(uri, externalSubtitle), resumeAt)
+        if (externalSubtitle != null) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+        }
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = keepPlaying
+        appliedExternalSubtitle = externalSubtitle
+        trackSelectionVersion += 1
     }
 
     fun seekBy(deltaMs: Long) {
@@ -286,13 +374,13 @@ fun VideoPlayerView(
         showSpeedMenu,
         showAudioMenu,
         showSubtitleMenu,
+        isScrubbing,
         controlsInteractionVersion,
         onAutoHideControls
     ) {
-        if (isActivePage && !isInPipMode && isPlaying && controlsVisible &&
-            !showSpeedMenu && !showAudioMenu && !showSubtitleMenu &&
-            onAutoHideControls != null
-        ) {
+        val playbackActiveVisible = isActivePage && !isInPipMode && isPlaying && controlsVisible
+        val menuOrScrubActive = showSpeedMenu || showAudioMenu || showSubtitleMenu || isScrubbing
+        if (playbackActiveVisible && !menuOrScrubActive && onAutoHideControls != null) {
             delay(2500L)
             onAutoHideControls()
         }
@@ -340,7 +428,9 @@ fun VideoPlayerView(
 
     LaunchedEffect(exoPlayer, isPlaying) {
         while (true) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            if (!isScrubbing) {
+                currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            }
             val dur = exoPlayer.duration
             durationMs = if (dur != C.TIME_UNSET && dur > 0L) dur else 0L
             delay(250L)
@@ -390,11 +480,13 @@ fun VideoPlayerView(
         } else {
             AndroidView(
                 factory = { ctx ->
-                    (android.view.LayoutInflater.from(ctx).inflate(
-                        com.nizhal.gallery.feature.viewer.R.layout.view_texture_player,
-                        null,
-                        false
-                    ) as PlayerView).apply {
+                    (
+                        android.view.LayoutInflater.from(ctx).inflate(
+                            com.nizhal.gallery.feature.viewer.R.layout.view_texture_player,
+                            null,
+                            false
+                        ) as PlayerView
+                        ).apply {
                         useController = false
                         isClickable = false
                         isFocusable = false
@@ -415,103 +507,103 @@ fun VideoPlayerView(
 
             // Gesture surface sits above PlayerView and beneath interactive HUD buttons (disabled in PiP)
             if (!isInPipMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(exoPlayer, isActivePage) {
-                        detectTapGestures(
-                            onTap = { onToggleControls() },
-                            onDoubleTap = { tapOffset ->
-                                val width = containerWidthPx.toFloat().coerceAtLeast(1f)
-                                when {
-                                    tapOffset.x < width * 0.4f -> seekBy(-SEEK_STEP_MS)
-                                    tapOffset.x > width * 0.6f -> seekBy(+SEEK_STEP_MS)
-                                    else -> {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(exoPlayer, isActivePage) {
+                            detectTapGestures(
+                                onTap = { onToggleControls() },
+                                onDoubleTap = { tapOffset ->
+                                    val width = containerWidthPx.toFloat().coerceAtLeast(1f)
+                                    when {
+                                        tapOffset.x < width * 0.4f -> seekBy(-SEEK_STEP_MS)
+                                        tapOffset.x > width * 0.6f -> seekBy(+SEEK_STEP_MS)
+                                        else -> {
+                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        }
                                     }
                                 }
-                            }
-                        )
-                    }
-                    .pointerInput(exoPlayer, targetWindow, audioManager) {
-                        detectVerticalDragGestures(
-                            onDragStart = { startOffset ->
-                                isDraggingGesture = true
-                                val rightSide = isRightSideGesture(startOffset.x, containerWidthPx)
-                                if (rightSide) {
-                                    activeHudKind = GestureHudKind.VOLUME
-                                    val maxVol = audioManager
-                                        ?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                        ?.coerceAtLeast(1) ?: 15
-                                    val curVol = audioManager
-                                        ?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
-                                    gestureVolumeLevel = if (isMuted || exoPlayer.volume == 0f) {
-                                        0f
+                            )
+                        }
+                        .pointerInput(exoPlayer, targetWindow, audioManager) {
+                            detectVerticalDragGestures(
+                                onDragStart = { startOffset ->
+                                    isDraggingGesture = true
+                                    val rightSide = isRightSideGesture(startOffset.x, containerWidthPx)
+                                    if (rightSide) {
+                                        activeHudKind = GestureHudKind.VOLUME
+                                        val maxVol = audioManager
+                                            ?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                            ?.coerceAtLeast(1) ?: 15
+                                        val curVol = audioManager
+                                            ?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                        gestureVolumeLevel = if (isMuted || exoPlayer.volume == 0f) {
+                                            0f
+                                        } else {
+                                            (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                        hudLevel = gestureVolumeLevel
                                     } else {
-                                        (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
-                                    }
-                                    hudLevel = gestureVolumeLevel
-                                } else {
-                                    activeHudKind = GestureHudKind.BRIGHTNESS
-                                    gestureBrightnessLevel = resolveCurrentBrightnessFraction(
-                                        context = context,
-                                        window = targetWindow
-                                    )
-                                    hudLevel = gestureBrightnessLevel
-                                }
-                                hudVisible = true
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                when (activeHudKind) {
-                                    GestureHudKind.VOLUME -> {
-                                        val nextLevel = computeSwipeAdjustedLevel(
-                                            currentLevel = gestureVolumeLevel,
-                                            verticalDragPx = dragAmount,
-                                            containerHeightPx = containerHeightPx.toFloat(),
-                                            minLevel = 0f,
-                                            maxLevel = 1f
+                                        activeHudKind = GestureHudKind.BRIGHTNESS
+                                        gestureBrightnessLevel = resolveCurrentBrightnessFraction(
+                                            context = context,
+                                            window = targetWindow
                                         )
-                                        gestureVolumeLevel = nextLevel
-                                        hudLevel = nextLevel
-                                        audioManager?.let { am ->
-                                            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                            val targetVol = (nextLevel * maxVol).roundToInt().coerceIn(0, maxVol)
-                                            if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != targetVol) {
-                                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        hudLevel = gestureBrightnessLevel
+                                    }
+                                    hudVisible = true
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    when (activeHudKind) {
+                                        GestureHudKind.VOLUME -> {
+                                            val nextLevel = computeSwipeAdjustedLevel(
+                                                currentLevel = gestureVolumeLevel,
+                                                verticalDragPx = dragAmount,
+                                                containerHeightPx = containerHeightPx.toFloat(),
+                                                minLevel = 0f,
+                                                maxLevel = 1f
+                                            )
+                                            gestureVolumeLevel = nextLevel
+                                            hudLevel = nextLevel
+                                            audioManager?.let { am ->
+                                                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                                val targetVol = (nextLevel * maxVol).roundToInt().coerceIn(0, maxVol)
+                                                if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != targetVol) {
+                                                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                                }
+                                            }
+                                            if (nextLevel > 0f && isMuted) {
+                                                isMuted = false
+                                                exoPlayer.volume = 1f
                                             }
                                         }
-                                        if (nextLevel > 0f && isMuted) {
-                                            isMuted = false
-                                            exoPlayer.volume = 1f
+                                        GestureHudKind.BRIGHTNESS -> {
+                                            val nextLevel = computeSwipeAdjustedLevel(
+                                                currentLevel = gestureBrightnessLevel,
+                                                verticalDragPx = dragAmount,
+                                                containerHeightPx = containerHeightPx.toFloat(),
+                                                minLevel = 0.01f,
+                                                maxLevel = 1f
+                                            )
+                                            gestureBrightnessLevel = nextLevel
+                                            hudLevel = nextLevel
+                                            applyWindowBrightness(targetWindow, nextLevel)
                                         }
+                                        null -> Unit
                                     }
-                                    GestureHudKind.BRIGHTNESS -> {
-                                        val nextLevel = computeSwipeAdjustedLevel(
-                                            currentLevel = gestureBrightnessLevel,
-                                            verticalDragPx = dragAmount,
-                                            containerHeightPx = containerHeightPx.toFloat(),
-                                            minLevel = 0.01f,
-                                            maxLevel = 1f
-                                        )
-                                        gestureBrightnessLevel = nextLevel
-                                        hudLevel = nextLevel
-                                        applyWindowBrightness(targetWindow, nextLevel)
-                                    }
-                                    null -> Unit
+                                },
+                                onDragEnd = {
+                                    isDraggingGesture = false
+                                    hudHideToken += 1
+                                },
+                                onDragCancel = {
+                                    isDraggingGesture = false
+                                    hudHideToken += 1
                                 }
-                            },
-                            onDragEnd = {
-                                isDraggingGesture = false
-                                hudHideToken += 1
-                            },
-                            onDragCancel = {
-                                isDraggingGesture = false
-                                hudHideToken += 1
-                            }
-                        )
-                    }
-            )
+                            )
+                        }
+                )
             }
 
             // Vertical Sound (Right) & Brightness (Left) Swipe Indicator Bar
@@ -535,6 +627,27 @@ fun VideoPlayerView(
                     level = hudLevel,
                     compact = isLandscape
                 )
+            }
+
+            AnimatedVisibility(
+                visible = !isInPipMode && subtitleStatusMessage != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 72.dp, start = 24.dp, end = 24.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text(
+                        text = subtitleStatusMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             // Double-Tap / Button Seek Feedback Pill (-10s / +10s)
@@ -577,245 +690,193 @@ fun VideoPlayerView(
                 }
             }
 
-            // Center Playback Row: [-10s] [Play / Pause] [+10s]
+            // Bottom Integrated Player Controls (Seek Bar + Timestamps + Transport + Utility Actions)
             AnimatedVisibility(
                 visible = !isInPipMode && controlsVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier.align(Alignment.BottomCenter)
             ) {
-                val seekBtnSize = if (isLandscape) 44.dp else 52.dp
-                val playBtnSize = if (isLandscape) 56.dp else 66.dp
-                val playIconSize = if (isLandscape) 32.dp else 38.dp
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 20.dp else 26.dp)
-                ) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.56f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(seekBtnSize)
-                    ) {
-                        IconButton(
-                            onClick = { seekBy(-SEEK_STEP_MS) },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Replay10,
-                                contentDescription = stringResource(R.string.seek_backward_10s),
-                                tint = Color.White,
-                                modifier = Modifier.size(if (isLandscape) 24.dp else 28.dp)
-                            )
-                        }
-                    }
+                val safeBottomInsets = WindowInsets.navigationBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                val extraBottomPadding = bottomOverlayPadding.coerceIn(4.dp, 16.dp)
+                val displayPosMs = if (isScrubbing) scrubPositionMs else currentPosMs
+                val sliderFraction = computeProgressFraction(displayPosMs, durationMs)
 
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.62f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(playBtnSize)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = stringResource(
-                                    if (isPlaying) R.string.pause_video else R.string.play_video
-                                ),
-                                tint = Color.White,
-                                modifier = Modifier.size(playIconSize)
+                Box(
+                    contentAlignment = Alignment.BottomCenter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.52f),
+                                    Color.Black.copy(alpha = 0.86f)
+                                )
                             )
-                        }
-                    }
-
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.56f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(seekBtnSize)
-                    ) {
-                        IconButton(
-                            onClick = { seekBy(+SEEK_STEP_MS) },
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Forward10,
-                                contentDescription = stringResource(R.string.seek_forward_10s),
-                                tint = Color.White,
-                                modifier = Modifier.size(if (isLandscape) 24.dp else 28.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Bottom Player Controls (Seek Slider, Timestamps, Mute, Speed, Audio, Subtitles, Orientation, PiP)
-            AnimatedVisibility(
-                visible = !isInPipMode && controlsVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = bottomOverlayPadding)
-            ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.68f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                        )
+                        .windowInsetsPadding(safeBottomInsets)
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = if (isLandscape) 12.dp else 18.dp,
+                            bottom = extraBottomPadding
+                        )
                 ) {
                     Column(
-                        modifier = Modifier.padding(
-                            horizontal = 12.dp,
-                            vertical = if (isLandscape) 4.dp else 6.dp
-                        )
+                        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 760.dp)
                     ) {
-                        Slider(
-                            value = if (durationMs > 0L) {
-                                (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                            } else 0f,
-                            onValueChange = { fraction ->
-                                controlsInteractionVersion += 1
-                                if (durationMs > 0L) {
-                                    val target = (fraction * durationMs).toLong()
-                                    exoPlayer.seekTo(target)
-                                    currentPosMs = target
-                                }
-                            },
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = MaterialTheme.colorScheme.primary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (isLandscape) 28.dp else 34.dp)
-                        )
-
+                        // Aligned Seek Bar with inline start/end timestamps
                         Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = currentPosMs.formatDuration(),
-                                style = MaterialTheme.typography.labelSmall,
+                                text = displayPosMs.formatDuration(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
                                 color = Color.White
+                            )
+                            Slider(
+                                value = sliderFraction,
+                                onValueChange = { fraction ->
+                                    controlsInteractionVersion += 1
+                                    isScrubbing = true
+                                    if (durationMs > 0L) {
+                                        scrubPositionMs = (fraction * durationMs).toLong().coerceIn(0L, durationMs)
+                                    }
+                                },
+                                onValueChangeFinished = {
+                                    if (isScrubbing && durationMs > 0L) {
+                                        exoPlayer.seekTo(scrubPositionMs)
+                                        currentPosMs = scrubPositionMs
+                                    }
+                                    isScrubbing = false
+                                    controlsInteractionVersion += 1
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                                ),
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = durationMs.formatDuration(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f)
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.82f)
                             )
                         }
 
+                        // Unified Transport Controls (left) + Utility Actions (right)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            IconButton(
-                                onClick = {
-                                    controlsInteractionVersion += 1
-                                    isMuted = !isMuted
-                                    exoPlayer.volume = if (isMuted) 0f else 1f
-                                },
-                                modifier = Modifier.size(40.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 6.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                                    contentDescription = stringResource(
-                                        if (isMuted) R.string.unmute_video else R.string.mute_video
-                                    ),
-                                    tint = Color.White
-                                )
-                            }
-
-                            Box {
                                 IconButton(
-                                    onClick = { showSpeedMenu = true },
+                                    onClick = { seekBy(-SEEK_STEP_MS) },
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
-                                        Icons.Filled.Speed,
-                                        contentDescription = stringResource(R.string.playback_speed),
-                                        tint = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White
+                                        imageVector = Icons.Filled.Replay10,
+                                        contentDescription = stringResource(R.string.seek_backward_10s),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
-                                DropdownMenu(
-                                    expanded = showSpeedMenu,
-                                    onDismissRequest = { showSpeedMenu = false }
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(42.dp)
                                 ) {
-                                    listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
-                                        val isSpeedSelected = playbackSpeed == speed
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = "${speed}x",
-                                                    fontWeight = if (isSpeedSelected) FontWeight.Bold else null,
-                                                    color = if (isSpeedSelected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    }
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                if (isSpeedSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                playbackSpeed = speed
-                                                exoPlayer.setPlaybackSpeed(speed)
-                                                showSpeedMenu = false
-                                            }
+                                    IconButton(
+                                        onClick = {
+                                            controlsInteractionVersion += 1
+                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            contentDescription = stringResource(
+                                                if (isPlaying) R.string.pause_video else R.string.play_video
+                                            ),
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     }
+                                }
+
+                                IconButton(
+                                    onClick = { seekBy(+SEEK_STEP_MS) },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Forward10,
+                                        contentDescription = stringResource(R.string.seek_forward_10s),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
                             }
 
-                            @Suppress("UNUSED_VARIABLE")
-                            val refreshTrigger = trackSelectionVersion
-                            val audioGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-                            if (audioGroups.isNotEmpty()) {
-                                val hasActiveAudio = audioGroups.any { isGroupSelected(it) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        controlsInteractionVersion += 1
+                                        isMuted = !isMuted
+                                        exoPlayer.volume = if (isMuted) 0f else 1f
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isMuted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                        contentDescription = stringResource(
+                                            if (isMuted) R.string.unmute_video else R.string.mute_video
+                                        ),
+                                        tint = Color.White
+                                    )
+                                }
+
                                 Box {
                                     IconButton(
-                                        onClick = { showAudioMenu = true },
+                                        onClick = { showSpeedMenu = true },
                                         modifier = Modifier.size(40.dp)
                                     ) {
                                         Icon(
-                                            Icons.Filled.Audiotrack,
-                                            contentDescription = stringResource(R.string.audio_track),
-                                            tint = if (hasActiveAudio && audioGroups.size > 1) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                Color.White
-                                            }
+                                            Icons.Filled.Speed,
+                                            contentDescription = stringResource(R.string.playback_speed),
+                                            tint = if (playbackSpeed != 1.0f) MaterialTheme.colorScheme.primary else Color.White
                                         )
                                     }
                                     DropdownMenu(
-                                        expanded = showAudioMenu,
-                                        onDismissRequest = { showAudioMenu = false }
+                                        expanded = showSpeedMenu,
+                                        onDismissRequest = { showSpeedMenu = false }
                                     ) {
-                                        audioGroups.forEachIndexed { index, group ->
-                                            val isSelected = isGroupSelected(group)
-                                            val fallbackName = stringResource(R.string.viewer_audio_track_default, index + 1)
-                                            val label = formatTrackDisplayName(group, fallbackName)
+                                        listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                                            val isSpeedSelected = playbackSpeed == speed
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        text = label,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else null,
-                                                        color = if (isSelected) {
+                                                        text = "${speed}x",
+                                                        fontWeight = if (isSpeedSelected) FontWeight.Bold else null,
+                                                        color = if (isSpeedSelected) {
                                                             MaterialTheme.colorScheme.primary
                                                         } else {
                                                             MaterialTheme.colorScheme.onSurface
@@ -823,7 +884,7 @@ fun VideoPlayerView(
                                                     )
                                                 },
                                                 trailingIcon = {
-                                                    if (isSelected) {
+                                                    if (isSpeedSelected) {
                                                         Icon(
                                                             imageVector = Icons.Filled.Check,
                                                             contentDescription = null,
@@ -832,91 +893,130 @@ fun VideoPlayerView(
                                                     }
                                                 },
                                                 onClick = {
-                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                        .buildUpon()
-                                                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                                                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
-                                                        .build()
-                                                    trackSelectionVersion += 1
-                                                    showAudioMenu = false
+                                                    playbackSpeed = speed
+                                                    exoPlayer.setPlaybackSpeed(speed)
+                                                    showSpeedMenu = false
                                                 }
                                             )
                                         }
                                     }
                                 }
-                            }
 
-                            val textGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-                            val subtitlesDisabled =
-                                C.TRACK_TYPE_TEXT in exoPlayer.trackSelectionParameters.disabledTrackTypes
-                            val activeTextGroup =
-                                if (subtitlesDisabled) null else textGroups.firstOrNull { isGroupSelected(it) }
-                            val isOffSelected = activeTextGroup == null
-                            Box {
-                                IconButton(
-                                    onClick = {
-                                        controlsInteractionVersion += 1
-                                        showSubtitleMenu = true
-                                    },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Subtitles,
-                                        contentDescription = stringResource(R.string.subtitles),
-                                        tint = if (!isOffSelected || activeSubtitleBackground != SubtitleBackground.TRANSPARENT) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            Color.White
+                                @Suppress("UNUSED_VARIABLE")
+                                val refreshTrigger = trackSelectionVersion
+                                val audioGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                                if (audioGroups.isNotEmpty()) {
+                                    val hasActiveAudio = audioGroups.any { isGroupSelected(it) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { showAudioMenu = true },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Audiotrack,
+                                                contentDescription = stringResource(R.string.audio_track),
+                                                tint = if (hasActiveAudio && audioGroups.size > 1) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    Color.White
+                                                }
+                                            )
                                         }
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showSubtitleMenu,
-                                    onDismissRequest = { showSubtitleMenu = false }
-                                ) {
-                                    if (textGroups.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = stringResource(R.string.off),
-                                                    fontWeight = if (isOffSelected) FontWeight.Bold else null,
-                                                    color = if (isOffSelected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
+                                        DropdownMenu(
+                                            expanded = showAudioMenu,
+                                            onDismissRequest = { showAudioMenu = false }
+                                        ) {
+                                            audioGroups.forEachIndexed { index, group ->
+                                                val isSelected = isGroupSelected(group)
+                                                val fallbackName = stringResource(R.string.viewer_audio_track_default, index + 1)
+                                                val label = formatTrackDisplayName(group, fallbackName)
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = label,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else null,
+                                                            color = if (isSelected) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            }
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        if (isSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                            .buildUpon()
+                                                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                                            .build()
+                                                        trackSelectionVersion += 1
+                                                        showAudioMenu = false
                                                     }
                                                 )
-                                            },
-                                            trailingIcon = {
-                                                if (isOffSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                    .buildUpon()
-                                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                                    .build()
-                                                trackSelectionVersion += 1
-                                                controlsInteractionVersion += 1
-                                                showSubtitleMenu = false
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val textGroups = currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                                val hasAnySubtitleTracks = textGroups.isNotEmpty()
+                                val subtitlesDisabled =
+                                    C.TRACK_TYPE_TEXT in exoPlayer.trackSelectionParameters.disabledTrackTypes
+                                val activeTextGroup =
+                                    if (subtitlesDisabled) null else textGroups.firstOrNull { isGroupSelected(it) }
+                                val isOffSelected = activeTextGroup == null
+                                val isSubtitleActive = shouldHighlightSubtitleButton(
+                                    hasAvailableTracks = hasAnySubtitleTracks,
+                                    hasActiveTrack = !isOffSelected
+                                )
+                                Box {
+                                    IconButton(
+                                        onClick = {
+                                            controlsInteractionVersion += 1
+                                            showSubtitleMenu = true
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Subtitles,
+                                            contentDescription = stringResource(R.string.subtitles),
+                                            tint = when {
+                                                isSubtitleActive -> MaterialTheme.colorScheme.primary
+                                                hasAnySubtitleTracks -> Color.White
+                                                else -> Color.White.copy(alpha = 0.6f)
                                             }
                                         )
-                                        textGroups.forEachIndexed { index, group ->
-                                            val isSelected = !subtitlesDisabled && isGroupSelected(group)
-                                            val fallbackName = stringResource(R.string.viewer_subtitle_track_default, index + 1)
-                                            val label = formatTrackDisplayName(group, fallbackName)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSubtitleMenu,
+                                        onDismissRequest = { showSubtitleMenu = false }
+                                    ) {
+                                        if (!hasAnySubtitleTracks) {
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
-                                                        text = label,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else null,
-                                                        color = if (isSelected) {
+                                                        text = stringResource(R.string.subtitle_none_embedded),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                },
+                                                enabled = false,
+                                                onClick = {}
+                                            )
+                                        } else {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(R.string.off),
+                                                        fontWeight = if (isOffSelected) FontWeight.Bold else null,
+                                                        color = if (isOffSelected) {
                                                             MaterialTheme.colorScheme.primary
                                                         } else {
                                                             MaterialTheme.colorScheme.onSurface
@@ -924,7 +1024,7 @@ fun VideoPlayerView(
                                                     )
                                                 },
                                                 trailingIcon = {
-                                                    if (isSelected) {
+                                                    if (isOffSelected) {
                                                         Icon(
                                                             imageVector = Icons.Filled.Check,
                                                             contentDescription = null,
@@ -935,97 +1035,188 @@ fun VideoPlayerView(
                                                 onClick = {
                                                     exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                                         .buildUpon()
-                                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                                         .build()
                                                     trackSelectionVersion += 1
                                                     controlsInteractionVersion += 1
                                                     showSubtitleMenu = false
                                                 }
                                             )
-                                        }
-                                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                                    }
-
-                                    Text(
-                                        text = stringResource(R.string.subtitle_background),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
-                                    listOf(
-                                        SubtitleBackground.TRANSPARENT to stringResource(R.string.subtitle_bg_transparent),
-                                        SubtitleBackground.BLACK to stringResource(R.string.subtitle_bg_black),
-                                        SubtitleBackground.WHITE to stringResource(R.string.subtitle_bg_white)
-                                    ).forEach { (bgOption, bgLabel) ->
-                                        val isBgSelected = activeSubtitleBackground == bgOption
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = bgLabel,
-                                                    fontWeight = if (isBgSelected) FontWeight.Bold else null,
-                                                    color = if (isBgSelected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
+                                            textGroups.forEachIndexed { index, group ->
+                                                val isSelected = !subtitlesDisabled && isGroupSelected(group)
+                                                val fallbackName = stringResource(R.string.viewer_subtitle_track_default, index + 1)
+                                                val label = formatTrackDisplayName(group, fallbackName)
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = label,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else null,
+                                                            color = if (isSelected) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            }
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        if (isSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                            .buildUpon()
+                                                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                                                            .build()
+                                                        trackSelectionVersion += 1
+                                                        controlsInteractionVersion += 1
+                                                        showSubtitleMenu = false
                                                     }
                                                 )
-                                            },
-                                            trailingIcon = {
-                                                if (isBgSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
-                                                }
+                                            }
+                                        }
+
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.subtitle_select_external)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Filled.AttachFile, contentDescription = null)
                                             },
                                             onClick = {
-                                                activeSubtitleBackground = bgOption
-                                                setHostSubtitleBackground(bgOption)
-                                                controlsInteractionVersion += 1
                                                 showSubtitleMenu = false
+                                                controlsInteractionVersion += 1
+                                                subtitlePickerLauncher.launch(arrayOf("*/*"))
                                             }
+                                        )
+
+                                        externalSubtitle?.let { activeExternal ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(
+                                                            R.string.subtitle_external_label,
+                                                            activeExternal.displayName
+                                                        ),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                },
+                                                enabled = false,
+                                                onClick = {}
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(R.string.subtitle_remove_external),
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        Icons.Filled.Close,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                },
+                                                onClick = {
+                                                    externalSubtitle = null
+                                                    trackSelectionVersion += 1
+                                                    controlsInteractionVersion += 1
+                                                    showSubtitleMenu = false
+                                                }
+                                            )
+                                        }
+
+                                        if (hasAnySubtitleTracks) {
+                                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                            Text(
+                                                text = stringResource(R.string.subtitle_background),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                            )
+                                            listOf(
+                                                SubtitleBackground.TRANSPARENT to stringResource(R.string.subtitle_bg_transparent),
+                                                SubtitleBackground.BLACK to stringResource(R.string.subtitle_bg_black),
+                                                SubtitleBackground.WHITE to stringResource(R.string.subtitle_bg_white)
+                                            ).forEach { (bgOption, bgLabel) ->
+                                                val isBgSelected = activeSubtitleBackground == bgOption
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = bgLabel,
+                                                            fontWeight = if (isBgSelected) FontWeight.Bold else null,
+                                                            color = if (isBgSelected) {
+                                                                MaterialTheme.colorScheme.primary
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            }
+                                                        )
+                                                    },
+                                                    trailingIcon = {
+                                                        if (isBgSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        activeSubtitleBackground = bgOption
+                                                        setHostSubtitleBackground(bgOption)
+                                                        controlsInteractionVersion += 1
+                                                        showSubtitleMenu = false
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (hostActivity != null) {
+                                    IconButton(
+                                        onClick = {
+                                            hostActivity.requestedOrientation = if (isLandscape) {
+                                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                            } else {
+                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                            }
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ScreenRotation,
+                                            contentDescription = stringResource(
+                                                if (isLandscape) {
+                                                    R.string.switch_to_portrait
+                                                } else {
+                                                    R.string.switch_to_landscape
+                                                }
+                                            ),
+                                            tint = if (isLandscape) MaterialTheme.colorScheme.primary else Color.White
                                         )
                                     }
                                 }
-                            }
 
-                            if (hostActivity != null) {
-                                IconButton(
-                                    onClick = {
-                                        hostActivity.requestedOrientation = if (isLandscape) {
-                                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                        } else {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        }
-                                    },
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ScreenRotation,
-                                        contentDescription = stringResource(
-                                            if (isLandscape) {
-                                                R.string.switch_to_portrait
-                                            } else {
-                                                R.string.switch_to_landscape
-                                            }
-                                        ),
-                                        tint = if (isLandscape) MaterialTheme.colorScheme.primary else Color.White
-                                    )
-                                }
-                            }
-
-                            if (onRequestPip != null) {
-                                IconButton(
-                                    onClick = onRequestPip,
-                                    modifier = Modifier.size(40.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PictureInPictureAlt,
-                                        contentDescription = stringResource(R.string.picture_in_picture),
-                                        tint = Color.White
-                                    )
+                                if (onRequestPip != null) {
+                                    IconButton(
+                                        onClick = onRequestPip,
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PictureInPictureAlt,
+                                            contentDescription = stringResource(R.string.picture_in_picture),
+                                            tint = Color.White
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1037,11 +1228,7 @@ fun VideoPlayerView(
 }
 
 @Composable
-private fun GestureLevelBarHud(
-    kind: GestureHudKind,
-    level: Float,
-    compact: Boolean
-) {
+private fun GestureLevelBarHud(kind: GestureHudKind, level: Float, compact: Boolean) {
     val clamped = level.coerceIn(0f, 1f)
     val percent = (clamped * 100f).roundToInt().coerceIn(0, 100)
     val icon = when (kind) {
@@ -1118,11 +1305,12 @@ internal fun computeSwipeAdjustedLevel(
     return (currentLevel + delta).coerceIn(minLevel, maxLevel)
 }
 
-internal fun computeSeekTargetMs(
-    currentPosMs: Long,
-    deltaMs: Long,
-    durationMs: Long
-): Long {
+internal fun computeProgressFraction(positionMs: Long, durationMs: Long): Float {
+    if (durationMs <= 0L) return 0f
+    return (positionMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+internal fun computeSeekTargetMs(currentPosMs: Long, deltaMs: Long, durationMs: Long): Long {
     val safeCurrent = currentPosMs.coerceAtLeast(0L)
     val rawTarget = safeCurrent + deltaMs
     return if (durationMs > 0L) {
@@ -1239,4 +1427,86 @@ private fun formatTrackDisplayName(group: Tracks.Group, fallbackName: String): S
     }
     val channels = if (fmt.channelCount > 0 && group.type == C.TRACK_TYPE_AUDIO) " • ${fmt.channelCount}ch" else ""
     return "$base$channels"
+}
+
+internal data class ExternalSubtitleSelection(val uri: Uri, val displayName: String, val mimeType: String)
+
+internal fun resolveSubtitleMimeType(fileName: String?, systemMimeType: String?): String? {
+    val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.US).orEmpty()
+    return when (ext) {
+        "srt" -> MimeTypes.APPLICATION_SUBRIP
+        "vtt" -> MimeTypes.TEXT_VTT
+        "ass", "ssa" -> MimeTypes.TEXT_SSA
+        "ttml", "dfxp", "xml" -> MimeTypes.APPLICATION_TTML
+        else -> when (systemMimeType?.trim()?.lowercase(Locale.US)) {
+            MimeTypes.APPLICATION_SUBRIP, "application/srt", "text/srt" -> MimeTypes.APPLICATION_SUBRIP
+            MimeTypes.TEXT_VTT -> MimeTypes.TEXT_VTT
+            MimeTypes.TEXT_SSA, "text/x-ssa", "text/x-ass", "application/x-ass" -> MimeTypes.TEXT_SSA
+            MimeTypes.APPLICATION_TTML -> MimeTypes.APPLICATION_TTML
+            else -> null
+        }
+    }
+}
+
+internal fun buildPlayerMediaItem(uri: Uri, externalSubtitle: ExternalSubtitleSelection? = null): Media3Item {
+    val builder = Media3Item.Builder().setUri(uri)
+    if (externalSubtitle != null) {
+        val config = Media3Item.SubtitleConfiguration.Builder(externalSubtitle.uri)
+            .setMimeType(externalSubtitle.mimeType)
+            .setLabel(externalSubtitle.displayName)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        builder.setSubtitleConfigurations(listOf(config))
+    }
+    return builder.build()
+}
+
+internal fun shouldHighlightSubtitleButton(hasAvailableTracks: Boolean, hasActiveTrack: Boolean): Boolean =
+    hasAvailableTracks && hasActiveTrack
+
+private fun resolveOpenableDisplayName(context: Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment
+}
+
+@OptIn(UnstableApi::class)
+private class DelegatingVaultOrLocalDataSource(
+    private val vaultVideoUri: Uri,
+    private val vaultSourceFactory: () -> DataSource,
+    private val localSource: DataSource
+) : DataSource {
+    private var activeSource: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        localSource.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val useVault = dataSpec.uri == vaultVideoUri || "vault".equals(dataSpec.uri.scheme, ignoreCase = true)
+        val selected = if (useVault) vaultSourceFactory() else localSource
+        activeSource = selected
+        return selected.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return activeSource?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = activeSource?.uri
+
+    override fun close() {
+        try {
+            activeSource?.close()
+        } finally {
+            activeSource = null
+        }
+    }
 }

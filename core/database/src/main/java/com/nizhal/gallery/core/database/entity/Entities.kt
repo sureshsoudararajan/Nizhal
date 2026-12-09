@@ -4,26 +4,13 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "favorites")
-data class FavoriteEntity(
-    @PrimaryKey val mediaId: Long,
-    val uri: String,
-    val dateAdded: Long
-)
+data class FavoriteEntity(@PrimaryKey val mediaId: Long, val uri: String, val dateAdded: Long)
 
 @Entity(tableName = "pinned_media")
-data class PinnedMediaEntity(
-    @PrimaryKey val mediaId: Long,
-    val uri: String,
-    val pinnedAt: Long
-)
+data class PinnedMediaEntity(@PrimaryKey val mediaId: Long, val uri: String, val pinnedAt: Long)
 
 @Entity(tableName = "hidden_media")
-data class HiddenMediaEntity(
-    @PrimaryKey val mediaId: Long,
-    val originalPath: String,
-    val uri: String,
-    val hiddenDate: Long
-)
+data class HiddenMediaEntity(@PrimaryKey val mediaId: Long, val originalPath: String, val uri: String, val hiddenDate: Long)
 
 @Entity(tableName = "custom_albums")
 data class AlbumEntity(
@@ -41,12 +28,7 @@ data class AlbumEntity(
     tableName = "custom_album_media",
     primaryKeys = ["albumId", "mediaId"]
 )
-data class CustomAlbumMediaEntity(
-    val albumId: Long,
-    val mediaId: Long,
-    val uri: String,
-    val addedAt: Long = System.currentTimeMillis()
-)
+data class CustomAlbumMediaEntity(val albumId: Long, val mediaId: Long, val uri: String, val addedAt: Long = System.currentTimeMillis())
 
 @Entity(tableName = "folder_album_prefs")
 data class FolderAlbumPrefEntity(
@@ -57,11 +39,7 @@ data class FolderAlbumPrefEntity(
 )
 
 @Entity(tableName = "recently_viewed")
-data class RecentlyViewedEntity(
-    @PrimaryKey val mediaId: Long,
-    val uri: String,
-    val lastViewed: Long
-)
+data class RecentlyViewedEntity(@PrimaryKey val mediaId: Long, val uri: String, val lastViewed: Long)
 
 @Entity(tableName = "vault_media")
 data class VaultMediaEntity(
@@ -77,11 +55,7 @@ data class VaultMediaEntity(
 )
 
 @Entity(tableName = "excluded_folders")
-data class ExcludedFolderEntity(
-    @PrimaryKey val path: String,
-    val bucketId: Long? = null,
-    val excludedAt: Long = System.currentTimeMillis()
-)
+data class ExcludedFolderEntity(@PrimaryKey val path: String, val bucketId: Long? = null, val excludedAt: Long = System.currentTimeMillis())
 
 @Entity(tableName = "recently_deleted")
 data class RecentlyDeletedEntity(

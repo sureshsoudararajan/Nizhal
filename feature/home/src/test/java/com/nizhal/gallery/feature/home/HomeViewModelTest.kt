@@ -52,8 +52,39 @@ class HomeViewModelTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private val sampleItems = listOf(
-        MediaItem(1L, Uri.parse("content://m/1"), "IMG_001.jpg", "/sdcard/DCIM/IMG_001.jpg", "DCIM/", "image/jpeg", 2000L, 2000L, 2000_000L, 5000L, 1000, 1000, bucketId = 1L, bucketName = "Camera"),
-        MediaItem(2L, Uri.parse("content://m/2"), "VID_002.mp4", "/sdcard/Movies/VID_002.mp4", "Movies/", "video/mp4", 3000L, 3000L, 3000_000L, 9000L, 1920, 1080, duration = 5000L, bucketId = 2L, bucketName = "Movies")
+        MediaItem(
+            1L,
+            Uri.parse("content://m/1"),
+            "IMG_001.jpg",
+            "/sdcard/DCIM/IMG_001.jpg",
+            "DCIM/",
+            "image/jpeg",
+            2000L,
+            2000L,
+            2000_000L,
+            5000L,
+            1000,
+            1000,
+            bucketId = 1L,
+            bucketName = "Camera"
+        ),
+        MediaItem(
+            2L,
+            Uri.parse("content://m/2"),
+            "VID_002.mp4",
+            "/sdcard/Movies/VID_002.mp4",
+            "Movies/",
+            "video/mp4",
+            3000L,
+            3000L,
+            3000_000L,
+            9000L,
+            1920,
+            1080,
+            duration = 5000L,
+            bucketId = 2L,
+            bucketName = "Movies"
+        )
     )
 
     private val repo = object : MediaRepository {
@@ -67,7 +98,8 @@ class HomeViewModelTest {
                 }
             }
         override fun getMediaById(id: Long): Flow<MediaItem?> = flowOf(sampleItems.find { it.id == id })
-        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
+        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
+            flowOf(emptyList())
         override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
         override fun getAlbums(sortOrder: AlbumSortOrder, includeHidden: Boolean): Flow<List<Album>> = flowOf(emptyList())
         override fun getAlbumById(albumId: String): Flow<Album?> = flowOf(null)
@@ -88,10 +120,12 @@ class HomeViewModelTest {
         override suspend fun setAlbumCover(album: Album, coverUri: String?) {}
         override suspend fun excludeFolder(path: String, bucketId: Long?) {}
         override suspend fun includeFolder(path: String) {}
-        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> = Result.success(0)
+        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> =
+            Result.success(0)
         override suspend fun moveMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String): MoveOutcome = MoveOutcome.Completed(0)
         override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = RenameOutcome.Success
-        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
+        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome =
+            DeleteRequestOutcome.Completed(0)
         override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) {}
         override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = 0

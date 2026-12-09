@@ -1,8 +1,10 @@
 package com.nizhal.gallery.feature.manager
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,29 +36,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.BlurOn
-import androidx.compose.material.icons.filled.BrokenImage
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.SdStorage
@@ -72,7 +72,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -108,7 +107,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -126,9 +124,6 @@ import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.common.formatTimestamp
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
-import com.nizhal.gallery.core.media.model.DuplicateGroup
-import com.nizhal.gallery.core.media.model.DuplicateMatchKind
-import com.nizhal.gallery.core.media.model.ExportImageFormat
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.StorageStats
 import com.nizhal.gallery.core.ui.R
@@ -149,18 +144,14 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // 0: Storage, 1: Files, 2: Tools, 3: Trash
+    // 0: Storage, 1: Files, 2: Trash
     var activeTab by remember { mutableIntStateOf(0) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var showToolsOverflow by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var folderTargetMode by remember { mutableStateOf<String?>(null) }
     var folderTargetInput by remember { mutableStateOf("NizhalManaged") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showPdfDialog by remember { mutableStateOf(false) }
-    var pdfNameInput by remember { mutableStateOf("Nizhal_Export") }
-    var showConvertDialog by remember { mutableStateOf(false) }
     var showNewSafFolderDialog by remember { mutableStateOf(false) }
     var newSafFolderInput by remember { mutableStateOf("") }
     var safRenameTarget by remember { mutableStateOf<SafEntry?>(null) }
@@ -181,7 +172,17 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
         }
     }
 
-    LaunchedEffect(Unit) {
+    val volumeTreeIntentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val treeUri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && treeUri != null) {
+            viewModel.onSafTreeSelected(treeUri)
+        }
+    }
+
+    val safNoOpenAppMessage = stringResource(R.string.saf_no_open_app)
+    LaunchedEffect(safNoOpenAppMessage) {
         viewModel.events.collectLatest { event ->
             when (event) {
                 is ManagerEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message.asString(context))
@@ -203,6 +204,25 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                         }
                     }
                     context.startActivity(Intent.createChooser(shareIntent, null))
+                }
+                is ManagerEvent.OpenExternalUri -> {
+                    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(event.uri, event.mimeType)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    try {
+                        context.startActivity(Intent.createChooser(viewIntent, null))
+                    } catch (_: ActivityNotFoundException) {
+                        snackbarHostState.showSnackbar(safNoOpenAppMessage)
+                    }
+                }
+                is ManagerEvent.LaunchVolumeTreePicker -> {
+                    if (event.intent != null) {
+                        runCatching { volumeTreeIntentLauncher.launch(event.intent) }
+                            .onFailure { safTreeLauncher.launch(null) }
+                    } else {
+                        safTreeLauncher.launch(null)
+                    }
                 }
             }
         }
@@ -382,60 +402,6 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
         )
     }
 
-    if (showPdfDialog) {
-        AlertDialog(
-            onDismissRequest = { showPdfDialog = false },
-            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text(stringResource(R.string.export_pdf)) },
-            text = {
-                OutlinedTextField(
-                    value = pdfNameInput,
-                    onValueChange = { pdfNameInput = it },
-                    label = { Text(stringResource(R.string.new_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPdfDialog = false
-                        viewModel.exportSelectedToPdf(pdfNameInput)
-                    }
-                ) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPdfDialog = false }) { Text(stringResource(R.string.cancel)) }
-            }
-        )
-    }
-
-    if (showConvertDialog) {
-        AlertDialog(
-            onDismissRequest = { showConvertDialog = false },
-            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text(stringResource(R.string.convert_format)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExportImageFormat.entries.forEach { fmt ->
-                        FilledTonalButton(
-                            onClick = {
-                                showConvertDialog = false
-                                viewModel.compressSelected(fmt, quality = 82)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("${fmt.name} (${fmt.mimeType})")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showConvertDialog = false }) { Text(stringResource(R.string.cancel)) }
-            }
-        )
-    }
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -465,75 +431,16 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                         IconButton(onClick = viewModel::shareSelected) {
                             Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share))
                         }
+                        if (uiState.safTreeUri != null && uiState.safCanWrite) {
+                            IconButton(onClick = viewModel::exportSelectedToSaf) {
+                                Icon(
+                                    Icons.Filled.Upload,
+                                    contentDescription = stringResource(R.string.saf_export_selected, uiState.selectedIds.size)
+                                )
+                            }
+                        }
                         IconButton(onClick = { showDeleteConfirm = true }) {
                             Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
-                        }
-                        Box {
-                            IconButton(onClick = { showToolsOverflow = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more_tools))
-                            }
-                            DropdownMenu(
-                                expanded = showToolsOverflow,
-                                onDismissRequest = { showToolsOverflow = false },
-                                containerColor = if (extended.isAmoled) {
-                                    extended.cardSurface
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainer
-                                }
-                            ) {
-                                if (uiState.safTreeUri != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.saf_export_selected, uiState.selectedIds.size)) },
-                                        leadingIcon = { Icon(Icons.Filled.Upload, contentDescription = null) },
-                                        onClick = {
-                                            showToolsOverflow = false
-                                            viewModel.exportSelectedToSaf()
-                                        }
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.strip_gps_action, uiState.selectedIds.size)) },
-                                    leadingIcon = { Icon(Icons.Filled.LocationOff, contentDescription = null) },
-                                    onClick = {
-                                        showToolsOverflow = false
-                                        viewModel.batchStripGpsSelected()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.compress_image)) },
-                                    leadingIcon = { Icon(Icons.Filled.Compress, contentDescription = null) },
-                                    onClick = {
-                                        showToolsOverflow = false
-                                        showConvertDialog = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.export_pdf)) },
-                                    leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
-                                    onClick = {
-                                        showToolsOverflow = false
-                                        showPdfDialog = true
-                                    }
-                                )
-                                if (uiState.selectedIds.size >= 2) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.create_collage)) },
-                                        leadingIcon = { Icon(Icons.Filled.GridView, contentDescription = null) },
-                                        onClick = {
-                                            showToolsOverflow = false
-                                            viewModel.createCollageFromSelected()
-                                        }
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.extract_video_frame)) },
-                                    leadingIcon = { Icon(Icons.Filled.VideoFile, contentDescription = null) },
-                                    onClick = {
-                                        showToolsOverflow = false
-                                        viewModel.extractVideoFramesSelected()
-                                    }
-                                )
-                            }
                         }
                     } else {
                         when (activeTab) {
@@ -609,12 +516,12 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (uiState.isBusy || uiState.isScanningUtilities) {
+            if (uiState.isBusy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
             PrimaryTabRow(
-                selectedTabIndex = activeTab,
+                selectedTabIndex = activeTab.coerceIn(0, 2),
                 containerColor = if (extended.isAmoled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface
             ) {
                 Tab(
@@ -630,11 +537,6 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                 Tab(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
-                    text = { Text(stringResource(R.string.tab_utilities), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                )
-                Tab(
-                    selected = activeTab == 3,
-                    onClick = { activeTab = 3 },
                     text = {
                         Text(
                             "${stringResource(R.string.tab_trash)} (${uiState.trashItems.size})",
@@ -649,10 +551,6 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                 0 -> StorageTabContent(
                     uiState = uiState,
                     onRefreshStorage = viewModel::refreshStorageAnalysis,
-                    onScanAllTools = {
-                        viewModel.scanAllUtilities()
-                        activeTab = 2
-                    },
                     onBrowseAllFiles = {
                         viewModel.setSelectedFolder(null)
                         viewModel.setTypeFilter(FileTypeFilter.ALL)
@@ -669,13 +567,16 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                         viewModel.setSearchQuery(ext)
                         activeTab = 1
                     },
+                    onBrowseVolume = viewModel::browseRemovableVolume,
                     onOpenSafPicker = { safTreeLauncher.launch(null) },
+                    onRefreshSaf = viewModel::refreshActiveSafDirectory,
                     onOpenSavedSafRoot = viewModel::openSavedSafRoot,
                     onForgetSafRoot = viewModel::forgetSafRoot,
                     onNavigateSafCrumb = viewModel::navigateSafToBreadcrumb,
                     onNavigateSafUp = viewModel::navigateSafUp,
                     onSafSearchChange = viewModel::setSafSearchQuery,
-                    onOpenSafDir = viewModel::openSafDirectory,
+                    onOpenSafEntry = viewModel::openSafEntry,
+                    onShareSafEntry = viewModel::shareSafEntry,
                     onCreateSafFolder = {
                         newSafFolderInput = ""
                         showNewSafFolderDialog = true
@@ -699,22 +600,6 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
                     onInspectHashes = viewModel::inspectFileHashes,
                     onOpenMedia = onOpenMedia
                 )
-                2 -> UtilitiesTabContent(
-                    uiState = uiState,
-                    onScan = viewModel::scanAllUtilities,
-                    onScanBroken = viewModel::scanBrokenMedia,
-                    onScanBlurry = viewModel::scanBlurryImages,
-                    onCompress = { showConvertDialog = true },
-                    onExportPdf = { showPdfDialog = true },
-                    onExtractFrames = viewModel::extractVideoFramesSelected,
-                    onBatchStripGps = viewModel::batchStripGpsSelected,
-                    onCreateCollage = viewModel::createCollageFromSelected,
-                    onInspectHashes = viewModel::inspectFileHashes,
-                    onToggleSelect = viewModel::toggleSelect,
-                    onClearSelection = viewModel::clearSelection,
-                    onDeleteItems = viewModel::deleteItemsConfirmed,
-                    onOpenMedia = onOpenMedia
-                )
                 else -> TrashTabContent(
                     uiState = uiState,
                     onRestore = viewModel::restoreTrashItem,
@@ -730,17 +615,19 @@ fun FileManagerScreen(onOpenMedia: (Long) -> Unit, viewModel: FileManagerViewMod
 private fun StorageTabContent(
     uiState: FileManagerUiState,
     onRefreshStorage: () -> Unit,
-    onScanAllTools: () -> Unit,
     onBrowseAllFiles: () -> Unit,
     onOpenFolderInFiles: (String) -> Unit,
     onFilterExtensionInFiles: (String) -> Unit,
+    onBrowseVolume: (StorageVolumeUi) -> Unit,
     onOpenSafPicker: () -> Unit,
+    onRefreshSaf: () -> Unit,
     onOpenSavedSafRoot: (SafBreadcrumb) -> Unit,
     onForgetSafRoot: (Uri) -> Unit,
     onNavigateSafCrumb: (Int) -> Unit,
     onNavigateSafUp: () -> Unit,
     onSafSearchChange: (String) -> Unit,
-    onOpenSafDir: (SafEntry) -> Unit,
+    onOpenSafEntry: (SafEntry) -> Unit,
+    onShareSafEntry: (SafEntry) -> Unit,
     onCreateSafFolder: () -> Unit,
     onRenameSafEntry: (SafEntry) -> Unit,
     onImportSafEntry: (SafEntry) -> Unit,
@@ -760,7 +647,6 @@ private fun StorageTabContent(
                     stats = stats,
                     trashTotalBytes = uiState.trashTotalBytes,
                     onRefreshStorage = onRefreshStorage,
-                    onScanAllTools = onScanAllTools,
                     onBrowseAllFiles = onBrowseAllFiles
                 )
             }
@@ -798,7 +684,7 @@ private fun StorageTabContent(
                             )
                         }
                         uiState.storageVolumes.forEach { vol ->
-                            StorageVolumeRow(volume = vol)
+                            StorageVolumeRow(volume = vol, onBrowseVolume = onBrowseVolume)
                         }
                     }
                 }
@@ -809,12 +695,14 @@ private fun StorageTabContent(
             ExternalSafExplorerCard(
                 uiState = uiState,
                 onOpenSafPicker = onOpenSafPicker,
+                onRefreshSaf = onRefreshSaf,
                 onOpenSavedSafRoot = onOpenSavedSafRoot,
                 onForgetSafRoot = onForgetSafRoot,
                 onNavigateSafCrumb = onNavigateSafCrumb,
                 onNavigateSafUp = onNavigateSafUp,
                 onSafSearchChange = onSafSearchChange,
-                onOpenSafDir = onOpenSafDir,
+                onOpenSafEntry = onOpenSafEntry,
+                onShareSafEntry = onShareSafEntry,
                 onCreateSafFolder = onCreateSafFolder,
                 onRenameSafEntry = onRenameSafEntry,
                 onImportSafEntry = onImportSafEntry,
@@ -831,7 +719,6 @@ private fun StorageUsageDashboardCard(
     stats: StorageStats,
     trashTotalBytes: Long,
     onRefreshStorage: () -> Unit,
-    onScanAllTools: () -> Unit,
     onBrowseAllFiles: () -> Unit
 ) {
     val extended = LocalNizhalColors.current
@@ -945,11 +832,6 @@ private fun StorageUsageDashboardCard(
                     Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.browse_all_files))
-                }
-                FilledTonalButton(onClick = onScanAllTools) {
-                    Icon(Icons.Filled.Build, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.scan_now))
                 }
                 OutlinedButton(onClick = onRefreshStorage) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1081,7 +963,12 @@ private fun FormatAndFolderBreakdownCard(
 }
 
 @Composable
-private fun StorageVolumeRow(volume: StorageVolumeUi) {
+private fun StorageVolumeRow(volume: StorageVolumeUi, onBrowseVolume: (StorageVolumeUi) -> Unit) {
+    val stateLabel = when (volume.state) {
+        Environment.MEDIA_MOUNTED -> stringResource(R.string.saf_volume_mounted)
+        Environment.MEDIA_MOUNTED_READ_ONLY -> stringResource(R.string.saf_volume_read_only)
+        else -> stringResource(R.string.saf_volume_unmounted)
+    }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1122,6 +1009,15 @@ private fun StorageVolumeRow(volume: StorageVolumeUi) {
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
+                if (volume.isRemovable && volume.isMounted) {
+                    Spacer(Modifier.width(6.dp))
+                    TextButton(
+                        onClick = { onBrowseVolume(volume) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                    ) {
+                        Text(stringResource(R.string.saf_browse_drive))
+                    }
+                }
             }
             if (volume.totalBytes > 0L) {
                 val frac = (volume.usedBytes.toFloat() / volume.totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -1135,14 +1031,14 @@ private fun StorageVolumeRow(volume: StorageVolumeUi) {
                 val freeLabel = stringResource(R.string.free_storage)
                 Text(
                     text = "${volume.usedBytes.formatFileSize()} / ${volume.totalBytes.formatFileSize()} • " +
-                        "${volume.freeBytes.formatFileSize()} $freeLabel (${volume.state})",
+                        "${volume.freeBytes.formatFileSize()} $freeLabel • $stateLabel",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 Text(
-                    text = volume.state,
+                    text = stateLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1155,12 +1051,14 @@ private fun StorageVolumeRow(volume: StorageVolumeUi) {
 private fun ExternalSafExplorerCard(
     uiState: FileManagerUiState,
     onOpenSafPicker: () -> Unit,
+    onRefreshSaf: () -> Unit,
     onOpenSavedSafRoot: (SafBreadcrumb) -> Unit,
     onForgetSafRoot: (Uri) -> Unit,
     onNavigateSafCrumb: (Int) -> Unit,
     onNavigateSafUp: () -> Unit,
     onSafSearchChange: (String) -> Unit,
-    onOpenSafDir: (SafEntry) -> Unit,
+    onOpenSafEntry: (SafEntry) -> Unit,
+    onShareSafEntry: (SafEntry) -> Unit,
     onCreateSafFolder: () -> Unit,
     onRenameSafEntry: (SafEntry) -> Unit,
     onImportSafEntry: (SafEntry) -> Unit,
@@ -1188,6 +1086,27 @@ private fun ExternalSafExplorerCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (uiState.safTreeUri != null && !uiState.safCanWrite) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = stringResource(R.string.saf_read_only_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (uiState.safTreeUri != null) {
+                    IconButton(onClick = onRefreshSaf) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.refresh_storage)
+                        )
+                    }
+                }
             }
             FilledTonalButton(
                 onClick = onOpenSafPicker,
@@ -1250,7 +1169,6 @@ private fun ExternalSafExplorerCard(
                     )
                 }
             } else {
-                // Breadcrumbs + Up + New Folder + Export actions
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1271,20 +1189,22 @@ private fun ExternalSafExplorerCard(
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                ) {
-                    OutlinedButton(onClick = onCreateSafFolder) {
-                        Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.saf_new_folder))
-                    }
-                    if (uiState.selectedIds.isNotEmpty()) {
-                        FilledTonalButton(onClick = onExportSelectedToSaf) {
-                            Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                if (uiState.safCanWrite) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        OutlinedButton(onClick = onCreateSafFolder) {
+                            Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.saf_export_selected, uiState.selectedIds.size))
+                            Text(stringResource(R.string.saf_new_folder))
+                        }
+                        if (uiState.selectedIds.isNotEmpty()) {
+                            FilledTonalButton(onClick = onExportSelectedToSaf) {
+                                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.saf_export_selected, uiState.selectedIds.size))
+                            }
                         }
                     }
                 }
@@ -1308,91 +1228,235 @@ private fun ExternalSafExplorerCard(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                val folderCount = uiState.filteredSafEntries.count { it.isDirectory }
+                val fileCount = uiState.filteredSafEntries.size - folderCount
+                if (!uiState.isLoadingSafEntries && uiState.safError == null) {
+                    Text(
+                        text = stringResource(R.string.saf_folder_stats, folderCount, fileCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 NizhalDivider()
 
-                if (uiState.filteredSafEntries.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.saf_empty_folder),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                } else {
-                    uiState.filteredSafEntries.take(60).forEach { entry ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                when {
+                    uiState.isLoadingSafEntries -> {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        ) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = stringResource(R.string.saf_loading_folder),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    uiState.safError != null -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = uiState.safError.asString(LocalContext.current),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = onRefreshSaf) {
+                                        Text(stringResource(R.string.refresh_storage))
+                                    }
+                                    FilledTonalButton(onClick = onOpenSafPicker) {
+                                        Text(stringResource(R.string.saf_reconnect_folder))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    uiState.filteredSafEntries.isEmpty() -> {
+                        Text(
+                            text = stringResource(R.string.saf_empty_folder),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = entry.isDirectory) { onOpenSafDir(entry) }
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                                .heightIn(max = 380.dp)
                         ) {
-                            Icon(
-                                imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.FolderOpen,
-                                contentDescription = null,
-                                tint = if (entry.isDirectory) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = entry.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (entry.isDirectory) {
-                                        entry.mimeType
-                                    } else {
-                                        "${entry.sizeBytes.formatFileSize()} • ${entry.mimeType}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (!entry.isDirectory && (entry.mimeType.startsWith("image/") || entry.mimeType.startsWith("video/"))) {
-                                IconButton(onClick = { onImportSafEntry(entry) }) {
-                                    Icon(
-                                        Icons.Filled.Download,
-                                        contentDescription = stringResource(R.string.saf_import_to_gallery),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            if (!entry.isDirectory) {
-                                IconButton(onClick = { onInspectHashes(entry.name, entry.uri) }) {
-                                    Icon(
-                                        Icons.Filled.Fingerprint,
-                                        contentDescription = stringResource(R.string.file_checksums),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            IconButton(onClick = { onRenameSafEntry(entry) }) {
-                                Icon(
-                                    Icons.Filled.DriveFileRenameOutline,
-                                    contentDescription = stringResource(R.string.rename),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(onClick = { onRequestDeleteSafEntry(entry) }) {
-                                Icon(
-                                    Icons.Filled.Delete,
-                                    contentDescription = stringResource(R.string.delete),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
+                            items(uiState.filteredSafEntries, key = { it.uri.toString() }) { entry ->
+                                SafEntryRow(
+                                    entry = entry,
+                                    onOpen = { onOpenSafEntry(entry) },
+                                    onImport = { onImportSafEntry(entry) },
+                                    onShare = { onShareSafEntry(entry) },
+                                    onInspectHashes = { onInspectHashes(entry.name, entry.uri) },
+                                    onRename = { onRenameSafEntry(entry) },
+                                    onDelete = { onRequestDeleteSafEntry(entry) }
                                 )
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafEntryRow(
+    entry: SafEntry,
+    onOpen: () -> Unit,
+    onImport: () -> Unit,
+    onShare: () -> Unit,
+    onInspectHashes: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    var showMenu by remember { mutableStateOf(false) }
+    val entryIcon = when {
+        entry.isDirectory -> Icons.Filled.Folder
+        entry.mimeType.startsWith("image/") -> Icons.Filled.Image
+        entry.mimeType.startsWith("video/") -> Icons.Filled.VideoFile
+        else -> Icons.Filled.Description
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+    ) {
+        Icon(
+            imageVector = entryIcon,
+            contentDescription = null,
+            tint = if (entry.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val tsText = if (entry.lastModified > 0L) " • ${entry.lastModified.formatTimestamp(context)}" else ""
+            val subtitleText = if (entry.isDirectory) {
+                entry.lastModified.takeIf { it > 0L }?.formatTimestamp(context) ?: stringResource(R.string.tab_files)
+            } else {
+                "${entry.sizeBytes.formatFileSize()} • ${entry.mimeType}$tsText"
+            }
+            Text(
+                text = subtitleText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (entry.isMedia) {
+            IconButton(onClick = onImport) {
+                Icon(
+                    Icons.Filled.Download,
+                    contentDescription = stringResource(R.string.saf_import_to_gallery),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Box {
+            IconButton(onClick = { showMenu = true }) {
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.saf_more_actions),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                if (!entry.isDirectory) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.saf_open_file)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onOpen()
+                        }
+                    )
+                    if (entry.isMedia) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.saf_import_to_gallery)) },
+                            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                onImport()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share)) },
+                        leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onShare()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.file_checksums)) },
+                        leadingIcon = { Icon(Icons.Filled.Fingerprint, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onInspectHashes()
+                        }
+                    )
+                }
+                if (entry.canRename) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.rename)) },
+                        leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onRename()
+                        }
+                    )
+                }
+                if (entry.canDelete) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onDelete()
+                        }
+                    )
                 }
             }
         }
@@ -1698,560 +1762,6 @@ private fun MediaFileGridItem(
                 contentDescription = stringResource(R.string.cd_toggle_selection),
                 tint = if (selected) MaterialTheme.colorScheme.primary else Color.White
             )
-        }
-    }
-}
-
-@Composable
-private fun UtilitiesTabContent(
-    uiState: FileManagerUiState,
-    onScan: () -> Unit,
-    onScanBroken: () -> Unit,
-    onScanBlurry: () -> Unit,
-    onCompress: () -> Unit,
-    onExportPdf: () -> Unit,
-    onExtractFrames: () -> Unit,
-    onBatchStripGps: () -> Unit,
-    onCreateCollage: () -> Unit,
-    onInspectHashes: (String, Uri) -> Unit,
-    onToggleSelect: (Long) -> Unit,
-    onClearSelection: () -> Unit,
-    onDeleteItems: (List<MediaItem>, Boolean) -> Unit,
-    onOpenMedia: (Long) -> Unit
-) {
-    val extended = LocalNizhalColors.current
-    var showMediaPicker by remember { mutableStateOf(false) }
-    var showHashPicker by remember { mutableStateOf(false) }
-
-    val reclaimableBytes = remember(uiState.exactDuplicates, uiState.similarImages, uiState.screenshots) {
-        uiState.exactDuplicates.sumOf { it.wastedBytes } +
-            uiState.similarImages.sumOf { it.wastedBytes } +
-            uiState.screenshots.sumOf { it.size.coerceAtLeast(0L) }
-    }
-
-    if (showMediaPicker) {
-        AlertDialog(
-            onDismissRequest = { showMediaPicker = false },
-            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("${stringResource(R.string.select_media_for_utility)} (${uiState.selectedIds.size})") },
-            text = {
-                LazyColumn(modifier = Modifier.height(340.dp)) {
-                    items(uiState.allItems.take(250), key = { "pick_${it.id}" }) { item ->
-                        val isSel = item.id in uiState.selectedIds
-                        val selectedState = stringResource(R.string.state_selected)
-                        val notSelectedState = stringResource(R.string.state_not_selected)
-                        val toggleLabel = stringResource(R.string.cd_toggle_selection)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .semantics(mergeDescendants = true) {
-                                    stateDescription = if (isSel) selectedState else notSelectedState
-                                }
-                                .clickable(onClickLabel = toggleLabel) { onToggleSelect(item.id) }
-                                .padding(vertical = 6.dp)
-                        ) {
-                            AsyncImage(
-                                model = item.uri,
-                                contentDescription = item.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp))
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = item.name,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Icon(
-                                imageVector = if (isSel) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMediaPicker = false }) {
-                    Text(stringResource(R.string.done))
-                }
-            },
-            dismissButton = {
-                if (uiState.selectedIds.isNotEmpty()) {
-                    TextButton(onClick = onClearSelection) { Text(stringResource(R.string.cancel)) }
-                }
-            }
-        )
-    }
-
-    if (showHashPicker) {
-        AlertDialog(
-            onDismissRequest = { showHashPicker = false },
-            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text(stringResource(R.string.utility_hash_lookup_title)) },
-            text = {
-                LazyColumn(modifier = Modifier.height(320.dp)) {
-                    items(uiState.allItems.take(250), key = { "hash_${it.id}" }) { item ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showHashPicker = false
-                                    onInspectHashes(item.name, item.uri)
-                                }
-                                .padding(vertical = 8.dp)
-                        ) {
-                            Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    item.size.formatFileSize(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showHashPicker = false }) { Text(stringResource(R.string.close)) }
-            }
-        )
-    }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Build, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.tab_utilities),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = stringResource(R.string.utilities_reclaimable_summary, reclaimableBytes.formatFileSize()),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Button(onClick = onScan, enabled = !uiState.isScanningUtilities) {
-                            Text(stringResource(R.string.scan_now))
-                        }
-                    }
-
-                    Text(
-                        text = stringResource(
-                            R.string.utilities_counts_line,
-                            stringResource(R.string.all_media),
-                            uiState.allItems.size,
-                            stringResource(R.string.large_files),
-                            uiState.largeFiles.size,
-                            stringResource(R.string.selected_label),
-                            uiState.selectedIds.size
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    uiState.statsSummary?.let { sum ->
-                        Text(
-                            text = stringResource(
-                                R.string.utilities_summary_line,
-                                sum.totalPhotos,
-                                sum.totalVideos,
-                                sum.favoriteCount,
-                                sum.hiddenCount,
-                                sum.albumCount
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    // 2-column compact Tool Grid
-                    val tiles = listOf(
-                        ToolTileSpec(
-                            icon = Icons.Filled.SelectAll,
-                            label = "${stringResource(R.string.select_media_for_utility)} (${uiState.selectedIds.size})",
-                            enabled = true,
-                            onClick = { showMediaPicker = true }
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.Fingerprint,
-                            label = stringResource(R.string.compute_checksums),
-                            enabled = true,
-                            onClick = { showHashPicker = true }
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.BrokenImage,
-                            label = stringResource(R.string.scan_broken_media),
-                            enabled = !uiState.isScanningUtilities,
-                            onClick = onScanBroken
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.BlurOn,
-                            label = stringResource(R.string.scan_blurry_images),
-                            enabled = !uiState.isScanningUtilities,
-                            onClick = onScanBlurry
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.LocationOff,
-                            label = stringResource(R.string.strip_gps_action, uiState.selectedIds.size),
-                            enabled = uiState.selectedIds.isNotEmpty(),
-                            onClick = onBatchStripGps
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.GridView,
-                            label = stringResource(R.string.create_collage),
-                            enabled = uiState.selectedIds.size >= 2,
-                            onClick = onCreateCollage
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.Compress,
-                            label = stringResource(R.string.compress_image),
-                            enabled = uiState.selectedIds.isNotEmpty(),
-                            onClick = onCompress
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.PictureAsPdf,
-                            label = stringResource(R.string.export_pdf),
-                            enabled = uiState.selectedIds.isNotEmpty(),
-                            onClick = onExportPdf
-                        ),
-                        ToolTileSpec(
-                            icon = Icons.Filled.VideoFile,
-                            label = stringResource(R.string.extract_video_frame),
-                            enabled = uiState.selectedIds.isNotEmpty(),
-                            onClick = onExtractFrames
-                        )
-                    )
-                    tiles.chunked(2).forEach { pair ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            pair.forEach { spec ->
-                                ToolActionTile(
-                                    spec = spec,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (uiState.brokenFiles.isNotEmpty()) {
-            item {
-                Text(
-                    text = "${stringResource(R.string.utility_broken_media_title)} (${uiState.brokenFiles.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-            items(uiState.brokenFiles.take(25), key = { "broken_${it.id}" }) { item ->
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenMedia(item.id) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${item.size.formatFileSize()} • ${item.width}x${item.height}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { onInspectHashes(item.name, item.uri) }) {
-                            Icon(Icons.Filled.Fingerprint, contentDescription = stringResource(R.string.file_checksums))
-                        }
-                        IconButton(onClick = { onDeleteItems(listOf(item), true) }) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = stringResource(R.string.delete),
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (uiState.exactDuplicates.isNotEmpty()) {
-            item {
-                Text(
-                    text = "${stringResource(R.string.find_exact_duplicates)} (${uiState.exactDuplicates.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(uiState.exactDuplicates, key = { it.key }) { group ->
-                DuplicateGroupCard(group = group, onOpenMedia = onOpenMedia, onDeleteDuplicates = { moveToTrash ->
-                    onDeleteItems(group.items.drop(1), moveToTrash)
-                })
-            }
-        }
-
-        if (uiState.similarImages.isNotEmpty()) {
-            item {
-                Text(
-                    text = "${stringResource(R.string.find_similar_images)} (${uiState.similarImages.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(uiState.similarImages, key = { it.key }) { group ->
-                DuplicateGroupCard(group = group, onOpenMedia = onOpenMedia, onDeleteDuplicates = { moveToTrash ->
-                    onDeleteItems(group.items.drop(1), moveToTrash)
-                })
-            }
-        }
-
-        if (uiState.largeFiles.isNotEmpty()) {
-            item {
-                Text(
-                    text = "${stringResource(R.string.large_files)} (${uiState.largeFiles.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(uiState.largeFiles.take(15), key = { "large_${it.id}" }) { item ->
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenMedia(item.id) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Text(item.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            item.size.formatFileSize(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
-
-        if (uiState.blurryImages.isNotEmpty()) {
-            item {
-                Text(
-                    text = "${stringResource(R.string.utility_blurry_images_title)} (${uiState.blurryImages.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(uiState.blurryImages.take(20), key = { "blurry_${it.item.id}" }) { result ->
-                val item = result.item
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenMedia(item.id) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        AsyncImage(
-                            model = item.uri,
-                            contentDescription = item.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${item.size.formatFileSize()} • ${stringResource(R.string.blur_score_label, result.sharpnessVariance)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { onDeleteItems(listOf(item), true) }) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = stringResource(R.string.delete),
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (uiState.screenshots.isNotEmpty()) {
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "${stringResource(R.string.utility_screenshots_title)} (${uiState.screenshots.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { onDeleteItems(uiState.screenshots, true) }) {
-                        Text(stringResource(R.string.delete_all_screenshots), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-            items(uiState.screenshots.take(20), key = { "screenshot_${it.id}" }) { item ->
-                Card(
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenMedia(item.id) }
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        AsyncImage(
-                            model = item.uri,
-                            contentDescription = item.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                item.size.formatFileSize(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { onDeleteItems(listOf(item), true) }) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = stringResource(R.string.delete),
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class ToolTileSpec(val icon: ImageVector, val label: String, val enabled: Boolean, val onClick: () -> Unit)
-
-@Composable
-private fun ToolActionTile(spec: ToolTileSpec, modifier: Modifier = Modifier) {
-    FilledTonalButton(
-        onClick = spec.onClick,
-        enabled = spec.enabled,
-        shape = RoundedCornerShape(12.dp),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-        modifier = modifier.heightIn(min = 48.dp)
-    ) {
-        Icon(spec.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = spec.label,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelMedium
-        )
-    }
-}
-
-@Composable
-private fun DuplicateGroupCard(group: DuplicateGroup, onOpenMedia: (Long) -> Unit, onDeleteDuplicates: (Boolean) -> Unit) {
-    val extended = LocalNizhalColors.current
-    var showConfirm by remember { mutableStateOf(false) }
-
-    if (showConfirm) {
-        DeleteChoiceDialog(
-            itemCount = group.items.size - 1,
-            onMoveToRecycleBin = {
-                showConfirm = false
-                onDeleteDuplicates(true)
-            },
-            onDeletePermanently = {
-                showConfirm = false
-                onDeleteDuplicates(false)
-            },
-            onDismiss = { showConfirm = false }
-        )
-    }
-
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(
-                            when (group.matchKind) {
-                                DuplicateMatchKind.EXACT_SHA256 -> R.string.duplicate_match_exact
-                                DuplicateMatchKind.SIMILAR_DHASH -> R.string.duplicate_match_similar
-                            }
-                        ),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.duplicate_recoverable_summary,
-                            group.items.size,
-                            group.wastedBytes.formatFileSize()
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                TextButton(onClick = { showConfirm = true }) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                group.items.take(4).forEach { item ->
-                    AsyncImage(
-                        model = item.uri,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onOpenMedia(item.id) }
-                    )
-                }
-            }
         }
     }
 }

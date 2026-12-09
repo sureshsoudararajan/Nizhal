@@ -19,6 +19,7 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,7 +31,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class AlbumsUiState(
     val isLoading: Boolean = true,
@@ -82,8 +82,12 @@ class AlbumsViewModel @Inject constructor(
         val query = queryPair.first
         val procMsg = queryPair.second
         val q = query.trim().lowercase()
-        val filtered = if (q.isEmpty()) albums else albums.filter {
-            it.name.lowercase().contains(q)
+        val filtered = if (q.isEmpty()) {
+            albums
+        } else {
+            albums.filter {
+                it.name.lowercase().contains(q)
+            }
         }
         val hiddenAlbum = if (hiddenItems.isNotEmpty() && (q.isEmpty() || "hidden files".contains(q))) {
             Album(
@@ -115,11 +119,9 @@ class AlbumsViewModel @Inject constructor(
         initialValue = AlbumsUiState()
     )
 
-    fun observeAlbumMedia(albumId: String): Flow<List<MediaItem>> =
-        mediaRepository.getMediaByAlbum(albumId = albumId, includeHidden = true)
+    fun observeAlbumMedia(albumId: String): Flow<List<MediaItem>> = mediaRepository.getMediaByAlbum(albumId = albumId, includeHidden = true)
 
-    fun observeAlbum(albumId: String): Flow<Album?> =
-        mediaRepository.getAlbumById(albumId)
+    fun observeAlbum(albumId: String): Flow<Album?> = mediaRepository.getAlbumById(albumId)
 
     fun updateSearchQuery(query: String) {
         searchQuery.value = query
@@ -211,8 +213,11 @@ class AlbumsViewModel @Inject constructor(
                 val detail = err.message
                 _events.emit(
                     AlbumsEvent.ShowMessage(
-                        if (detail != null) UiText.DynamicString(detail)
-                        else UiText.StringResource(UiR.string.copy_failed)
+                        if (detail != null) {
+                            UiText.DynamicString(detail)
+                        } else {
+                            UiText.StringResource(UiR.string.copy_failed)
+                        }
                     )
                 )
             }
@@ -295,7 +300,8 @@ class AlbumsViewModel @Inject constructor(
                     displayName = item.name,
                     mimeType = item.mimeType,
                     sizeBytes = item.size,
-                    isVideo = item.isVideo
+                    isVideo = item.isVideo,
+                    originalTimestampMs = item.effectiveTimestampMillis
                 )
             }
             val batch = vaultManager.encryptBatchDetailed(descriptors, maxConcurrency = 2)

@@ -57,11 +57,7 @@ import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import kotlinx.coroutines.launch
 
 @Composable
-fun MediaInfoScreen(
-    mediaId: Long,
-    onBack: () -> Unit,
-    viewModel: MediaInfoViewModel = hiltViewModel()
-) {
+fun MediaInfoScreen(mediaId: Long, onBack: () -> Unit, viewModel: MediaInfoViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }

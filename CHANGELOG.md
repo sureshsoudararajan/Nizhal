@@ -6,6 +6,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.2.0] - 2026-12-09
+
+Major security-hardening, media compatibility, offline OCR, widget customization, and Vault backup release for **Nizhal** (`com.nizhal.gallery`).
+
+### Added
+- **On-Device Offline OCR (English & Tamil via Tesseract4Android `4.9.0`):**
+  - Added offline **Extract Text** action inside the photo viewer (`OfflineOcrManager`, `MediaViewerScreen`) bundled with Apache-2.0 `eng.traineddata` and `tam.traineddata` (`assets/tessdata/`) — completely offline with zero network permissions or proprietary ML Kit blobs.
+  - Added script selector chips (**Auto (EN+TA)**, **English**, **தமிழ் (Tamil)**) alongside Copy All, selectable text, and system Share actions.
+- **Encrypted Vault Backup & Restore (`NZLB` v1 via `VaultBackupManager`):**
+  - Added portable, passphrase-protected encrypted vault export and restore via Android Storage Access Framework (`PBKDF2WithHmacSHA256` 120,000 iterations -> random 256-bit Backup Master Key + 1 MiB chunked AES-256-GCM streaming + `NZLB_V1_EOF` authenticated trailer).
+  - Completely independent of `AndroidKeyStore`, enabling full vault recovery across app uninstall/reinstall or device migration without losing existing vault items.
+- **Six-Digit PIN Default, Optional Passphrase & Decoy PIN Isolation:**
+  - Updated default new credential setup to **6-digit PIN** (`DEFAULT_PIN_LENGTH = 6`) alongside an optional longer **Passphrase** authentication mode while preserving legacy 4-digit PIN compatibility.
+  - Added isolated **Decoy PIN** support (`VaultSessionMode.DECOY`) that opens an empty vault view without loading, exposing, or risking real vault data or real security settings (`docs/DECOY_PIN_DESIGN.md`).
+- **Customizable Home Screen Photo Widget Shapes (`WidgetShapeRenderer`):**
+  - Added configurable widget shapes (**Square**, **Circle**, **Rounded Square**, **Pill / Arch**), removed the widget refresh overlay button, and added a rich non-empty `widget_gallery_preview` layout for launcher widget pickers.
+- **Expandable Settings Sections (Minimized by Default):**
+  - Grouped Settings sections using `ExpandableSettingsCard` (`Browse & Layout`, `Privacy & Security`, `Viewer`, `Language & Cache`, `Home Screen Widget`) persisted across restarts and defaulting to minimized/collapsed.
+- **External Video Subtitle Loading:**
+  - Added SAF external subtitle loading (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`) with playback position preservation in `VideoPlayerView` and delegating local URI support for both Gallery and Vault `vault://stream/` videos.
+
+### Security
+- **PIN-Bound Vault Master Key (`VMK`) Hierarchy (`docs/VAULT_CRYPTO_ARCHITECTURE.md`):**
+  - Bound vault access to a cryptographically random 256-bit `VMK` kept in RAM only while unlocked and wrapped independently per verifier (`PIN/Passphrase`, `Recovery Code`, `Security Questions`) with domain-separated AAD (`AppLockManager`, `SecureLockStore`, `VaultManager`).
+- **Hardware Biometric Invalidation & Explicit Re-Enrollment:**
+  - Handled `KeyPermanentlyInvalidatedException` safely on enrollment changes — failing closed, disabling biometric unlock without granting access to newly enrolled fingerprints, requiring PIN/passphrase verification, and enforcing explicit PIN-gated biometric re-enrollment.
+- **Fail-Closed `SecureLockStore` Corruption Handling:**
+  - Separated missing (`UNINITIALIZED`) from corrupted (`CORRUPTED_LOCKED`) lock stores so decryption/read errors never clear the PIN, erase vault ownership, or allow vault re-claiming (`LockStoreRecoveryScreen` requires verified recovery or explicit user-confirmed reset).
+- **PIN-Gated Security Controls:**
+  - Required verified PIN/passphrase authentication before enabling/disabling App Lock, enabling/disabling Biometrics, changing authentication methods, configuring Vault Backups, or managing Decoy PIN.
+- **Fixed-Memory Streaming Encrypted Recycle Bin (`NZLT` v2):**
+  - Replaced whole-file memory allocations during Recycle Bin encryption with 1 MiB chunked AES-256-GCM streaming (`TrashCryptoEnvelope`), preventing `OutOfMemoryError` on large gallery videos while keeping originals intact on failure or cancellation.
+
+### Fixed
+- **MKV & Scoped-Storage Video Discovery:** Updated MediaStore scanning with `MediaStore.Files` fallback for containers whose MIME types are missing or misclassified on Android (`mkv`, `webm`, `avi`, `mov`, etc.), without duplicate entries (`MkvVideoDiscoveryTest`).
+- **Video Player Controls & Subtitle Availability Logic:** Refined responsive bottom control spacing/inset handling in portrait, landscape, cutouts, and gesture navigation; stopped highlighting Subtitles or showing subtitle-enable/background toggles when a video has no embedded or external subtitle tracks.
+- **Vault Restore Original Directory & Timestamps:** Restored decrypted vault files back into their original relative gallery directory (`DCIM/Camera`, `Pictures`, `Movies`, `Download`, etc. via `MediaStore` / `MediaStore.Files`) instead of `NizhalRestored`, preserving `DATE_TAKEN`, `DATE_MODIFIED`, `DATE_ADDED`, and file modification timestamps.
+- **Settings `Export Backup` Availability:** Fixed `Export Backup` remaining greyed out in Settings when the vault is locked.
+- **File Manager Cleanup & External Drive Explorer Overhaul:** Removed the `Utilities` tab and utility-only code from `FileManagerScreen` / `FileManagerViewModel`, and upgraded the **External Drive Explorer** with `DocumentsContract` nested subfolder navigation, read-only drive permission fallback, mounted volume quick-`Browse` (`createOpenDocumentTreeIntent`), extension-based media detection for USB/FAT32 drives, loading/disconnect recovery states, tap-to-open external files, and unbounded virtualized scrolling.
+
+---
+
 ## [1.1.1] - 2026-12-02
 
 Quality, security, gallery widgets, photo rename, and dependency maintenance release for **Nizhal** (`com.nizhal.gallery`).

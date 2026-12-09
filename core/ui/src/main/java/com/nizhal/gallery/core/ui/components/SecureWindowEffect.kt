@@ -91,8 +91,7 @@ tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
     else -> null
 }
 
-private fun findDialogWindow(view: View): Window? =
-    (view.parent as? DialogWindowProvider)?.window
+private fun findDialogWindow(view: View): Window? = (view.parent as? DialogWindowProvider)?.window
 
 @Composable
 fun SecureScreenEffect(allowScreenshot: Boolean = false) {

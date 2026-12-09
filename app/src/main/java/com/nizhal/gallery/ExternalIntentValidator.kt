@@ -5,10 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import com.nizhal.gallery.core.common.ShareFileHelper
 
-internal data class ValidatedExternalView(
-    val uri: Uri,
-    val mimeType: String
-)
+internal data class ValidatedExternalView(val uri: Uri, val mimeType: String)
 
 /**
  * Validates untrusted external ACTION_VIEW intents before Nizhal renders their target URI.

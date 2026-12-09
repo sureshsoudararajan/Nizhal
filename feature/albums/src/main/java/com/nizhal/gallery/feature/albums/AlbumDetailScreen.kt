@@ -168,8 +168,11 @@ fun AlbumDetailScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (mode == "copy") viewModel.copyMediaToFolder(selectedItems, targetFolderText)
-                        else viewModel.moveMediaToFolder(selectedItems, targetFolderText)
+                        if (mode == "copy") {
+                            viewModel.copyMediaToFolder(selectedItems, targetFolderText)
+                        } else {
+                            viewModel.moveMediaToFolder(selectedItems, targetFolderText)
+                        }
                         folderActionMode = null
                         selectedIds = emptySet()
                     }

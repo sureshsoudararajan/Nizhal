@@ -8,12 +8,12 @@ import com.nizhal.gallery.core.media.model.MediaMetadataInfo
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class MediaInfoUiState(
     val isLoading: Boolean = true,
@@ -25,9 +25,7 @@ data class MediaInfoUiState(
 )
 
 @HiltViewModel
-class MediaInfoViewModel @Inject constructor(
-    private val mediaRepository: MediaRepository
-) : ViewModel() {
+class MediaInfoViewModel @Inject constructor(private val mediaRepository: MediaRepository) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MediaInfoUiState())
     val uiState: StateFlow<MediaInfoUiState> = _uiState.asStateFlow()

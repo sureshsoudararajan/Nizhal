@@ -36,6 +36,10 @@ import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepositoryImpl
 import com.nizhal.gallery.core.media.repository.TrashCryptoEnvelope
 import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,10 +53,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class TrashStorageAndPurgeTest {
@@ -81,10 +81,7 @@ class TrashStorageAndPurgeTest {
         }
     }
 
-    private fun buildRepo(
-        app: Application,
-        trashDao: RecentlyDeletedDao
-    ): MediaRepositoryImpl = MediaRepositoryImpl(
+    private fun buildRepo(app: Application, trashDao: RecentlyDeletedDao): MediaRepositoryImpl = MediaRepositoryImpl(
         context = app,
         ioDispatcher = Dispatchers.IO,
         favoriteDao = emptyFavoriteDao(),
@@ -251,6 +248,70 @@ class TrashStorageAndPurgeTest {
         assertTrue(infos.first().state == WorkInfo.State.ENQUEUED || infos.first().state == WorkInfo.State.RUNNING)
 
         TrashCryptoEnvelope.secureDeleteFile(recentFile)
+    }
+
+    @Test
+    fun `chunked nzlt v2 streams multi-megabyte payloads and rejects tampering without corrupting originals`(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val trashDir = File(app.filesDir, "nizhal_trash").apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
+        // 2.6 MiB payload spans 3 distinct 1 MiB chunks in NZLT v2
+        val payloadSize = 2_650_000
+        val payload = ByteArray(payloadSize) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
+        val encFile = File(trashDir, "multi_chunk.nzlt")
+
+        val plainWritten = TrashCryptoEnvelope.encryptStreamToFile(payload.inputStream(), encFile)
+        assertEquals(payloadSize.toLong(), plainWritten)
+        assertTrue(encFile.length() > payloadSize.toLong())
+
+        val restoredOut = ByteArrayOutputStream()
+        TrashCryptoEnvelope.decryptFileToStream(encFile, restoredOut)
+        assertArrayEquals(payload, restoredOut.toByteArray())
+
+        // Flip a byte in the middle chunk and ensure GCM rejects tampering
+        val bytes = encFile.readBytes()
+        val midOffset = bytes.size / 2
+        bytes[midOffset] = (bytes[midOffset].toInt() xor 0x5A).toByte()
+        encFile.writeBytes(bytes)
+
+        val tamperedFailed = runCatching {
+            TrashCryptoEnvelope.decryptFileToStream(encFile, ByteArrayOutputStream())
+        }.isFailure
+        assertTrue("Tampered NZLT v2 chunk must fail authentication", tamperedFailed)
+        TrashCryptoEnvelope.secureDeleteFile(encFile)
+    }
+
+    @Test
+    fun `failed trash encryption cleans up temp files and preserves original`(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val trashDir = File(app.filesDir, "nizhal_trash").apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
+        val trashDao = MemoryRecentlyDeletedDao()
+        val repo = buildRepo(app, trashDao)
+
+        val missingSrc = File(app.cacheDir, "does_not_exist_large.mkv")
+        val item = MediaItem(
+            id = 909L,
+            uri = Uri.fromFile(missingSrc),
+            name = "missing_large.mkv",
+            path = missingSrc.absolutePath,
+            mimeType = "video/x-matroska",
+            dateAdded = 1700000000L,
+            dateModified = 1700000000L,
+            dateTaken = 1700000000000L,
+            size = 50_000_000L,
+            width = 1920,
+            height = 816
+        )
+
+        val outcome = repo.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = true)
+        assertTrue("Missing/unreadable source must fail cleanly", outcome is DeleteRequestOutcome.Failed)
+        assertTrue("No partial or .tmp files may remain in trashDir", trashDir.listFiles().isNullOrEmpty())
+        assertTrue(trashDao.getAllTrashed().first().isEmpty())
     }
 
     private fun emptyFavoriteDao() = object : FavoriteDao {

@@ -30,7 +30,7 @@ data class MediaMetadataInfo(
     val mediaTitle: String? = null,
     val audioCodec: String? = null,
     val audioChannels: String? = null,
-    val audioSampleRate: String? = null,
+    val audioSampleRate: String? = null
 )
 
 enum class DuplicateMatchKind {
@@ -46,10 +46,7 @@ data class DuplicateGroup(
     val matchKind: DuplicateMatchKind = DuplicateMatchKind.EXACT_SHA256
 )
 
-data class BlurryImageResult(
-    val item: MediaItem,
-    val sharpnessVariance: Double
-)
+data class BlurryImageResult(val item: MediaItem, val sharpnessVariance: Double)
 
 data class StorageStats(
     val totalDeviceBytes: Long,
@@ -59,7 +56,7 @@ data class StorageStats(
     val photosCount: Int,
     val videosBytes: Long,
     val videosCount: Int,
-    val appCacheBytes: Long,
+    val appCacheBytes: Long
 )
 
 data class MediaStatisticsSummary(
@@ -70,15 +67,10 @@ data class MediaStatisticsSummary(
     val favoriteCount: Int,
     val hiddenCount: Int,
     val albumCount: Int,
-    val largestItem: MediaItem?,
+    val largestItem: MediaItem?
 )
 
-data class FileHashInfo(
-    val md5: String,
-    val sha1: String,
-    val sha256: String,
-    val sha512: String,
-) {
+data class FileHashInfo(val md5: String, val sha1: String, val sha256: String, val sha512: String) {
     fun verifyMatch(expectedHash: String): String? {
         val normalized = expectedHash.trim().lowercase()
         if (normalized.isEmpty()) return null

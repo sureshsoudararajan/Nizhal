@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -28,6 +29,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +88,7 @@ fun MediaThumbnail(
         if (inSelectionMode) R.string.cd_toggle_selection else R.string.cd_open_media
     )
     val selectActionLabel = stringResource(R.string.cd_select_item)
+    var thumbnailFailed by remember(uri) { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -107,23 +112,41 @@ fun MediaThumbnail(
                 .data(uri)
                 .size(decodeSizePx)
                 .apply {
-                    if (isVideo) decoderFactory { result, options, _ ->
-                        VideoFrameDecoder(result.source, options)
+                    if (isVideo) {
+                        decoderFactory { result, options, _ ->
+                            VideoFrameDecoder(result.source, options)
+                        }
                     }
                 }
                 .crossfade(!extended.reduceAnimations)
                 .build(),
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
+            onError = { thumbnailFailed = true },
+            onSuccess = { thumbnailFailed = false },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .clip(RoundedCornerShape(cornerRadius))
                 .then(
-                    if (isSelected) Modifier.border(2.dp, borderColor, RoundedCornerShape(cornerRadius))
-                    else Modifier
+                    if (isSelected) {
+                        Modifier.border(2.dp, borderColor, RoundedCornerShape(cornerRadius))
+                    } else {
+                        Modifier
+                    }
                 )
         )
+
+        if (thumbnailFailed && isVideo) {
+            Icon(
+                imageVector = Icons.Filled.Movie,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(32.dp)
+            )
+        }
 
         if (isVideo && showOverlayInfo) {
             Surface(
@@ -205,8 +228,11 @@ fun MediaThumbnail(
                     .size(24.dp)
                     .clip(CircleShape)
                     .background(
-                        if (isSelected) MaterialTheme.colorScheme.surface
-                        else Color.Black.copy(alpha = 0.35f)
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            Color.Black.copy(alpha = 0.35f)
+                        }
                     ),
                 contentAlignment = Alignment.Center
             ) {

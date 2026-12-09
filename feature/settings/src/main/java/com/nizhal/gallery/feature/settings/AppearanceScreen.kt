@@ -65,7 +65,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -83,10 +82,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 @Composable
-fun AppearanceScreen(
-    onBack: () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
-) {
+fun AppearanceScreen(onBack: () -> Unit, viewModel: SettingsViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prefs = uiState.preferences
     val extended = LocalNizhalColors.current
@@ -248,8 +244,11 @@ fun AppearanceScreen(
                                     val label = presetLabels[preset] ?: preset.key
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surfaceContainer,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(12.dp))
@@ -376,7 +375,10 @@ fun AppearanceScreen(
                             valueRange = 0f..360f
                         )
 
-                        Text("${stringResource(R.string.saturation_slider)}: ${(stagedSaturation * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            "${stringResource(R.string.saturation_slider)}: ${(stagedSaturation * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall
+                        )
                         Slider(
                             value = stagedSaturation,
                             onValueChange = {
@@ -387,7 +389,10 @@ fun AppearanceScreen(
                             valueRange = 0f..1f
                         )
 
-                        Text("${stringResource(R.string.brightness_slider)}: ${(stagedValue * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            "${stringResource(R.string.brightness_slider)}: ${(stagedValue * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall
+                        )
                         Slider(
                             value = stagedValue,
                             onValueChange = {
@@ -569,8 +574,11 @@ fun AppearanceScreen(
                             // Dialog preview card
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = if (previewColors.isAmoled) previewColors.cardSurface
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = if (previewColors.isAmoled) {
+                                    previewColors.cardSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -594,8 +602,11 @@ fun AppearanceScreen(
 
                             // Navigation bar preview
                             NavigationBar(
-                                containerColor = if (previewColors.isAmoled) Color.Black
-                                else MaterialTheme.colorScheme.surface
+                                containerColor = if (previewColors.isAmoled) {
+                                    Color.Black
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                }
                             ) {
                                 NavigationBarItem(
                                     selected = true,

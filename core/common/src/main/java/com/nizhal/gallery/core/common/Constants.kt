@@ -67,16 +67,86 @@ object Constants {
         "image/bmp",
         "image/heif",
         "image/heic",
+        "image/avif",
+        "image/x-adobe-dng",
         "image/svg+xml"
     )
 
     val SUPPORTED_VIDEO_MIME_TYPES = setOf(
         "video/mp4",
+        "video/m4v",
         "video/3gpp",
+        "video/3gpp2",
         "video/avi",
+        "video/msvideo",
+        "video/x-msvideo",
         "video/mkv",
-        "video/webm",
         "video/x-matroska",
-        "video/quicktime"
+        "video/webm",
+        "video/quicktime",
+        "video/mp2t",
+        "video/x-flv",
+        "video/x-ms-wmv",
+        "video/x-ms-asf",
+        "video/mpeg",
+        "video/ogg"
+    )
+
+    val VIDEO_CONTAINER_MIME_ALIASES = setOf(
+        "application/x-matroska",
+        "application/matroska",
+        "application/mp4",
+        "application/ogg"
+    )
+
+    val SUPPORTED_VIDEO_EXTENSIONS = setOf(
+        "mkv",
+        "mk3d",
+        "mp4",
+        "m4v",
+        "webm",
+        "avi",
+        "mov",
+        "3gp",
+        "3gpp",
+        "3g2",
+        "ts",
+        "m2ts",
+        "mts",
+        "flv",
+        "wmv",
+        "asf",
+        "mpg",
+        "mpeg",
+        "vob",
+        "ogv",
+        "divx"
+    )
+
+    val NON_VIDEO_EXTENSIONS = setOf(
+        "mka",
+        "mp3",
+        "aac",
+        "flac",
+        "wav",
+        "ogg",
+        "oga",
+        "opus",
+        "m4a",
+        "wma"
+    )
+
+    val SUPPORTED_IMAGE_EXTENSIONS = setOf(
+        "jpg",
+        "jpeg",
+        "png",
+        "gif",
+        "webp",
+        "bmp",
+        "heif",
+        "heic",
+        "avif",
+        "dng",
+        "svg"
     )
 }

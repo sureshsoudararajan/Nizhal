@@ -58,7 +58,7 @@ fun MainScreen(
     onNavigateToAbout: () -> Unit,
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToVault: () -> Unit,
-    onToggleBottomBar: (Boolean) -> Unit = {},
+    onToggleBottomBar: (Boolean) -> Unit = {}
 ) {
     val navItems = remember(
         userPreferences.bottomNavOrder,
@@ -88,11 +88,11 @@ fun MainScreen(
                 NizhalBottomNavigation(
                     items = navItems,
                     currentRoute = effectiveTab,
-                    onItemSelected = { item -> currentTab = item.route },
+                    onItemSelected = { item -> currentTab = item.route }
                 )
             }
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Row(
             modifier = Modifier
@@ -117,7 +117,7 @@ fun MainScreen(
                             fadeIn(tween(140)) togetherWith fadeOut(tween(110))
                         }
                     },
-                    label = "TabContent",
+                    label = "TabContent"
                 ) { route ->
                     when (route) {
                         Screen.Photos.route -> HomeScreen(

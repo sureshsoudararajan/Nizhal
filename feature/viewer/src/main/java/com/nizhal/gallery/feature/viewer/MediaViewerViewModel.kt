@@ -7,7 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
-import android.os.Build
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.IoDispatcher
@@ -23,6 +23,8 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -35,10 +37,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
 
 enum class WallpaperTarget { HOME, LOCK, BOTH }
+
+sealed interface OcrDialogState {
+    data object Hidden : OcrDialogState
+    data object Processing : OcrDialogState
+    data class Success(val text: String) : OcrDialogState
+    data class Failure(val message: UiText) : OcrDialogState
+}
 
 data class MediaViewerUiState(
     val isLoading: Boolean = true,
@@ -46,7 +53,9 @@ data class MediaViewerUiState(
     val initialIndex: Int = 0,
     val currentRotationDegrees: Int = 0,
     val isSlideshowPlaying: Boolean = false,
-    val preferences: UserPreferences = UserPreferences()
+    val preferences: UserPreferences = UserPreferences(),
+    val ocrLanguageMode: OcrLanguageMode = OcrLanguageMode.AUTO,
+    val ocrState: OcrDialogState = OcrDialogState.Hidden
 )
 
 sealed interface ViewerEvent {
@@ -63,25 +72,40 @@ class MediaViewerViewModel @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val mediaRepository: MediaRepository,
     private val preferencesRepository: UserPreferencesRepository,
-    private val vaultManager: VaultManager
+    private val vaultManager: VaultManager,
+    private val ocrManager: OfflineOcrManager
 ) : ViewModel() {
 
     private val targetMediaId = MutableStateFlow(-1L)
     private val currentRotation = MutableStateFlow(0)
     private val isSlideshowPlaying = MutableStateFlow(false)
+    private val ocrLanguageMode = MutableStateFlow(OcrLanguageMode.AUTO)
+    private val ocrState = MutableStateFlow<OcrDialogState>(OcrDialogState.Hidden)
+    private var ocrJob: Job? = null
     private val playbackPositions = ConcurrentHashMap<Long, Long>()
     private var slideshowJob: Job? = null
 
     private val _events = MutableSharedFlow<ViewerEvent>()
     val events = _events.asSharedFlow()
 
+    private val viewerControlsState = combine(
+        targetMediaId,
+        currentRotation,
+        isSlideshowPlaying,
+        ocrLanguageMode,
+        ocrState
+    ) { initialId, rotation, slideshow, langMode, ocr ->
+        Pair(Triple(initialId, rotation, slideshow), langMode to ocr)
+    }
+
     val uiState: StateFlow<MediaViewerUiState> = combine(
         mediaRepository.getMedia(filter = MediaFilter.ALL, includeHidden = true),
         preferencesRepository.userPreferences,
-        targetMediaId,
-        currentRotation,
-        isSlideshowPlaying
-    ) { items, prefs, initialId, rotation, slideshow ->
+        viewerControlsState
+    ) { items, prefs, controls ->
+        val (triple, ocrPair) = controls
+        val (initialId, rotation, slideshow) = triple
+        val (langMode, ocr) = ocrPair
         val idx = items.indexOfFirst { it.id == initialId }.coerceAtLeast(0)
         MediaViewerUiState(
             isLoading = false,
@@ -89,7 +113,9 @@ class MediaViewerViewModel @Inject constructor(
             initialIndex = idx,
             currentRotationDegrees = rotation,
             isSlideshowPlaying = slideshow,
-            preferences = prefs
+            preferences = prefs,
+            ocrLanguageMode = langMode,
+            ocrState = ocr
         )
     }.stateIn(
         scope = viewModelScope,
@@ -133,6 +159,44 @@ class MediaViewerViewModel @Inject constructor(
         }
     }
 
+    fun extractTextFromImage(item: MediaItem, languageMode: OcrLanguageMode = ocrLanguageMode.value) {
+        if (!item.isImage) return
+        ocrLanguageMode.value = languageMode
+        ocrJob?.cancel()
+        ocrState.value = OcrDialogState.Processing
+        ocrJob = viewModelScope.launch {
+            var decoded: Bitmap? = null
+            val ocrResult = try {
+                decoded = withContext(ioDispatcher) {
+                    decodeBitmapForOcr(item.uri, currentRotation.value)
+                } ?: error("Unable to decode image for OCR")
+                ocrManager.extractText(decoded, languageMode).getOrThrow()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val detail = t.message?.takeIf { it.isNotBlank() }
+                ocrState.value = OcrDialogState.Failure(
+                    if (detail != null) {
+                        UiText.DynamicString(detail)
+                    } else {
+                        UiText.StringResource(UiR.string.ocr_failed)
+                    }
+                )
+                return@launch
+            } finally {
+                decoded?.let { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+            ocrState.value = OcrDialogState.Success(ocrResult)
+        }
+    }
+
+    fun dismissOcrDialog() {
+        ocrJob?.cancel()
+        ocrState.value = OcrDialogState.Hidden
+    }
+
     fun setWallpaper(item: MediaItem, target: WallpaperTarget) {
         viewModelScope.launch {
             val result = withContext(ioDispatcher) {
@@ -157,8 +221,11 @@ class MediaViewerViewModel @Inject constructor(
                 val detail = err.message
                 _events.emit(
                     ViewerEvent.ShowMessage(
-                        if (detail != null) UiText.DynamicString(detail)
-                        else UiText.StringResource(UiR.string.wallpaper_failed)
+                        if (detail != null) {
+                            UiText.DynamicString(detail)
+                        } else {
+                            UiText.StringResource(UiR.string.wallpaper_failed)
+                        }
                     )
                 )
             }
@@ -174,7 +241,8 @@ class MediaViewerViewModel @Inject constructor(
                 displayName = item.name,
                 mimeType = item.mimeType,
                 sizeBytes = item.size,
-                isVideo = item.isVideo
+                isVideo = item.isVideo,
+                originalTimestampMs = item.effectiveTimestampMillis
             )
             result.onSuccess {
                 when (val outcome = mediaRepository.backupToLocalTrashAndCreateDeleteIntent(listOf(item), moveToTrash = false)) {
@@ -202,8 +270,11 @@ class MediaViewerViewModel @Inject constructor(
                 val detail = err.message
                 _events.emit(
                     ViewerEvent.ShowMessage(
-                        if (detail != null) UiText.DynamicString(detail)
-                        else UiText.StringResource(UiR.string.vault_encrypt_failed)
+                        if (detail != null) {
+                            UiText.DynamicString(detail)
+                        } else {
+                            UiText.StringResource(UiR.string.vault_encrypt_failed)
+                        }
                     )
                 )
             }
@@ -317,7 +388,25 @@ class MediaViewerViewModel @Inject constructor(
 
     fun getPlaybackPosition(mediaId: Long): Long = playbackPositions[mediaId] ?: 0L
 
-    private fun decodeBitmapWithRotation(uri: Uri, rotationDegrees: Int): Bitmap? {
+    private fun decodeBitmapForOcr(uri: Uri, userRotationDegrees: Int): Bitmap? {
+        val exifRotation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                when (ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                    else -> 0
+                }
+            } ?: 0
+        }.getOrDefault(0)
+        return decodeBitmapWithRotation(
+            uri = uri,
+            rotationDegrees = (exifRotation + userRotationDegrees) % 360,
+            preferredConfig = Bitmap.Config.ARGB_8888
+        )
+    }
+
+    private fun decodeBitmapWithRotation(uri: Uri, rotationDegrees: Int, preferredConfig: Bitmap.Config? = null): Bitmap? {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
@@ -325,19 +414,32 @@ class MediaViewerViewModel @Inject constructor(
         while ((opts.outWidth / sample) > 2560 || (opts.outHeight / sample) > 2560) {
             sample *= 2
         }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            if (preferredConfig != null) {
+                inPreferredConfig = preferredConfig
+            }
+        }
         val raw = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, decodeOpts)
         } ?: return null
-        if (rotationDegrees % 360 == 0) return raw
+        val prepared = if (preferredConfig != null && raw.config != preferredConfig) {
+            val copy = raw.copy(preferredConfig, false)
+            raw.recycle()
+            copy ?: return null
+        } else {
+            raw
+        }
+        if (rotationDegrees % 360 == 0) return prepared
         val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-        if (rotated !== raw) raw.recycle()
+        val rotated = Bitmap.createBitmap(prepared, 0, 0, prepared.width, prepared.height, matrix, true)
+        if (rotated !== prepared) prepared.recycle()
         return rotated
     }
 
     override fun onCleared() {
         slideshowJob?.cancel()
+        ocrJob?.cancel()
         super.onCleared()
     }
 }

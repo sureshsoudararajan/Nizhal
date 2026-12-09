@@ -12,6 +12,10 @@ import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import java.io.File
+import java.io.RandomAccessFile
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -23,10 +27,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
-import java.io.RandomAccessFile
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class VaultRestoreSafetyTest {
@@ -51,10 +51,17 @@ class VaultRestoreSafetyTest {
         }
     }
 
-    private class FakeMediaStoreProvider(
-        private val storageRoot: File
-    ) : ContentProvider() {
-        data class Entry(val uri: Uri, val file: File, val displayName: String, val relativePath: String, var isPending: Int)
+    private class FakeMediaStoreProvider(private val storageRoot: File) : ContentProvider() {
+        data class Entry(
+            val uri: Uri,
+            val file: File,
+            val displayName: String,
+            val relativePath: String,
+            var isPending: Int,
+            var dateTaken: Long = 0L,
+            var dateModified: Long = 0L,
+            var dateAdded: Long = 0L
+        )
 
         val entries = linkedMapOf<Uri, Entry>()
         var nextId = 1L
@@ -69,16 +76,28 @@ class VaultRestoreSafetyTest {
             val id = nextId++
             val itemUri = Uri.withAppendedPath(uri, id.toString())
             val name = values?.getAsString(MediaStore.MediaColumns.DISPLAY_NAME) ?: "item_$id"
-            val rel = values?.getAsString(MediaStore.MediaColumns.RELATIVE_PATH) ?: "Pictures/NizhalRestored"
+            val rel = values?.getAsString(MediaStore.MediaColumns.RELATIVE_PATH) ?: "Pictures"
             val pending = values?.getAsInteger(MediaStore.MediaColumns.IS_PENDING) ?: 0
             val outFile = File(storageRoot, "${id}_$name").apply { parentFile?.mkdirs() }
-            entries[itemUri] = Entry(itemUri, outFile, name, rel, pending)
+            entries[itemUri] = Entry(
+                uri = itemUri,
+                file = outFile,
+                displayName = name,
+                relativePath = rel,
+                isPending = pending,
+                dateTaken = values?.getAsLong(MediaStore.MediaColumns.DATE_TAKEN) ?: 0L,
+                dateModified = values?.getAsLong(MediaStore.MediaColumns.DATE_MODIFIED) ?: 0L,
+                dateAdded = values?.getAsLong(MediaStore.MediaColumns.DATE_ADDED) ?: 0L
+            )
             return itemUri
         }
 
         override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
             val e = entries[uri] ?: return 0
             values?.getAsInteger(MediaStore.MediaColumns.IS_PENDING)?.let { e.isPending = it }
+            values?.getAsLong(MediaStore.MediaColumns.DATE_TAKEN)?.let { e.dateTaken = it }
+            values?.getAsLong(MediaStore.MediaColumns.DATE_MODIFIED)?.let { e.dateModified = it }
+            values?.getAsLong(MediaStore.MediaColumns.DATE_ADDED)?.let { e.dateAdded = it }
             return 1
         }
 
@@ -206,8 +225,27 @@ class VaultRestoreSafetyTest {
 
         val dao = MemoryVaultDao()
         val vault = VaultManager(app, dao, testKey())
-        val item1 = vault.encryptAndStore(Uri.fromFile(src1), 10L, src1.absolutePath, "holiday.jpg", "image/jpeg", plain1.size.toLong(), false).getOrThrow()
-        val item2 = vault.encryptAndStore(Uri.fromFile(src2), 11L, src2.absolutePath, "holiday.jpg", "image/jpeg", plain2.size.toLong(), false).getOrThrow()
+        val originalTimestampMs = 1_700_123_456_000L
+        val item1 = vault.encryptAndStore(
+            sourceUri = Uri.fromFile(src1),
+            originalMediaId = 10L,
+            originalPath = "/storage/emulated/0/DCIM/Camera/holiday.jpg",
+            displayName = "holiday.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = plain1.size.toLong(),
+            isVideo = false,
+            originalTimestampMs = originalTimestampMs
+        ).getOrThrow()
+        val item2 = vault.encryptAndStore(
+            sourceUri = Uri.fromFile(src2),
+            originalMediaId = 11L,
+            originalPath = "/storage/emulated/0/DCIM/Camera/holiday.jpg",
+            displayName = "holiday.jpg",
+            mimeType = "image/jpeg",
+            sizeBytes = plain2.size.toLong(),
+            isVideo = false,
+            originalTimestampMs = originalTimestampMs
+        ).getOrThrow()
 
         // First attempt triggers verification readback mismatch -> outUri must be deleted and item1 kept
         provider.corruptNextReadBack = true
@@ -217,16 +255,22 @@ class VaultRestoreSafetyTest {
         assertTrue("Pending/bad MediaStore entry must be deleted", provider.entries.isEmpty())
         assertTrue("Vault item1 must still exist after failed verification", dao.getById(item1.id) != null)
 
-        // Retry item1 succeeds cleanly and publishes holiday.jpg
+        // Retry item1 succeeds cleanly in its original directory ("DCIM/Camera") with preserved timestamps
         val uri1 = vault.exportBackToGallery(item1).getOrThrow()
-        assertEquals("holiday.jpg", provider.entries[uri1]?.displayName)
-        assertEquals(0, provider.entries[uri1]?.isPending)
-        assertArrayEquals(plain1, provider.entries[uri1]?.file?.readBytes())
+        val restoredEntry1 = provider.entries[uri1]!!
+        assertEquals("holiday.jpg", restoredEntry1.displayName)
+        assertEquals("DCIM/Camera", restoredEntry1.relativePath)
+        assertEquals(originalTimestampMs, restoredEntry1.dateTaken)
+        assertEquals(originalTimestampMs / 1000L, restoredEntry1.dateModified)
+        assertEquals(originalTimestampMs / 1000L, restoredEntry1.dateAdded)
+        assertEquals(0, restoredEntry1.isPending)
+        assertArrayEquals(plain1, restoredEntry1.file.readBytes())
         assertFalse("Vault item1 deleted after verified restore", File(app.filesDir, "nizhal_vault/${item1.encryptedFileName}").exists())
 
-        // Restoring item2 with colliding displayName resolves to "holiday (1).jpg"
+        // Restoring item2 with colliding displayName in DCIM/Camera resolves to "holiday (1).jpg"
         val uri2 = vault.exportBackToGallery(item2).getOrThrow()
         assertEquals("holiday (1).jpg", provider.entries[uri2]?.displayName)
+        assertEquals("DCIM/Camera", provider.entries[uri2]?.relativePath)
         assertArrayEquals(plain2, provider.entries[uri2]?.file?.readBytes())
         assertTrue(dao.getAllVaultMedia().first().isEmpty())
 

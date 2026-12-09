@@ -14,9 +14,7 @@ import java.io.IOException
  * [VaultRandomAccessReader] without writing plaintext video files to disk.
  */
 @OptIn(UnstableApi::class)
-internal class VaultStreamDataSource(
-    private val opener: () -> VaultRandomAccessReader?
-) : BaseDataSource(/* isNetwork = */ false) {
+internal class VaultStreamDataSource(private val opener: () -> VaultRandomAccessReader?) : BaseDataSource(false) {
     private var reader: VaultRandomAccessReader? = null
     private var openedUri: Uri? = null
     private var readPos: Long = 0L

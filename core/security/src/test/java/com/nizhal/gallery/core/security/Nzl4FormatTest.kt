@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import java.io.ByteArrayOutputStream
+import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -15,11 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.ByteArrayOutputStream
-import java.io.File
-import javax.crypto.Cipher
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class Nzl4FormatTest {
@@ -46,24 +46,22 @@ class Nzl4FormatTest {
 
     private fun testKey(): SecretKey = SecretKeySpec(ByteArray(32) { (it * 5 + 19).toByte() }, "AES")
 
-    private fun cleanVaultDir(context: Context): File =
-        File(context.filesDir, "nizhal_vault").apply {
-            mkdirs()
-            listFiles()?.forEach { it.delete() }
-        }
+    private fun cleanVaultDir(context: Context): File = File(context.filesDir, "nizhal_vault").apply {
+        mkdirs()
+        listFiles()?.forEach { it.delete() }
+    }
 
-    private fun buildEntity(name: String, plainSize: Long, isVideo: Boolean = true, id: Long = 100L): VaultMediaEntity =
-        VaultMediaEntity(
-            id = id,
-            originalMediaId = id,
-            originalPath = "/sdcard/Movies/$name",
-            encryptedFileName = name,
-            displayName = name,
-            mimeType = if (isVideo) "video/mp4" else "image/jpeg",
-            sizeBytes = plainSize,
-            isVideo = isVideo,
-            dateAdded = 1700000000L
-        )
+    private fun buildEntity(name: String, plainSize: Long, isVideo: Boolean = true, id: Long = 100L): VaultMediaEntity = VaultMediaEntity(
+        id = id,
+        originalMediaId = id,
+        originalPath = "/sdcard/Movies/$name",
+        encryptedFileName = name,
+        displayName = name,
+        mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+        sizeBytes = plainSize,
+        isVideo = isVideo,
+        dateAdded = 1700000000L
+    )
 
     @Test
     fun `nzl4 multi-chunk round trip seek to every chunk boundary and 0-byte archive succeed`(): Unit = runBlocking {
@@ -197,8 +195,14 @@ class Nzl4FormatTest {
             mutated[idx] = (mutated[idx].toInt() xor 0x01).toByte()
             tamperFile.writeBytes(mutated)
             VaultManager.wipePreviewCaches(context)
-            assertTrue("Header flip at byte $idx must be rejected by decryptToPreviewFile", vault.decryptToPreviewFile(tamperEntity).isFailure)
-            assertTrue("Header flip at byte $idx must be rejected by openRandomAccessReader", vault.openRandomAccessReader(tamperEntity).isFailure)
+            assertTrue(
+                "Header flip at byte $idx must be rejected by decryptToPreviewFile",
+                vault.decryptToPreviewFile(tamperEntity).isFailure
+            )
+            assertTrue(
+                "Header flip at byte $idx must be rejected by openRandomAccessReader",
+                vault.openRandomAccessReader(tamperEntity).isFailure
+            )
         }
 
         // Chunk-boundary truncation attacks:
@@ -206,8 +210,14 @@ class Nzl4FormatTest {
         val truncBoundaryOffset = headerSize + (chunkSize + 16) * 2
         tamperFile.writeBytes(originalBytes.copyOf(truncBoundaryOffset))
         VaultManager.wipePreviewCaches(context)
-        assertTrue("Truncation at chunk boundary must be rejected by decryptToPreviewFile", vault.decryptToPreviewFile(tamperEntity).isFailure)
-        assertTrue("Truncation at chunk boundary must be rejected by openRandomAccessReader", vault.openRandomAccessReader(tamperEntity).isFailure)
+        assertTrue(
+            "Truncation at chunk boundary must be rejected by decryptToPreviewFile",
+            vault.decryptToPreviewFile(tamperEntity).isFailure
+        )
+        assertTrue(
+            "Truncation at chunk boundary must be rejected by openRandomAccessReader",
+            vault.openRandomAccessReader(tamperEntity).isFailure
+        )
 
         // Attack B: Keep header + chunk 0 + stolen EOF footer attached directly after chunk 0 (mid-stream chunk removal!)
         val footerBytes = originalBytes.copyOfRange(originalBytes.size - 56, originalBytes.size)
@@ -217,7 +227,10 @@ class Nzl4FormatTest {
         tamperFile.writeBytes(baosShort.toByteArray())
         VaultManager.wipePreviewCaches(context)
         assertTrue("Mid-stream chunk removal with original footer must fail decrypt", vault.decryptToPreviewFile(tamperEntity).isFailure)
-        assertTrue("Mid-stream chunk removal with original footer must fail random access open", vault.openRandomAccessReader(tamperEntity).isFailure)
+        assertTrue(
+            "Mid-stream chunk removal with original footer must fail random access open",
+            vault.openRandomAccessReader(tamperEntity).isFailure
+        )
 
         // Attack C: Footer byte flip rejected
         for (offset in (originalBytes.size - 56) until originalBytes.size step 7) {

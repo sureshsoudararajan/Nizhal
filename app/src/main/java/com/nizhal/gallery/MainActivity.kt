@@ -52,6 +52,7 @@ import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.security.AppLockManager
+import com.nizhal.gallery.core.security.LockStoreStatus
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
@@ -64,13 +65,14 @@ import com.nizhal.gallery.core.ui.components.AppLockRecentsGuardEffect
 import com.nizhal.gallery.core.ui.components.SecureScreenEffect
 import com.nizhal.gallery.core.ui.theme.NizhalTheme
 import com.nizhal.gallery.feature.privacy.AppLockScreen
+import com.nizhal.gallery.feature.privacy.LockStoreRecoveryScreen
 import com.nizhal.gallery.feature.viewer.VideoPlayerView
 import com.nizhal.gallery.navigation.NizhalNavHost
 import com.nizhal.gallery.widget.GalleryWidgetProvider
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
@@ -151,7 +153,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             val isAppUnlocked by appLockManager.isAppUnlocked.collectAsState()
-            val appLockActive = prefs.appLockEnabled && appLockManager.hasPinConfigured()
+            val lockStoreStatus by appLockManager.lockStoreStatus.collectAsState()
+            val isLockStoreCorrupted = lockStoreStatus == LockStoreStatus.CORRUPTED_LOCKED
+            val appLockActive = isLockStoreCorrupted || (prefs.appLockEnabled && appLockManager.hasPinConfigured())
             var wasUnlocked by remember { mutableStateOf(isAppUnlocked) }
             LaunchedEffect(isAppUnlocked) {
                 if (wasUnlocked && !isAppUnlocked) {
@@ -177,139 +181,142 @@ class MainActivity : AppCompatActivity() {
                     lifecycleScope.launch { preferencesRepository.updateSubtitleBackground(style) }
                 }
             ) {
-            NizhalTheme(
-                themeMode = prefs.themeMode,
-                colorPreset = prefs.colorPreset,
-                customAccentColor = Color(prefs.customAccentColor),
-                customDarkSurface = prefs.customDarkSurface,
-                customAmoledSurface = prefs.customAmoledSurface,
-                useDynamicColor = prefs.dynamicColorEnabled,
-                reduceAnimations = prefs.reduceAnimations
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+                NizhalTheme(
+                    themeMode = prefs.themeMode,
+                    colorPreset = prefs.colorPreset,
+                    customAccentColor = Color(prefs.customAccentColor),
+                    customDarkSurface = prefs.customDarkSurface,
+                    customAmoledSurface = prefs.customAmoledSurface,
+                    useDynamicColor = prefs.dynamicColorEnabled,
+                    reduceAnimations = prefs.reduceAnimations
                 ) {
-                    val pendingExternalUri = externalViewUri
-                    val showAllFilesPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                        hasStoragePermission &&
-                        !hasAllFilesAccess &&
-                        !prefs.hasPromptedAllFilesAccess &&
-                        pendingExternalUri == null &&
-                        !(prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked)
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        val pendingExternalUri = externalViewUri
+                        val showAllFilesPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                            hasStoragePermission &&
+                            !hasAllFilesAccess &&
+                            !prefs.hasPromptedAllFilesAccess &&
+                            pendingExternalUri == null &&
+                            !isLockStoreCorrupted &&
+                            !(prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked)
 
-                    if (showAllFilesPrompt) {
-                        AlertDialog(
-                            onDismissRequest = {
-                                lifecycleScope.launch {
-                                    preferencesRepository.updateHasPromptedAllFilesAccess(true)
-                                }
-                            },
-                            title = { Text(stringResource(UiR.string.all_files_permission_title)) },
-                            text = { Text(stringResource(UiR.string.all_files_permission_message)) },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        lifecycleScope.launch {
-                                            preferencesRepository.updateHasPromptedAllFilesAccess(true)
-                                        }
-                                        requestAllFilesAccessSettings()
+                        if (showAllFilesPrompt) {
+                            AlertDialog(
+                                onDismissRequest = {
+                                    lifecycleScope.launch {
+                                        preferencesRepository.updateHasPromptedAllFilesAccess(true)
                                     }
-                                ) {
-                                    Text(stringResource(UiR.string.grant_access))
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = {
-                                        lifecycleScope.launch {
-                                            preferencesRepository.updateHasPromptedAllFilesAccess(true)
+                                },
+                                title = { Text(stringResource(UiR.string.all_files_permission_title)) },
+                                text = { Text(stringResource(UiR.string.all_files_permission_message)) },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            lifecycleScope.launch {
+                                                preferencesRepository.updateHasPromptedAllFilesAccess(true)
+                                            }
+                                            requestAllFilesAccessSettings()
                                         }
+                                    ) {
+                                        Text(stringResource(UiR.string.grant_access))
                                     }
-                                ) {
-                                    Text(stringResource(UiR.string.not_now))
+                                },
+                                dismissButton = {
+                                    TextButton(
+                                        onClick = {
+                                            lifecycleScope.launch {
+                                                preferencesRepository.updateHasPromptedAllFilesAccess(true)
+                                            }
+                                        }
+                                    ) {
+                                        Text(stringResource(UiR.string.not_now))
+                                    }
                                 }
-                            }
-                        )
-                    }
+                            )
+                        }
 
-                    if (prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked) {
-                        AppLockScreen(
-                            onUnlocked = {},
-                            lockTarget = LockTarget.APP
-                        )
-                    } else if (pendingExternalUri != null) {
-                        val isVideo = externalViewMime?.startsWith("video/") == true ||
-                            contentResolver.getType(pendingExternalUri)?.startsWith("video/") == true
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black)
-                        ) {
-                            if (isVideo) {
-                                var externalControlsVisible by remember { mutableStateOf(true) }
-                                VideoPlayerView(
-                                    uri = pendingExternalUri,
-                                    mediaId = -1L,
-                                    isActivePage = true,
-                                    startMuted = prefs.startVideoMuted,
-                                    resumePositionMs = 0L,
-                                    onSavePosition = {},
-                                    onOpenExternal = {},
-                                    controlsVisible = !isInPipMode && externalControlsVisible,
-                                    onToggleControls = {
-                                        if (!isInPipMode) {
-                                            externalControlsVisible = !externalControlsVisible
-                                        }
-                                    },
-                                    onRequestPip = { enterVideoPipMode() },
-                                    enableAutoPip = true,
-                                    bottomOverlayPadding = 16.dp,
-                                    onAutoHideControls = { externalControlsVisible = false }
-                                )
-                            } else {
-                                AsyncImage(
-                                    model = pendingExternalUri,
-                                    contentDescription = stringResource(UiR.string.cd_external_image_preview),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            if (!isInPipMode) {
-                                IconButton(
-                                    onClick = { externalViewUri = null },
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .statusBarsPadding()
-                                        .padding(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = stringResource(UiR.string.cd_back),
-                                        tint = Color.White
+                        if (isLockStoreCorrupted) {
+                            LockStoreRecoveryScreen()
+                        } else if (prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked) {
+                            AppLockScreen(
+                                onUnlocked = {},
+                                lockTarget = LockTarget.APP
+                            )
+                        } else if (pendingExternalUri != null) {
+                            val isVideo = externalViewMime?.startsWith("video/") == true ||
+                                contentResolver.getType(pendingExternalUri)?.startsWith("video/") == true
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black)
+                            ) {
+                                if (isVideo) {
+                                    var externalControlsVisible by remember { mutableStateOf(true) }
+                                    VideoPlayerView(
+                                        uri = pendingExternalUri,
+                                        mediaId = -1L,
+                                        isActivePage = true,
+                                        startMuted = prefs.startVideoMuted,
+                                        resumePositionMs = 0L,
+                                        onSavePosition = {},
+                                        onOpenExternal = {},
+                                        controlsVisible = !isInPipMode && externalControlsVisible,
+                                        onToggleControls = {
+                                            if (!isInPipMode) {
+                                                externalControlsVisible = !externalControlsVisible
+                                            }
+                                        },
+                                        onRequestPip = { enterVideoPipMode() },
+                                        enableAutoPip = true,
+                                        bottomOverlayPadding = 16.dp,
+                                        onAutoHideControls = { externalControlsVisible = false }
+                                    )
+                                } else {
+                                    AsyncImage(
+                                        model = pendingExternalUri,
+                                        contentDescription = stringResource(UiR.string.cd_external_image_preview),
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
                                     )
                                 }
-                            }
-                        }
-                    } else {
-                        val navController = rememberNavController()
-                        NizhalNavHost(
-                            navController = navController,
-                            hasStoragePermission = hasStoragePermission,
-                            isLimitedMediaAccess = isLimitedMediaAccess,
-                            onRequestPermission = ::requestMediaPermissions,
-                            userPreferences = prefs,
-                            pendingWidgetMediaId = pendingWidgetMediaId,
-                            onConsumeWidgetMediaId = { pendingWidgetMediaId = -1L },
-                            onToggleBottomBar = { show ->
-                                lifecycleScope.launch {
-                                    preferencesRepository.updateShowBottomBar(show)
+                                if (!isInPipMode) {
+                                    IconButton(
+                                        onClick = { externalViewUri = null },
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .statusBarsPadding()
+                                            .padding(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = stringResource(UiR.string.cd_back),
+                                            tint = Color.White
+                                        )
+                                    }
                                 }
                             }
-                        )
+                        } else {
+                            val navController = rememberNavController()
+                            NizhalNavHost(
+                                navController = navController,
+                                hasStoragePermission = hasStoragePermission,
+                                isLimitedMediaAccess = isLimitedMediaAccess,
+                                onRequestPermission = ::requestMediaPermissions,
+                                userPreferences = prefs,
+                                pendingWidgetMediaId = pendingWidgetMediaId,
+                                onConsumeWidgetMediaId = { pendingWidgetMediaId = -1L },
+                                onToggleBottomBar = { show ->
+                                    lifecycleScope.launch {
+                                        preferencesRepository.updateShowBottomBar(show)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
-            }
             }
         }
     }
@@ -335,10 +342,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration
-    ) {
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipMode = isInPictureInPictureMode
     }
@@ -354,9 +358,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun canAllowPipNow(): Boolean {
-        return !(latestPrefs.appLockEnabled &&
-            appLockManager.hasPinConfigured() &&
-            !appLockManager.isAppUnlocked.value)
+        if (appLockManager.lockStoreStatus.value == LockStoreStatus.CORRUPTED_LOCKED) {
+            return false
+        }
+        return !(
+            latestPrefs.appLockEnabled &&
+                appLockManager.hasPinConfigured() &&
+                !appLockManager.isAppUnlocked.value
+            )
     }
 
     private fun hasPipFeature(): Boolean {
@@ -439,7 +448,9 @@ class MainActivity : AppCompatActivity() {
                     this,
                     Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
                 ) == PackageManager.PERMISSION_GRANTED
-            } else false
+            } else {
+                false
+            }
 
             hasStoragePermission = fullImages || fullVideo || partial
             isLimitedMediaAccess = !(fullImages || fullVideo) && partial

@@ -70,10 +70,7 @@ import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import kotlinx.coroutines.launch
 
 @Composable
-fun DeviceInfoScreen(
-    onBack: () -> Unit,
-    viewModel: DeviceInfoViewModel = hiltViewModel()
-) {
+fun DeviceInfoScreen(onBack: () -> Unit, viewModel: DeviceInfoViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current

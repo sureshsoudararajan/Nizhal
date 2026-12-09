@@ -5,18 +5,13 @@ import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-internal class EncryptedVaultMediaDao(
-    private val delegate: VaultMediaDao
-) : VaultMediaDao {
+internal class EncryptedVaultMediaDao(private val delegate: VaultMediaDao) : VaultMediaDao {
 
-    override fun getAllVaultMedia(): Flow<List<VaultMediaEntity>> =
-        delegate.getAllVaultMedia().map { rows -> rows.map(::decryptEntity) }
+    override fun getAllVaultMedia(): Flow<List<VaultMediaEntity>> = delegate.getAllVaultMedia().map { rows -> rows.map(::decryptEntity) }
 
-    override suspend fun getById(id: Long): VaultMediaEntity? =
-        delegate.getById(id)?.let(::decryptEntity)
+    override suspend fun getById(id: Long): VaultMediaEntity? = delegate.getById(id)?.let(::decryptEntity)
 
-    override suspend fun insert(item: VaultMediaEntity): Long =
-        delegate.insert(encryptEntity(item))
+    override suspend fun insert(item: VaultMediaEntity): Long = delegate.insert(encryptEntity(item))
 
     override suspend fun deleteById(id: Long) = delegate.deleteById(id)
 

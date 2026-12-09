@@ -2,7 +2,7 @@
 
 **A completely offline, open-source, Material 3 photo & video gallery for Android — engineered for speed, complete on-device privacy, hardware-backed encryption, and zero network telemetry.**
 
-> **Version `1.1.1`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
+> **Version `1.2.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%20(Android%208.0)-3DDC84.svg?logo=android)](app/build.gradle.kts)
@@ -17,7 +17,7 @@
 
 - **Zero `android.permission.INTERNET`:** Nizhal does **not** declare or request the Internet permission in [AndroidManifest.xml](app/src/main/AndroidManifest.xml). The app itself is structurally incapable of uploading photos, telemetry, analytics, or crash dumps.
 - **Local Connectivity Readout Only (`ACCESS_NETWORK_STATE`) & External Links:** `ACCESS_NETWORK_STATE` is declared exclusively so the offline Device Inspector displays Wi-Fi/cellular transport state locally via `ConnectivityManager`. Tapping the optional **Sponsor** button in Settings or About simply launches an explicit user-triggered external browser `Intent`.
-- **Zero Cloud Sync & Zero AI:** No face clustering, no remote inference, no third-party SDKs, and no advertisements.
+- **Zero Cloud Sync & Zero Proprietary AI Blobs:** No remote inference, no Google ML Kit cloud/proprietary dependencies, and no advertisements. Optional photo OCR runs 100% offline using open-source `Tesseract4Android` with bundled English and Tamil traineddata.
 - **Backup Disabled (`android:allowBackup="false"`):** Local Room indexes, preferences, and encrypted vault archives are never backed up to external cloud storage.
 - **Hardware-Backed Private Vault:** Encrypted vault files use per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key_v2`, retaining legacy `nizhal_vault_aes256_gcm_key` read compatibility).
 
@@ -25,41 +25,43 @@
 
 ## Screenshots
 
-| Photos Timeline | Albums & Storage Overview | File Manager & Utilities | Material 3 Settings |
+| Photos Timeline | Albums & Storage Overview | File Manager & Drive Explorer | Material 3 Settings |
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/home-timeline.jpg" alt="Nizhal Photos Timeline" width="210"/> | <img src="docs/screenshots/albums.jpg" alt="Nizhal Albums View" width="210"/> | <img src="docs/screenshots/file-manager.png" alt="Nizhal File Manager" width="210"/> | <img src="docs/screenshots/settings.png" alt="Nizhal Appearance Settings" width="210"/> |
-| Sticky date groups, media filters, video durations, and multi-select batch Vault/Favorite/Delete/Trash actions | Auto-discovered MediaStore buckets + custom albums, item counts, storage totals, and hidden folder toggle | Internal & SAF (SD Card / USB OTG) storage usage, instant search, Trash, and on-device cleanup utilities | Material 3 themes, 18 curated presets + HSV color wheel, layout controls, Vault visibility, and localization |
+| Sticky date groups, media filters, video durations, MKV discovery, and multi-select batch Vault/Favorite/Delete/Trash actions | Auto-discovered MediaStore buckets + custom albums, item counts, storage totals, and hidden folder toggle | Internal & External Drive (`SAF`) explorer, instant search, SHA-256 checksums, and encrypted Recycle Bin | Expandable Material 3 settings, 18 curated presets + HSV color wheel, security controls, widgets, and localization |
 
 ---
 
 ## Core Features
 
 ### Media Browsing, Viewer & Playback
-- **Adaptive Paging 3 Timeline & Grid:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with day/month/year grouping, configurable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), sorting, and TalkBack-accessible multi-selection batch actions (move to Vault, favorite, pin, rename single item, share, move to Trash, delete permanently).
-- **Full-Screen Pager Viewer:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, in-viewer rename, and wallpaper setter (Home / Lock / Both).
-- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Right-side vertical swipe for sound and left-side vertical swipe for brightness with live bar HUDs, `-10s` / `+10s` seek buttons and double-tap seek, Portrait/Landscape orientation toggle, automatic clean Picture-in-Picture (PiP) on minimize, speed/audio/subtitle track switching, playback position memory, mute-on-start toggle, and direct `vault://stream/` encrypted streaming.
+- **Adaptive Paging 3 Timeline & MKV/Container Discovery:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with `MediaStore.Files` fallback for MKV, WebM, AVI, MOV, and misclassified video MIME types, day/month/year grouping, customizable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), and TalkBack-accessible multi-selection batch actions (move to Vault, favorite, pin, rename single item, share, move to Trash, delete permanently).
+- **Full-Screen Pager Viewer & Offline EN/TA OCR:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, in-viewer rename, wallpaper setter (Home / Lock / Both), and **Extract Text** offline OCR supporting **Auto (EN+TA)**, **English**, and **தமிழ் (Tamil)** via `Tesseract4Android`.
+- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Right-side vertical swipe for sound and left-side vertical swipe for brightness with live bar HUDs, `-10s` / `+10s` seek buttons and double-tap seek, Portrait/Landscape orientation toggle, automatic clean Picture-in-Picture (PiP) on minimize, responsive inset-aware bottom controls, speed/audio/subtitle track switching, accurate no-subtitle detection with external subtitle loading (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), playback position memory, mute-on-start toggle, and direct `vault://stream/` encrypted streaming.
 - **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, and `.nomedia` toggle support.
 
 ### Built-In Non-Destructive Media Editor
 - Crop, freeform/aspect ratio transforms, rotate (90°/180°/270°), flip (horizontal/vertical), brightness/contrast/saturation/warmth sliders, color presets, draw/annotate overlays, and clean export without overwriting originals unless requested.
 
-### File Manager & Cleanup Utilities
-- **4-Tab Manage Hub (`Storage` · `Files` · `Tools` · `Trash`):**
-  - **Storage Dashboard & Inspector:** Segmented internal usage breakdown (Photos, Videos, Cache & Trash, System & Other), **Media by Format** breakdown chips, **Top Heavy Folders** quick-open list, and per-volume `StatFs` storage bars.
-  - **External Drive (`SAF`) Explorer:** Persistent **Storage Access Framework** tree roots with nested subfolder breadcrumbs, `Up` navigation, folder creation, renaming, instant search, SHA-256 checksums, Gallery import, selected-item export, and root management for SD cards and USB OTG drives.
-  - **Files, Utilities & Encrypted Trash:** List / 3-column Grid views with quick type filters, duplicate hash finder, large video/file locator, offline **Laplacian blurry image detector**, screenshot manager with reclaimable storage totals, and an encrypted `NZLT` in-app Recycle Bin (`filesDir/nizhal_trash`, AES-256-GCM) with a `1 GiB` quota, instant secure delete, and automatic 30-day WorkManager purge.
+### File Manager & External Drive Explorer
+- **3-Tab Manage Hub (`Storage` · `Files` · `Trash`):**
+  - **Storage Dashboard & Inspector:** Segmented internal usage breakdown (Photos, Videos, Cache & Trash, System & Other), **Media by Format** breakdown chips, **Top Heavy Folders** quick-open list, and per-volume `StatFs` storage bars with direct **Browse** launching for mounted USB OTG / SD drives.
+  - **External Drive (`SAF`) Explorer:** Persistent **Storage Access Framework** roots with `DocumentsContract` nested subfolder breadcrumbs, `Up` navigation, read-only drive permission fallback, disconnect/error recovery UI, folder creation, renaming, instant search, tap-to-open external files, Share, SHA-256 checksums, Gallery import (with extension MIME inference), and selected-item export.
+  - **Files & Streaming Encrypted Trash (`NZLT` v2):** List / 3-column Grid views with quick type filters (`All`, `Photos`, `Videos`, `Large`, `Screenshots`), and fixed-memory 1 MiB chunked AES-256-GCM Recycle Bin encryption (`TrashCryptoEnvelope`, handling large videos cleanly without `OutOfMemoryError`) inside `filesDir/nizhal_trash` with a `1 GiB` quota, instant secure delete, and automatic 30-day WorkManager purge.
 
-### Private Vault & App Lock
-- **Hybrid AES-256-GCM Vault (`NZL2`, `NZL3` & `NZL4`):**
-  - **`NZL3` & `NZL4` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index/header AAD (`NZL4` also seals metadata inside the authenticated archive header) so ExoPlayer seeks and plays multi-GB movies directly via [VaultStreamDataSource.kt](feature/viewer/src/main/java/com/nizhal/gallery/feature/viewer/VaultStreamDataSource.kt) + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext video temp files on disk.
-  - **`NZL2` & Photo Envelope Format:** Buffered AES-256-GCM encryption for photos and smaller items. Grid thumbnails stay encrypted as `.thumb` sidecars inside `filesDir/nizhal_vault` and decode directly into memory (no plaintext thumbnail files written to disk; Coil `CachePolicy.DISABLED`); full-resolution photo previews decrypt on demand into private `cacheDir/vault_preview` during the active unlocked session and are wiped on every lock transition, `onStop`, timeout expiry, and cold start.
-- **Swipeable Vault Pager Viewer:** Swipe horizontally across decrypted Vault photos and directly-streamed videos with pinch-to-zoom, automatic off-page video pause, and strict **Restore** lock protection until decryption completes cleanly.
-- **Multi-Factor Local Recovery:** PBKDF2-HMAC-SHA256 (100,000 iterations, versioned `v2:iterations:salt:hash` with transparent migration of legacy `65,536` and older `600,000` records) hashed PIN (4 or 6 digits; existing 5/7/8-digit PINs keep working), optional biometric prompt (`BiometricPrompt`), 2 user-defined Security Questions, and a 12-character alphanumeric Recovery Code shown on a screenshot-protected (`FLAG_SECURE`) dialog with an optional warning-gated Storage Access Framework (`CreateDocument`) export.
-- **Stealth & Safety Controls:** Configurable bottom navigation bar **Show/Hide Vault** toggle, configurable auto-lock timeout, and a clear **App Storage Warning** reminding users that clearing Android App Storage permanently deletes private vault archives.
+### Private Vault, Key Hierarchy, Backup & Decoy PIN
+- **PIN-Bound Vault Master Key (`VMK`) & `NZL2`/`NZL3`/`NZL4` Archives (`VAULT_CRYPTO_ARCHITECTURE.md`):**
+  - Vault archives use per-file 256-bit Data Encryption Keys wrapped by a random 256-bit **Vault Master Key (`VMK`)** kept strictly in RAM while unlocked and wrapped independently per verifier (`PIN/Passphrase`, `Recovery Code`, `Security Questions`) with domain-separated AAD and `AndroidKeyStore` hardware protection.
+  - **`NZL3` & `NZL4` Chunked Streaming Format (Videos & Large Media):** Encrypts files in 1 MiB AES-256-GCM chunks with per-chunk derived nonces and chunk-index/header AAD so ExoPlayer seeks and plays multi-GB movies directly via [VaultStreamDataSource.kt](feature/viewer/src/main/java/com/nizhal/gallery/feature/viewer/VaultStreamDataSource.kt) + `VaultRandomAccessReader` with ~1 MiB RAM and **zero** plaintext video temp files on disk.
+  - **Original-Directory & Timestamp Restore:** Restoring vaulted media writes files back into their original relative folder (`DCIM/Camera`, `Pictures`, `Movies`, `Download`, etc.) with preserved capture/modification timestamps instead of forcing a separate `NizhalRestored` directory.
+- **Portable Encrypted Vault Backup & Restore (`NZLB` v1):**
+  - Export and restore passphrase-encrypted (`PBKDF2WithHmacSHA256` 120k iterations -> random Backup Master Key + 1 MiB chunked AES-256-GCM) vault backups via SAF that survive app uninstall and device changes without relying on `AndroidKeyStore`.
+- **Fail-Closed Auth, 6-Digit PIN Default, Passphrase, Biometrics & Decoy PIN:**
+  - New setups default to a **6-digit PIN** (`4–8` digits preserved) with an optional longer **Passphrase** mode (`>= 6` characters), monotonic reboot-aware lockout tracking, fail-closed `SecureLockStore` corruption recovery (`LockStoreRecoveryScreen`), `KeyPermanentlyInvalidatedException` detection with mandatory PIN-gated biometric re-enrollment, PIN verification before toggling security settings, and an isolated **Decoy PIN** (`docs/DECOY_PIN_DESIGN.md`) opening a separate empty vault.
 
 ### Personalization, Widgets, Localization & Inspector
-- **Theming Engine:** `SYSTEM`, `LIGHT`, `DARK`, true-black `AMOLED`, and `CUSTOM` theme modes, **18 presets** (17 curated palettes + Android 12+ Material You Dynamic Color), custom HSV accent color wheel, live font scaling, and Reduced Animations accessibility toggle.
-- **Offline Home Screen Gallery Widget:** Resizable Material widget (`GalleryWidgetProvider`) displaying **Recent Photos**, **Favorites**, or **Random Memories** with configurable auto-refresh schedule (`Manual`, `1h`, `6h`, `Daily`), photo captions, instant next-photo button, tap-to-open viewer, one-tap **Add Widget to Home Screen** from Settings, and automatic **App Lock privacy shielding**.
+- **Theming Engine & Collapsible Settings:** `SYSTEM`, `LIGHT`, `DARK`, true-black `AMOLED`, and `CUSTOM` theme modes, **18 presets** (17 curated palettes + Android 12+ Material You Dynamic Color), custom HSV accent color wheel, live font scaling, Reduced Animations accessibility toggle, and persistent expandable/collapsible Settings sections (minimized by default).
+- **Shaped Offline Home Screen Gallery Widget:** Resizable Material widget (`GalleryWidgetProvider`, `WidgetShapeRenderer`) with **Square**, **Circle**, **Rounded Square**, and **Pill** shapes, custom preview layout in launcher widget pickers, configurable sources (**Recent Photos**, **Favorites**, **Random Memories**), auto-refresh schedule (`Manual`, `1h`, `6h`, `Daily`), captions, and **App Lock privacy shielding**.
 - **Bilingual UI (English & Tamil / தமிழ்):** Complete English and Tamil translations (`values/strings_v2.xml`, `values-ta/strings_v2.xml`) switchable in-app.
 - **Device & Storage Inspector:** Offline SoC, ABI, display DPI/refresh rate, memory, and sensor hardware diagnostics screen.
 
@@ -131,7 +133,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Tag["Git Push Tag v1.1.1"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Tag["Git Push Tag v1.2.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
     Secrets --> Tests["./gradlew testDebugUnitTest"]
     Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
     Release --> Debug["./gradlew :app:assembleDebug"]
@@ -143,20 +145,20 @@ flowchart LR
 
 ## APK Variants & Installation
 
-Download pre-built binaries from the **[GitHub Releases (`v1.1.1`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.1.1)** page.
+Download pre-built binaries from the **[GitHub Releases (`v1.2.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.2.0)** page.
 
-### Release Asset Matrix (`v1.1.1`)
+### Release Asset Matrix (`v1.2.0`)
 
 | File Name | ABI / Variant | Recommended For | Signing Status |
 | :--- | :--- | :--- | :--- |
-| `nizhal-v1.1.1-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.1-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.1-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.1-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.1-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
-| `nizhal-v1.1.1-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
-| `nizhal-v1.1.1-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
-| `nizhal-v1.1.1-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
+| `nizhal-v1.2.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.2.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.2.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.2.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.2.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.2.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `nizhal-v1.2.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
+| `nizhal-v1.2.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
 | `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every release artifact | Checksum Manifest |
 
 ### Verify & Install via ADB
@@ -166,10 +168,10 @@ Download pre-built binaries from the **[GitHub Releases (`v1.1.1`)](https://gith
 sha256sum -c SHA256SUMS.txt
 
 # Install the arm64-v8a release APK onto a connected device
-adb install -r nizhal-v1.1.1-arm64-v8a.apk
+adb install -r nizhal-v1.2.0-arm64-v8a.apk
 
 # Or install the standalone debug APK side-by-side
-adb install -r nizhal-v1.1.1-debug.apk
+adb install -r nizhal-v1.2.0-debug.apk
 ```
 
 > [!CAUTION]
@@ -188,21 +190,21 @@ Nizhal/
 │   ├── common/            # Shared formatters, ProjectMetadata, enum options
 │   ├── database/          # Room database, DAOs, Entities (VaultMedia, CustomAlbum, Trash, Favorites)
 │   ├── datastore/         # Typed UserPreferences DataStore & bottom navigation customization
-│   ├── media/             # Paging 3 MediaStore queries, SAF external tree helper, duplicate/blur/screenshot/large scanners
-│   ├── security/          # VaultManager (NZL2/NZL3/NZL4 AES-GCM), AppLockManager (PBKDF2), BiometricHelper
-│   └── ui/                # Material 3 themes, 18 ColorPresets, custom wheel, shared UI, EN & TA strings
+│   ├── media/             # Paging 3 MediaStore & Files queries, SAF external tree helper, streaming Trash
+│   ├── security/          # VaultManager (NZL2-NZL4), VaultBackupManager (NZLB v1), AppLockManager, SecureLockStore, BiometricHelper
+│   └── ui/                # Material 3 themes, 18 ColorPresets, custom wheel, expandable settings, EN & TA strings
 ├── feature/
 │   ├── about/             # Version info, open-source licenses, developer support card, GitHub links
 │   ├── albums/            # Auto-detected folders & custom albums management
 │   ├── deviceinfo/        # Offline SoC, display, RAM, ABI, and sensor hardware diagnostics
 │   ├── editor/            # On-device image crop, transform, color adjustments & annotation editor
 │   ├── home/              # Paged timeline feed, filters, date/layout controls, batch multi-select actions
-│   ├── manager/           # Storage breakdown, SAF browser, Trash & media cleanup utilities
+│   ├── manager/           # Storage breakdown, External Drive (SAF) explorer, Files browser & Trash
 │   ├── metadata/          # Full EXIF & media metadata viewer
-│   ├── privacy/           # Private Vault UI, swipeable encrypted pager, PIN/Biometric lock & Recovery screens
-│   ├── settings/          # Appearance, layout, vault hiding, lock timings, language & warning controls
-│   └── viewer/            # HorizontalPager photo/video viewer, ExoPlayer VideoPlayerView, VaultStreamDataSource & PiP
-└── docs/screenshots/      # Device screenshots embedded in documentation
+│   ├── privacy/           # Private Vault UI, Decoy PIN isolation, NZLB Backup/Restore, PIN/Passphrase & Biometrics
+│   ├── settings/          # Expandable appearance, layout, vault hiding, lock timings, widget & language controls
+│   └── viewer/            # HorizontalPager viewer, Offline EN+TA OCR, ExoPlayer VideoPlayerView, external subtitles & PiP
+└── docs/                  # Architecture & Threat Model docs + screenshots embedded in documentation
 ```
 
 ---
@@ -286,8 +288,9 @@ All library coordinates and exact versions below match [gradle/libs.versions.tom
 | **Persistence** | `androidx.room:room-runtime`, `room-ktx`, `room-compiler`, `room-testing` | `2.8.5` | Local SQLite DB (Vault, Custom Albums, Trash, Playback) | Apache-2.0 |
 | **Persistence** | `androidx.datastore:datastore-preferences` | `1.3.0` | Typed user preferences & appearance settings | Apache-2.0 |
 | **Media & Storage** | `io.coil-kt:coil-compose`, `coil-video` | `2.7.0` | Offline memory/disk image & video thumbnail decoding | Apache-2.0 |
-| **Media & Storage** | `androidx.media3:media3-exoplayer`, `media3-ui`, `media3-session` | `1.11.1` | Local & encrypted stream video playback + PiP | Apache-2.0 |
+| **Media & Storage** | `androidx.media3:media3-exoplayer`, `media3-ui`, `media3-session` | `1.11.1` | Local & encrypted stream video playback, external subtitles + PiP | Apache-2.0 |
 | **Media & Storage** | `androidx.exifinterface:exifinterface` · `androidx.documentfile:documentfile` | `1.4.2` / `1.1.0` | EXIF metadata reading & SAF external SD/USB traversal | Apache-2.0 |
+| **Offline OCR** | `cz.adaptech.tesseract4android:tesseract4android-openmp` | `4.9.0` | On-device offline English & Tamil image text recognition | Apache-2.0 |
 | **Background** | `androidx.work:work-runtime-ktx` | `2.12.0` | Background indexing & media maintenance jobs | Apache-2.0 |
 | **Security** | `androidx.biometric:biometric` · `androidx.security:security-crypto` | `1.1.0` | Fingerprint/face prompt & encrypted SharedPreferences | Apache-2.0 |
 | **Testing** | `junit:junit` | `4.13.2` | JVM unit test runner | EPL-1.0 |
@@ -304,6 +307,7 @@ Nizhal is built by **[Suresh Soundararajan](https://github.com/sureshsoudararaja
 - **JetBrains & Open-Source Contributors** — Kotlin, Kotlinx Coroutines, and KSP.
 - **Coil Contributors** (`io.coil-kt`) — Fast, lightweight Compose image & video frame loading.
 - **Dagger / Google** — Hilt compile-time dependency injection.
+- **AdapTech / Tesseract4Android & Tesseract OCR** — FOSS offline text recognition (`eng` + `tam` tessdata).
 - **JUnit, Robolectric & Espresso Teams** — Offline unit and Android framework verification tooling.
 
 ---
@@ -322,6 +326,6 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
 - **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
-- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.1.1`.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.2.0`.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.

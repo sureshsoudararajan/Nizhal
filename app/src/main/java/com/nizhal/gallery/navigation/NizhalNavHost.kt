@@ -39,7 +39,7 @@ fun NizhalNavHost(
     pendingWidgetMediaId: Long = -1L,
     onConsumeWidgetMediaId: () -> Unit = {},
     onToggleBottomBar: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier
 ) {
     LaunchedEffect(pendingWidgetMediaId) {
         if (pendingWidgetMediaId > 0L) {
@@ -103,7 +103,7 @@ fun NizhalNavHost(
                     targetScale = 0.92f
                 ) + fadeOut(tween(fadeDuration, easing = LinearEasing))
             }
-        },
+        }
     ) {
         composable(route = Screen.Main.route) {
             MainScreen(
@@ -129,14 +129,14 @@ fun NizhalNavHost(
                 onNavigateToVault = {
                     navController.navigate(Screen.Vault.route)
                 },
-                onToggleBottomBar = onToggleBottomBar,
+                onToggleBottomBar = onToggleBottomBar
             )
         }
 
         composable(
             route = Screen.MediaViewer.route,
             arguments = listOf(
-                navArgument(Screen.MediaViewer.ARG_MEDIA_ID) { type = NavType.LongType },
+                navArgument(Screen.MediaViewer.ARG_MEDIA_ID) { type = NavType.LongType }
             ),
             enterTransition = {
                 if (reduceAnimations) {
@@ -163,7 +163,7 @@ fun NizhalNavHost(
                         targetScale = 0.96f
                     )
                 }
-            },
+            }
         ) { backStackEntry ->
             val mediaId = backStackEntry.arguments?.getLong(Screen.MediaViewer.ARG_MEDIA_ID) ?: 0L
             MediaViewerScreen(
@@ -177,8 +177,8 @@ fun NizhalNavHost(
         composable(
             route = Screen.PhotoEditor.route,
             arguments = listOf(
-                navArgument(Screen.PhotoEditor.ARG_MEDIA_URI) { type = NavType.StringType },
-            ),
+                navArgument(Screen.PhotoEditor.ARG_MEDIA_URI) { type = NavType.StringType }
+            )
         ) { backStackEntry ->
             val encodedUri =
                 backStackEntry.arguments?.getString(Screen.PhotoEditor.ARG_MEDIA_URI).orEmpty()
@@ -193,8 +193,8 @@ fun NizhalNavHost(
             route = Screen.AlbumDetail.route,
             arguments = listOf(
                 navArgument(Screen.AlbumDetail.ARG_ALBUM_ID) { type = NavType.StringType },
-                navArgument(Screen.AlbumDetail.ARG_ALBUM_NAME) { type = NavType.StringType },
-            ),
+                navArgument(Screen.AlbumDetail.ARG_ALBUM_NAME) { type = NavType.StringType }
+            )
         ) { backStackEntry ->
             val albumId = Screen.AlbumDetail.decode(
                 backStackEntry.arguments?.getString(Screen.AlbumDetail.ARG_ALBUM_ID).orEmpty()
@@ -213,8 +213,8 @@ fun NizhalNavHost(
         composable(
             route = Screen.MediaInfo.route,
             arguments = listOf(
-                navArgument(Screen.MediaInfo.ARG_MEDIA_ID) { type = NavType.LongType },
-            ),
+                navArgument(Screen.MediaInfo.ARG_MEDIA_ID) { type = NavType.LongType }
+            )
         ) { backStackEntry ->
             val mediaId = backStackEntry.arguments?.getLong(Screen.MediaInfo.ARG_MEDIA_ID) ?: 0L
             MediaInfoScreen(

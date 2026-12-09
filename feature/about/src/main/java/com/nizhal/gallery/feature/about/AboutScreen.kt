@@ -53,7 +53,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,12 +71,10 @@ import com.nizhal.gallery.core.ui.components.NizhalDivider
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SupportDeveloperCard
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import kotlinx.coroutines.launch
 
 @Composable
-fun AboutScreen(
-    onBack: () -> Unit,
-    onNavigateToDeviceInfo: () -> Unit
-) {
+fun AboutScreen(onBack: () -> Unit, onNavigateToDeviceInfo: () -> Unit) {
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
 
@@ -286,7 +283,11 @@ fun AboutScreen(
                             openUrl(ProjectMetadata.BUG_REPORT_URL)
                         }
                         NizhalDivider()
-                        AboutLinkRow(Icons.Filled.Lightbulb, stringResource(R.string.feature_request), ProjectMetadata.FEATURE_REQUEST_URL) {
+                        AboutLinkRow(
+                            Icons.Filled.Lightbulb,
+                            stringResource(R.string.feature_request),
+                            ProjectMetadata.FEATURE_REQUEST_URL
+                        ) {
                             openUrl(ProjectMetadata.FEATURE_REQUEST_URL)
                         }
                         NizhalDivider()
@@ -397,12 +398,7 @@ private fun MetadataLine(label: String, value: String, mono: Boolean = false) {
 }
 
 @Composable
-private fun AboutLinkRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
+private fun AboutLinkRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier

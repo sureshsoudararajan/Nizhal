@@ -39,6 +39,7 @@ import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepositoryImpl
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -51,15 +52,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class MediaRepositoryApi29ScopedStorageTest {
 
-    private class FakeScopedMediaProvider(
-        private val app: Application,
-        private val sourceFile: File
-    ) : ContentProvider() {
+    private class FakeScopedMediaProvider(private val app: Application, private val sourceFile: File) : ContentProvider() {
         val grantedUris = mutableSetOf<Uri>()
         val deletedUris = mutableListOf<Uri>()
         val renamedTo = mutableMapOf<Uri, String>()
@@ -104,12 +101,7 @@ class MediaRepositoryApi29ScopedStorageTest {
             return 1
         }
 
-        override fun update(
-            uri: Uri,
-            values: ContentValues?,
-            selection: String?,
-            selectionArgs: Array<out String>?
-        ): Int {
+        override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
             val pendingFlag = values?.getAsInteger(MediaStore.MediaColumns.IS_PENDING)
             if (pendingFlag == 0) return 1
             if (uri !in grantedUris) {

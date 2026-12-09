@@ -35,9 +35,9 @@ import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
 import com.nizhal.gallery.core.media.model.MediaFilter
-import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.HIDDEN_FILES_ALBUM_ID
 import com.nizhal.gallery.core.media.repository.MediaRepositoryImpl
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,15 +54,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.shadows.ShadowContentResolver
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class MediaRepositoryImplTest {
 
-    private class FakeMediaStoreProvider(
-        private val app: Application,
-        private val sampleJpgWithGps: File
-    ) : ContentProvider() {
+    private class FakeMediaStoreProvider(private val app: Application, private val sampleJpgWithGps: File) : ContentProvider() {
         val insertedFiles = mutableMapOf<Uri, File>()
         private var seq = 500L
 
@@ -178,21 +174,33 @@ class MediaRepositoryImplTest {
                 override fun getAllFavorites(): Flow<List<FavoriteEntity>> = flowOf(emptyList())
                 override fun getFavoriteIds(): Flow<List<Long>> = favStore
                 override fun isFavorite(mediaId: Long): Flow<Boolean> = favStore.map { mediaId in it }
-                override suspend fun insert(favorite: FavoriteEntity) { favStore.value = (favStore.value + favorite.mediaId).distinct() }
-                override suspend fun deleteById(mediaId: Long) { favStore.value = favStore.value.filterNot { it == mediaId } }
+                override suspend fun insert(favorite: FavoriteEntity) {
+                    favStore.value = (favStore.value + favorite.mediaId).distinct()
+                }
+                override suspend fun deleteById(mediaId: Long) {
+                    favStore.value = favStore.value.filterNot { it == mediaId }
+                }
                 override fun getCount(): Flow<Int> = favStore.map { it.size }
             },
             pinnedMediaDao = object : PinnedMediaDao {
                 override fun getAllPinned(): Flow<List<PinnedMediaEntity>> = flowOf(emptyList())
                 override fun getPinnedIds(): Flow<List<Long>> = pinStore
-                override suspend fun insert(pinned: PinnedMediaEntity) { pinStore.value = (pinStore.value + pinned.mediaId).distinct() }
-                override suspend fun deleteById(mediaId: Long) { pinStore.value = pinStore.value.filterNot { it == mediaId } }
+                override suspend fun insert(pinned: PinnedMediaEntity) {
+                    pinStore.value = (pinStore.value + pinned.mediaId).distinct()
+                }
+                override suspend fun deleteById(mediaId: Long) {
+                    pinStore.value = pinStore.value.filterNot { it == mediaId }
+                }
             },
             hiddenMediaDao = object : HiddenMediaDao {
                 override fun getAllHidden(): Flow<List<HiddenMediaEntity>> = flowOf(emptyList())
                 override fun getHiddenIds(): Flow<List<Long>> = hiddenStore
-                override suspend fun insert(hidden: HiddenMediaEntity) { hiddenStore.value = (hiddenStore.value + hidden.mediaId).distinct() }
-                override suspend fun deleteById(mediaId: Long) { hiddenStore.value = hiddenStore.value.filterNot { it == mediaId } }
+                override suspend fun insert(hidden: HiddenMediaEntity) {
+                    hiddenStore.value = (hiddenStore.value + hidden.mediaId).distinct()
+                }
+                override suspend fun deleteById(mediaId: Long) {
+                    hiddenStore.value = hiddenStore.value.filterNot { it == mediaId }
+                }
             },
             albumDao = object : AlbumDao {
                 override fun getAllAlbums(): Flow<List<AlbumEntity>> = albumStore
@@ -212,14 +220,21 @@ class MediaRepositoryImplTest {
                 override suspend fun setPinned(id: Long, isPinned: Boolean) {}
                 override suspend fun setHidden(id: Long, isHidden: Boolean) {}
                 override suspend fun setCoverUri(id: Long, coverUri: String?) {}
-                override suspend fun deleteAlbum(id: Long) { albumStore.value = albumStore.value.filterNot { it.id == id } }
+                override suspend fun deleteAlbum(id: Long) {
+                    albumStore.value = albumStore.value.filterNot { it.id == id }
+                }
             },
             customAlbumMediaDao = object : CustomAlbumMediaDao {
                 override fun getMediaForAlbum(albumId: Long): Flow<List<CustomAlbumMediaEntity>> =
                     customMediaStore.map { list -> list.filter { it.albumId == albumId } }
                 override suspend fun getCountForAlbum(albumId: Long): Int = customMediaStore.value.count { it.albumId == albumId }
-                override suspend fun insert(item: CustomAlbumMediaEntity) { customMediaStore.value = customMediaStore.value + item }
-                override suspend fun insertAll(items: List<CustomAlbumMediaEntity>) { customMediaStore.value = customMediaStore.value + items }
+                override suspend fun insert(item: CustomAlbumMediaEntity) {
+                    customMediaStore.value = customMediaStore.value + item
+                }
+                override suspend fun insertAll(items: List<CustomAlbumMediaEntity>) {
+                    customMediaStore.value =
+                        customMediaStore.value + items
+                }
                 override suspend fun removeFromAlbum(albumId: Long, mediaId: Long) {
                     customMediaStore.value = customMediaStore.value.filterNot { it.albumId == albumId && it.mediaId == mediaId }
                 }
@@ -235,8 +250,13 @@ class MediaRepositoryImplTest {
             excludedFolderDao = object : ExcludedFolderDao {
                 override fun getAllExcluded(): Flow<List<ExcludedFolderEntity>> = flowOf(emptyList())
                 override fun getExcludedPaths(): Flow<List<String>> = excludedStore
-                override suspend fun insert(folder: ExcludedFolderEntity) { excludedStore.value = (excludedStore.value + folder.path).distinct() }
-                override suspend fun deleteByPath(path: String) { excludedStore.value = excludedStore.value.filterNot { it == path } }
+                override suspend fun insert(folder: ExcludedFolderEntity) {
+                    excludedStore.value =
+                        (excludedStore.value + folder.path).distinct()
+                }
+                override suspend fun deleteByPath(path: String) {
+                    excludedStore.value = excludedStore.value.filterNot { it == path }
+                }
             },
             recentlyViewedDao = object : RecentlyViewedDao {
                 override fun getRecent(limit: Int): Flow<List<RecentlyViewedEntity>> = recentStore
@@ -244,7 +264,9 @@ class MediaRepositoryImplTest {
                     recentStore.value = listOf(item) + recentStore.value.filterNot { it.mediaId == item.mediaId }
                 }
                 override suspend fun pruneOld(keepLimit: Int) {}
-                override suspend fun clearAll() { recentStore.value = emptyList() }
+                override suspend fun clearAll() {
+                    recentStore.value = emptyList()
+                }
             },
             recentlyDeletedDao = object : RecentlyDeletedDao {
                 override fun getAllTrashed(): Flow<List<RecentlyDeletedEntity>> = flowOf(emptyList())

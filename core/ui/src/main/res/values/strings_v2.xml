@@ -455,4 +455,117 @@
     <string name="widget_empty_label">No photos match this widget filter</string>
     <string name="widget_next_photo">Next photo</string>
     <string name="widget_save_button">Save Widget</string>
+
+    <!-- Security Hardening, Lock Recovery & Credential Modes -->
+    <string name="lock_store_corrupted_title">Vault Lock Verification Failed</string>
+    <string name="lock_store_corrupted_message">Nizhal could not verify or decrypt your lock credentials. To protect your existing encrypted vault files, access stays locked and cannot be claimed with a new PIN.</string>
+    <string name="retry_verification">Retry Verification</string>
+    <string name="reset_vault_and_lock">Reset Lock &amp; Erase Vault</string>
+    <string name="reset_vault_confirm_title">Permanently Erase Vault?</string>
+    <string name="reset_vault_confirm_message">This will permanently destroy all encrypted vault files, metadata, and lock credentials on this device. This action cannot be undone.</string>
+    <string name="reset_vault_confirm_button">Erase Everything &amp; Reset</string>
+    <string name="biometric_invalidated_message">Biometric enrollment changed on this device. Unlock with your PIN or passphrase, then re-enroll biometrics in Settings.</string>
+    <string name="biometric_reenroll_title">Re-enroll Biometrics</string>
+    <string name="biometric_reenroll_subtitle">Verify your fingerprint or face after PIN authentication to bind a new hardware key.</string>
+    <string name="biometric_enrolled_msg">Biometric authentication enabled</string>
+    <string name="biometric_disabled_msg">Biometric authentication disabled</string>
+    <string name="verify_pin_to_change_security">Verify your current credential before changing security settings</string>
+    <string name="verify_pin_to_enable_biometric">Verify your PIN or passphrase before enabling biometrics</string>
+    <string name="verify_pin_to_disable_biometric">Verify your PIN or passphrase before disabling biometrics</string>
+    <string name="verify_pin_to_toggle_app_lock">Verify your PIN or passphrase to change App Lock</string>
+    <string name="credential_mode_label">Authentication Type</string>
+    <string name="credential_mode_pin">Numeric PIN (6 digits default)</string>
+    <string name="credential_mode_passphrase">Passphrase (6+ chars)</string>
+    <string name="credential_mode_explanation">6-digit PINs offer 100× more combinations than 4 digits. Passphrases allow letters, numbers, and symbols for maximum protection.</string>
+    <string name="enter_passphrase">Enter passphrase</string>
+    <string name="confirm_passphrase">Confirm passphrase</string>
+    <string name="passphrase_rule">Passphrase must be at least 6 characters</string>
+    <string name="passphrase_mismatch">Passphrases do not match</string>
+    <string name="unlock_with_passphrase">Enter passphrase</string>
+    <string name="passphrase_configured">Passphrase configured</string>
+    <string name="enter_current_credential">Enter current PIN or passphrase</string>
+    <string name="credential_incorrect">Incorrect PIN or passphrase</string>
+
+    <!-- Offline Image OCR -->
+    <string name="extract_text">Extract Text</string>
+    <string name="extracting_text">Recognizing text on device…</string>
+    <string name="extracted_text_title">Extracted Text</string>
+    <string name="no_text_detected">No readable text found in this image.</string>
+    <string name="ocr_failed">Could not extract text from this image.</string>
+    <string name="copy_all">Copy All</string>
+    <string name="text_copied_to_clipboard">Copied text to clipboard</string>
+
+    <!-- Expandable Settings Sections -->
+    <string name="expand_section">Expand section</string>
+    <string name="collapse_section">Collapse section</string>
+    <string name="section_state_expanded">Expanded</string>
+    <string name="section_state_collapsed">Collapsed</string>
+    <string name="language_and_cache">Language &amp; Storage Cache</string>
+
+    <!-- Customizable Widget Shapes -->
+    <string name="widget_shape_label">Widget Shape</string>
+    <string name="widget_shape_rounded_square">Rounded</string>
+    <string name="widget_shape_square">Square</string>
+    <string name="widget_shape_circle">Circle</string>
+    <string name="widget_shape_squircle">Squircle</string>
+    <string name="widget_shape_hexagon">Hexagon</string>
+    <string name="widget_shape_diamond">Diamond</string>
+
+    <!-- Encrypted Vault Backup & Restore -->
+    <string name="vault_backup_title">Encrypted Vault Backup</string>
+    <string name="vault_backup_subtitle">Export or restore your Private Vault as a portable passphrase-encrypted archive that survives app uninstall.</string>
+    <string name="vault_backup_export">Export Backup</string>
+    <string name="vault_backup_restore">Restore Backup</string>
+    <string name="vault_backup_passphrase_title">Backup Passphrase</string>
+    <string name="vault_backup_passphrase_hint">Enter backup passphrase (8+ characters)</string>
+    <string name="vault_backup_confirm_passphrase_hint">Confirm backup passphrase</string>
+    <string name="vault_backup_passphrase_rule">Use at least 8 characters. Do not lose this passphrase.</string>
+    <string name="vault_backup_forgot_warning">If you forget your backup passphrase, the backup cannot be decrypted or recovered.</string>
+    <string name="vault_backup_in_progress">Encrypting backup…</string>
+    <string name="vault_restore_in_progress">Restoring encrypted backup…</string>
+    <string name="vault_backup_export_success">Encrypted backup saved (%1$d items)</string>
+    <string name="vault_backup_restore_success">Restored %1$d encrypted items into Private Vault</string>
+    <string name="vault_backup_inspect_summary">Verified backup v%1$d containing %2$d items (%3$s).</string>
+    <string name="vault_backup_existing_warning">Your Private Vault already contains %1$d items. Restored files will be added alongside existing items without deleting them.</string>
+    <string name="vault_backup_insufficient_storage">Insufficient free storage to restore this backup (%1$s required).</string>
+    <string name="vault_backup_confirm_restore">Confirm &amp; Restore</string>
+    <string name="verify_pin_for_backup">Verify your PIN or passphrase before accessing vault backup or restore</string>
+
+    <!-- Decoy PIN -->
+    <string name="decoy_pin_title">Decoy PIN (Empty Vault)</string>
+    <string name="decoy_pin_subtitle">Optional secondary PIN that opens a separate empty vault without exposing real vault contents.</string>
+    <string name="decoy_pin_configured">Decoy PIN configured</string>
+    <string name="decoy_pin_set">Set Decoy PIN</string>
+    <string name="decoy_pin_change">Change Decoy PIN</string>
+    <string name="decoy_pin_disable">Remove Decoy PIN</string>
+    <string name="decoy_pin_hint">Enter 4–8 digit Decoy PIN (must differ from real PIN)</string>
+    <string name="decoy_pin_confirm_hint">Confirm Decoy PIN</string>
+    <string name="decoy_pin_rule">Use 4 to 8 digits different from your real credential.</string>
+    <string name="decoy_pin_saved_msg">Decoy PIN saved cleanly</string>
+    <string name="decoy_pin_removed_msg">Decoy PIN removed</string>
+    <string name="verify_pin_for_decoy">Verify your real PIN or passphrase to manage Decoy PIN</string>
+    <string name="ocr_lang_auto">Auto (EN+TA)</string>
+    <string name="ocr_lang_english">English</string>
+    <string name="ocr_lang_tamil">தமிழ் (Tamil)</string>
+
+    <!-- External Drive Explorer -->
+    <string name="saf_open_file">Open</string>
+    <string name="saf_read_only_badge">Read-only</string>
+    <string name="saf_browse_drive">Browse</string>
+    <string name="saf_folder_stats">%1$d folders • %2$d files</string>
+    <string name="saf_drive_unavailable_msg">External folder is unavailable or was disconnected. Reconnect or select another folder.</string>
+    <string name="saf_reconnect_folder">Reconnect Folder</string>
+    <string name="saf_no_open_app">No app found to open this file type</string>
+    <string name="saf_loading_folder">Loading external folder…</string>
+    <string name="saf_volume_mounted">Mounted</string>
+    <string name="saf_volume_read_only">Mounted (Read-only)</string>
+    <string name="saf_volume_unmounted">Not mounted</string>
+    <string name="saf_more_actions">More actions</string>
+
+    <!-- Video Subtitles -->
+    <string name="subtitle_none_embedded">No embedded subtitles found</string>
+    <string name="subtitle_select_external">Select external subtitle…</string>
+    <string name="subtitle_external_label">External: %s</string>
+    <string name="subtitle_remove_external">Remove external subtitle</string>
+    <string name="subtitle_unsupported_format">Unsupported subtitle file. Choose .srt, .vtt, .ass, .ssa, or .ttml.</string>
 </resources>

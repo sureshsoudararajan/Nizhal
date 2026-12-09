@@ -548,8 +548,11 @@ fun NizhalTheme(
             if (isAmoled) dynamic.toAmoledBlackScheme() else dynamic
         }
         themeMode == ThemeMode.CUSTOM -> {
-            if (isDark) buildCustomDarkColorScheme(customAccentColor, amoled = isAmoled)
-            else buildCustomLightColorScheme(customAccentColor)
+            if (isDark) {
+                buildCustomDarkColorScheme(customAccentColor, amoled = isAmoled)
+            } else {
+                buildCustomLightColorScheme(customAccentColor)
+            }
         }
         isAmoled -> getDarkColorScheme(colorPreset).toAmoledBlackScheme()
         isDark -> getDarkColorScheme(colorPreset)

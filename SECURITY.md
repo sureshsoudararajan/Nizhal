@@ -21,19 +21,22 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
      - **Encrypted Thumbnails:** Vault grid thumbnails remain AES-256-GCM encrypted on disk inside `filesDir/nizhal_vault/*.thumb` and are decrypted directly into memory by `VaultManager.decryptThumbnailBytes` (consumed by Coil with `CachePolicy.DISABLED`); no plaintext thumbnails are persisted in cache, and any legacy `cacheDir/vault_thumb` entries are purged on lock and cold start.
      - **Photo Previews:** Unlocked full-resolution photo previews are decrypted on demand into private `cacheDir/vault_preview` during an active unlocked session and wiped on every lock transition (`lockVault`, `lockApp`, timeout expiry), `onStop`, and application cold start (alongside clearing Coil's in-memory image cache).
 
-3. **Authentication, Rate Limiting & Recovery Secrets:**
-   - Stored in Jetpack Preferences DataStore encrypted with an AndroidKeyStore AES-256-GCM key (with atomic one-time migration and corruption recovery from legacy `EncryptedSharedPreferences`).
-   - New PINs (4 or 6 digits; existing 5/7/8-digit legacy PINs keep working), Recovery Codes (12-char alphanumeric), and normalized Security Question answers are hashed with **`PBKDF2WithHmacSHA256`** stored in versioned `v2:iterations:salt:hash` format (`100,000` iterations tuned for sub-second mobile unlock alongside exponential attempt lockout, `256`-bit derived key, per-secret 16-byte random `SecureRandom` salt), with transparent off-main-thread migration from legacy `65,536` / older `600,000` records on successful verification via [AppLockManager.kt](core/security/src/main/java/com/nizhal/gallery/core/security/AppLockManager.kt).
-   - Biometric unlock (`BiometricHelper.kt`) enforces `BIOMETRIC_STRONG` bound to an `AndroidKeyStore` AES-256-GCM key (`nizhal_biometric_auth_key_v1` with `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`) inside `BiometricPrompt.CryptoObject`, verifying sealed random challenges inside `onAuthenticationSucceeded` before granting access.
-   - Exponential lockout across PIN, recovery code, and security-question attempts persists across process restarts and device reboots (tracking monotonic elapsed realtime + device boot counter).
+3. **Authentication, Key Hierarchy, Rate Limiting & Recovery Secrets:**
+   - Stored in Jetpack Preferences DataStore (`SecureLockStore`) encrypted with an AndroidKeyStore AES-256-GCM key, distinguishing uninitialized installs (`UNINITIALIZED`) from read/decryption failures (`CORRUPTED_LOCKED`). Decryption errors fail closed via `LockStoreRecoveryScreen` and **never** erase credentials or make an existing vault claimable.
+   - Primary credentials support **6-digit PINs by default** (`4–8` digit compatibility preserved) and an optional **Passphrase** mode (`>= 6` characters), derived via `PBKDF2WithHmacSHA256` (`100,000` iterations, `256`-bit key, unique `16`-byte random salt) to unwrap the random 256-bit **Vault Master Key (`VMK`)** alongside separate domain-separated `VMK` wrapping slots for Recovery Code and Security Questions (see [VAULT_CRYPTO_ARCHITECTURE.md](docs/VAULT_CRYPTO_ARCHITECTURE.md)).
+   - Optional **Decoy PIN** support opens an isolated empty `VaultSessionMode.DECOY` view without unwrapping the real `VMK`, reading real vault metadata, or permitting destructive vault/settings actions (see [DECOY_PIN_DESIGN.md](docs/DECOY_PIN_DESIGN.md)).
+   - Security settings (App Lock, Biometrics, Credential Changes, Vault Backup/Restore, and Decoy PIN) require verified primary PIN/passphrase authentication before modification.
+   - Biometric unlock (`BiometricHelper.kt`) enforces `BIOMETRIC_STRONG` bound to an `AndroidKeyStore` AES-256-GCM key (`nizhal_biometric_auth_key_v1` with `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`) inside `BiometricPrompt.CryptoObject`. `KeyPermanentlyInvalidatedException` clears biometric access cleanly and requires PIN verification plus explicit PIN-gated re-enrollment before binding a new key.
+   - Exponential lockout across PIN, decoy PIN, recovery code, and security-question attempts persists across process restarts and device reboots (tracking monotonic elapsed realtime + device boot counter).
+   - **Portable Encrypted Backups (`NZLB` v1 via `VaultBackupManager`):** Passphrase-encrypted (`PBKDF2WithHmacSHA256`, `120,000` iterations + random Backup Master Key + 1 MiB chunked AES-256-GCM streaming) vault archives remain restorable across app uninstalls without relying on Android Keystore. Forgot-passphrase backups cannot be decrypted because there is zero key escrow.
 
 4. **UI Window & IPC Hardening:**
    - `FLAG_SECURE` and Android 13+ `setRecentsScreenshotEnabled(false)` protect app-lock, PIN setup, recovery code display, Vault grids, and Vault viewer screens against screenshots and Recents snapshots.
    - `MainActivity` gates external `ACTION_VIEW` intents behind `isAppUnlocked`, validates MIME/scheme, and avoids persisting external permissions; [file_paths.xml](app/src/main/res/xml/file_paths.xml) restricts `FileProvider` strictly to `cacheDir/share/`.
 
 5. **App Storage Data Notice:**
-   - Encrypted vault archives (`*.nzl`, `*.thumb`, `*.meta`) live strictly inside Nizhal's private app storage (`filesDir/nizhal_vault`), and items moved to the in-app Recycle Bin are encrypted with `NZLT` AES-256-GCM envelopes inside `filesDir/nizhal_trash` with a `1 GiB` storage quota, immediate secure overwrite on permanent delete, and a 30-day automatic WorkManager purge (`TrashPurgeWorker`).
-   - Clearing App Storage in Android System Settings or uninstalling Nizhal permanently destroys un-restored Vault archives and Keystore keys.
+   - Encrypted vault archives (`*.nzl`, `*.thumb`, `*.meta`) live strictly inside Nizhal's private app storage (`filesDir/nizhal_vault`), and items moved to the in-app Recycle Bin are encrypted with streaming `NZLT` v2 (`1 MiB` AES-256-GCM chunks via `TrashCryptoEnvelope`) inside `filesDir/nizhal_trash` with a `1 GiB` storage quota, immediate secure overwrite on permanent delete, and a 30-day automatic WorkManager purge (`TrashPurgeWorker`).
+   - Clearing App Storage in Android System Settings or uninstalling Nizhal permanently destroys un-restored Vault archives and Keystore keys unless an encrypted `NZLB` backup was exported first.
 
 ---
 
@@ -48,7 +51,7 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 ### Explicitly Not Protected Against
 - **Rooted / Compromised OS or Hardware Keystore Exploits:** Root access or a compromised OS/TEE can inspect unlocked process memory, hook APIs, or bypass `FLAG_SECURE`.
 - **Live Memory Forensics While Unlocked:** While the user keeps the Vault unlocked, decrypted bitmaps, media buffers, or `cacheDir/vault_preview` photo previews temporarily exist until lock/background cleanup fires.
-- **Shoulder-Surfing & Physical Coercion:** Entering a PIN or viewing unlocked Vault media on screen does not protect against nearby observers or forced device unlock.
+- **Shoulder-Surfing & Physical Coercion:** Entering a real PIN or viewing unlocked Vault media on screen does not protect against nearby observers or physical coercion when the real credential is provided; enabling Decoy PIN mitigates casual disclosure by opening an empty decoy view.
 - **User-Initiated Plaintext Exports or Sharing:** Exporting media out of the Vault back to public storage, exporting recovery codes via SAF, or sharing decrypted copies via external apps leaves those copies outside Nizhal's control.
 
 ---
@@ -57,9 +60,10 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.1.x` | Yes | Current release (`v1.1.1`) with active security & cryptographic maintenance |
-| `1.0.x` | Security fixes | Upgrade to `v1.1.0` for `NZL4`, `NZLT`, fast `100,000`-iter PBKDF2 & lock hardening |
-| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.1.0` or newer |
+| `1.2.x` | Yes | Current release (`v1.2.0`) with `VMK` binding, `NZLB` backup, Passphrase & Decoy PIN |
+| `1.1.x` | Security fixes | Upgrade to `v1.2.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
+| `1.0.x` | No | Upgrade to `v1.2.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.2.0` or newer |
 
 ---
 
