@@ -8,6 +8,9 @@ import com.nizhal.gallery.core.common.sanitizeFileExtension
 import com.nizhal.gallery.core.common.sanitizeFileName
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import java.io.File
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -17,9 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class PathSanitizationTest {

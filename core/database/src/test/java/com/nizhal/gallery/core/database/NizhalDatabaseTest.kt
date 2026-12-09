@@ -91,7 +91,10 @@ class NizhalDatabaseTest {
         assertEquals("/sdcard/DCIM/a.jpg", db.vaultMediaDao().getById(vaultId)?.originalPath)
 
         // Verify SQLite row does not store displayName or originalPath in plaintext
-        db.openHelper.readableDatabase.query("SELECT displayName, originalPath FROM vault_media WHERE id = ?", arrayOf(vaultId)).use { cursor ->
+        db.openHelper.readableDatabase.query(
+            "SELECT displayName, originalPath FROM vault_media WHERE id = ?",
+            arrayOf(vaultId)
+        ).use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertTrue(cursor.getString(0).startsWith("NZLENC1:"))
             assertTrue(cursor.getString(1).startsWith("NZLENC1:"))

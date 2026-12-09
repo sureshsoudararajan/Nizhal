@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -52,9 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
@@ -111,7 +108,6 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -136,30 +132,125 @@ import com.nizhal.gallery.core.common.formatDuration
 import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import com.nizhal.gallery.core.media.model.MediaFilter
-import com.nizhal.gallery.core.security.BiometricHelper
+import com.nizhal.gallery.core.security.AppLockManager
+import com.nizhal.gallery.core.security.CredentialMode
 import com.nizhal.gallery.core.security.LockTarget
+import com.nizhal.gallery.core.security.VaultBackupManager
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.security.VaultThumbnailRequest
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.EmptyState
+import com.nizhal.gallery.core.ui.components.ExpandableSettingsCard
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SecureScreenEffect as SharedSecureScreenEffect
 import com.nizhal.gallery.core.ui.components.VaultStorageWarningBanner
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import com.nizhal.gallery.feature.viewer.VideoPlayerView
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SecureScreenEffect(allowScreenshot: Boolean = false) {
     SharedSecureScreenEffect(allowScreenshot = allowScreenshot)
+}
+
+@Composable
+fun LockStoreRecoveryScreen(onBack: (() -> Unit)? = null, viewModel: PrivacyViewModel = hiltViewModel()) {
+    SecureScreenEffect()
+    val extended = LocalNizhalColors.current
+    var showConfirmReset by remember { mutableStateOf(false) }
+
+    if (showConfirmReset) {
+        AlertDialog(
+            onDismissRequest = { showConfirmReset = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(stringResource(R.string.reset_vault_confirm_title)) },
+            text = { Text(stringResource(R.string.reset_vault_confirm_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showConfirmReset = false
+                        viewModel.confirmDestructiveVaultReset()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.reset_vault_confirm_button),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmReset = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            if (onBack != null) {
+                NizhalTopBar(
+                    title = stringResource(R.string.private_vault),
+                    onNavigateBack = onBack
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.lock_store_corrupted_title),
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = stringResource(R.string.lock_store_corrupted_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = viewModel::retryLockStoreLoad,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.retry_verification))
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { showConfirmReset = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.reset_vault_and_lock))
+            }
+        }
+    }
 }
 
 @Composable
@@ -173,14 +264,16 @@ fun AppLockScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
-    val biometricHelper = remember(context) { BiometricHelper(context.applicationContext) }
+
+    if (uiState.isLockStoreCorrupted) {
+        LockStoreRecoveryScreen(onBack = onBack, viewModel = viewModel)
+        return
+    }
 
     var pinInput by remember { mutableStateOf("") }
+    var passphraseInput by remember { mutableStateOf("") }
     var isVerifying by remember { mutableStateOf(false) }
     val verifyScope = rememberCoroutineScope()
-    val msgPinIncorrect = stringResource(R.string.current_pin_incorrect)
-    val msgRecoveryInvalid = stringResource(R.string.recovery_code_invalid)
-    val msgAnswersMismatch = stringResource(R.string.security_answers_mismatch)
     var showRecoveryDialog by remember { mutableStateOf(false) }
     var recoveryInput by remember { mutableStateOf("") }
     var showSecurityQuestionsUnlock by remember { mutableStateOf(false) }
@@ -190,10 +283,16 @@ fun AppLockScreen(
 
     val configuredLen = uiState.configuredPinLength.coerceAtLeast(4)
     val maxPadLen = maxOf(6, configuredLen)
+    val isPassphraseMode = uiState.credentialMode == CredentialMode.PASSPHRASE
     val isLockedOut = uiState.isLockedOut
+    val canAttemptBiometric = uiState.preferences.biometricEnabled &&
+        uiState.isBiometricAvailable &&
+        !uiState.isBiometricKeyInvalidated
     val lockoutDisplay = if (isLockedOut) {
         stringResource(R.string.lockout_wait_message, formatLockoutDuration(uiState.lockoutRemainingSeconds))
-    } else null
+    } else {
+        null
+    }
     val biometricTitle = stringResource(
         if (lockTarget == LockTarget.VAULT) R.string.unlock_private_vault else R.string.unlock_nizhal_app
     )
@@ -201,23 +300,20 @@ fun AppLockScreen(
     val biometricCancel = stringResource(R.string.cancel)
 
     fun triggerBiometric() {
-        if (isLockedOut) return
+        if (isLockedOut || !canAttemptBiometric) return
         val activity = context as? FragmentActivity ?: return
-        biometricHelper.showPrompt(
+        viewModel.triggerBiometricUnlock(
             activity = activity,
+            lockTarget = lockTarget,
             title = biometricTitle,
             subtitle = biometricSubtitle,
             negativeButtonText = biometricCancel,
-            onSuccess = {
-                viewModel.onBiometricSuccess(lockTarget)
-                onUnlocked()
-            },
-            onError = {}
+            onUnlocked = onUnlocked
         )
     }
 
-    LaunchedEffect(uiState.preferences.biometricEnabled, uiState.isBiometricAvailable, isLockedOut) {
-        if (uiState.preferences.biometricEnabled && uiState.isBiometricAvailable && !isLockedOut) {
+    LaunchedEffect(canAttemptBiometric, isLockedOut) {
+        if (canAttemptBiometric && !isLockedOut) {
             triggerBiometric()
         }
     }
@@ -348,8 +444,12 @@ fun AppLockScreen(
             subtitle = stringResource(R.string.reset_pin_after_recovery),
             requireCurrentPin = false,
             onCheckCurrentPin = { _ -> true },
-            onPinConfirmed = { newPin ->
-                viewModel.setPin(newPin, enableAppLock = uiState.preferences.appLockEnabled)
+            onPinConfirmed = { newSecret, mode ->
+                if (mode == CredentialMode.PASSPHRASE) {
+                    viewModel.setPassphrase(newSecret, enableAppLock = uiState.preferences.appLockEnabled)
+                } else {
+                    viewModel.setPin(newSecret, enableAppLock = uiState.preferences.appLockEnabled)
+                }
                 showPostRecoveryResetPin = false
                 onUnlocked()
             },
@@ -396,122 +496,203 @@ fun AppLockScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = stringResource(R.string.pin_digits_option, configuredLen),
+                text = if (isPassphraseMode) {
+                    stringResource(R.string.passphrase_configured)
+                } else {
+                    stringResource(R.string.pin_digits_option, configuredLen)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(16.dp))
-
-            // PIN dots dynamically match configured length (4, 5 legacy, or 6)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val dotCount = maxOf(configuredLen, pinInput.length)
-                repeat(dotCount) { idx ->
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (idx < pinInput.length) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                    )
-                }
-            }
-
-            if (isVerifying) {
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(modifier = Modifier.width(120.dp))
-            }
-
-            (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
-                Spacer(Modifier.height(8.dp))
+            if (uiState.isBiometricKeyInvalidated) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = err,
-                    color = MaterialTheme.colorScheme.error,
+                    text = stringResource(R.string.biometric_invalidated_message),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center
                 )
             }
+            Spacer(Modifier.height(16.dp))
 
-            Spacer(Modifier.height(24.dp))
-
-            val rows = listOf(
-                listOf("1", "2", "3"),
-                listOf("4", "5", "6"),
-                listOf("7", "8", "9"),
-                listOf("BIO", "0", "DEL")
-            )
-            rows.forEach { row ->
+            if (isPassphraseMode) {
+                OutlinedTextField(
+                    value = passphraseInput,
+                    onValueChange = {
+                        passphraseInput = it
+                        viewModel.clearPinError()
+                    },
+                    enabled = !isLockedOut && !isVerifying,
+                    label = { Text(stringResource(R.string.unlock_with_passphrase)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isVerifying) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(modifier = Modifier.width(120.dp))
+                }
+                (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.padding(vertical = 6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    row.forEach { key ->
-                        when (key) {
-                            "BIO" -> {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = extended.cardSurface,
-                                    modifier = Modifier.size(68.dp).clickable(
-                                        enabled = !isLockedOut && uiState.preferences.biometricEnabled && uiState.isBiometricAvailable
-                                    ) { triggerBiometric() }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (uiState.preferences.biometricEnabled && uiState.isBiometricAvailable) {
-                                            Icon(
-                                                Icons.Filled.Fingerprint,
-                                                contentDescription = stringResource(R.string.biometric_auth)
-                                            )
+                    Button(
+                        enabled = !isLockedOut && !isVerifying && passphraseInput.isNotBlank(),
+                        onClick = {
+                            val candidate = passphraseInput
+                            isVerifying = true
+                            verifyScope.launch {
+                                val ok = viewModel.verifyPin(candidate, lockTarget)
+                                isVerifying = false
+                                passphraseInput = ""
+                                if (ok) onUnlocked()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.confirm))
+                    }
+                    if (canAttemptBiometric) {
+                        FilledTonalButton(
+                            enabled = !isLockedOut && !isVerifying,
+                            onClick = { triggerBiometric() }
+                        ) {
+                            Icon(
+                                Icons.Filled.Fingerprint,
+                                contentDescription = stringResource(R.string.biometric_auth)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // PIN dots dynamically match configured length (4, 5 legacy, or 6)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val dotCount = maxOf(configuredLen, pinInput.length)
+                    repeat(dotCount) { idx ->
+                        Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (idx < pinInput.length) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                )
+                        )
+                    }
+                }
+
+                if (isVerifying) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(modifier = Modifier.width(120.dp))
+                }
+
+                (lockoutDisplay ?: uiState.pinError?.asString())?.let { err ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(Modifier.height(24.dp))
+
+                val rows = listOf(
+                    listOf("1", "2", "3"),
+                    listOf("4", "5", "6"),
+                    listOf("7", "8", "9"),
+                    listOf("BIO", "0", "DEL")
+                )
+                rows.forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    ) {
+                        row.forEach { key ->
+                            when (key) {
+                                "BIO" -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = extended.cardSurface,
+                                        modifier = Modifier.size(68.dp).clickable(
+                                            enabled = !isLockedOut && canAttemptBiometric
+                                        ) { triggerBiometric() }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (canAttemptBiometric) {
+                                                Icon(
+                                                    Icons.Filled.Fingerprint,
+                                                    contentDescription = stringResource(R.string.biometric_auth)
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            "DEL" -> {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = extended.cardSurface,
-                                    modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut) {
-                                        if (pinInput.isNotEmpty()) {
-                                            pinInput = pinInput.dropLast(1)
-                                            viewModel.clearPinError()
+                                "DEL" -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = extended.cardSurface,
+                                        modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut) {
+                                            if (pinInput.isNotEmpty()) {
+                                                pinInput = pinInput.dropLast(1)
+                                                viewModel.clearPinError()
+                                            }
+                                        }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = stringResource(R.string.delete))
                                         }
                                     }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = stringResource(R.string.delete))
-                                    }
                                 }
-                            }
-                            else -> {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isLockedOut) extended.cardSurface.copy(alpha = 0.5f) else extended.cardSurface,
-                                    modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut && !isVerifying) {
-                                        if (pinInput.length < maxPadLen) {
-                                            pinInput += key
-                                            viewModel.clearPinError()
-                                            if (pinInput.length == configuredLen) {
-                                                val candidate = pinInput
-                                                isVerifying = true
-                                                verifyScope.launch {
-                                                    val ok = viewModel.verifyPin(candidate, lockTarget)
-                                                    isVerifying = false
-                                                    pinInput = ""
-                                                    if (ok) {
-                                                        onUnlocked()
+                                else -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isLockedOut) extended.cardSurface.copy(alpha = 0.5f) else extended.cardSurface,
+                                        modifier = Modifier.size(68.dp).clickable(enabled = !isLockedOut && !isVerifying) {
+                                            if (pinInput.length < maxPadLen) {
+                                                pinInput += key
+                                                viewModel.clearPinError()
+                                                if (pinInput.length == configuredLen) {
+                                                    val candidate = pinInput
+                                                    isVerifying = true
+                                                    verifyScope.launch {
+                                                        val ok = viewModel.verifyPin(candidate, lockTarget)
+                                                        isVerifying = false
+                                                        pinInput = ""
+                                                        if (ok) {
+                                                            onUnlocked()
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = key,
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = if (isLockedOut) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                            else MaterialTheme.colorScheme.onSurface
-                                        )
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = key,
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = if (isLockedOut) {
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -540,7 +721,7 @@ fun AppLockScreen(
                     }
                 }
             }
-            if (pinInput.length >= 4 && pinInput.length != configuredLen) {
+            if (!isPassphraseMode && pinInput.length >= 4 && pinInput.length != configuredLen) {
                 Button(
                     enabled = !isLockedOut && !isVerifying,
                     onClick = {
@@ -565,11 +746,7 @@ fun AppLockScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VaultScreen(
-    onBack: () -> Unit,
-    showNavigateBack: Boolean = true,
-    viewModel: PrivacyViewModel = hiltViewModel()
-) {
+fun VaultScreen(onBack: () -> Unit, showNavigateBack: Boolean = true, viewModel: PrivacyViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     SecureScreenEffect()
 
@@ -610,7 +787,13 @@ fun VaultScreen(
         }
     }
 
-    if (!uiState.hasPinConfigured) {
+    if (uiState.isLockStoreCorrupted) {
+        LockStoreRecoveryScreen(
+            onBack = if (showNavigateBack) onBack else null,
+            viewModel = viewModel
+        )
+        return
+    } else if (!uiState.hasPinConfigured) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
@@ -639,37 +822,18 @@ fun VaultScreen(
         return
     }
 
-    if (uiState.lockResetRequiredNotice) {
-        AlertDialog(
-            onDismissRequest = viewModel::acknowledgeLockResetNotice,
-            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text(stringResource(R.string.lock_reset_title)) },
-            text = { Text(stringResource(R.string.lock_reset_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.acknowledgeLockResetNotice()
-                        showSetupPinDialog = true
-                    }
-                ) { Text(stringResource(R.string.set_pin)) }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::acknowledgeLockResetNotice) {
-                    Text(stringResource(R.string.close))
-                }
-            }
-        )
-    }
-
     if (showSetupPinDialog) {
         PinSetupDialog(
             title = stringResource(R.string.set_pin),
-            subtitle = stringResource(R.string.pin_rule_4_or_6),
+            subtitle = stringResource(R.string.credential_mode_explanation),
             requireCurrentPin = false,
             onCheckCurrentPin = { _ -> true },
-            onPinConfirmed = { newPin ->
-                viewModel.setPin(newPin, enableAppLock = false)
+            onPinConfirmed = { newSecret, mode ->
+                if (mode == CredentialMode.PASSPHRASE) {
+                    viewModel.setPassphrase(newSecret, enableAppLock = false)
+                } else {
+                    viewModel.setPin(newSecret, enableAppLock = false)
+                }
                 showSetupPinDialog = false
             },
             onDismiss = { showSetupPinDialog = false }
@@ -948,7 +1112,9 @@ fun VaultScreen(
                                                 MaterialTheme.colorScheme.primary,
                                                 RoundedCornerShape(10.dp)
                                             )
-                                        } else Modifier
+                                        } else {
+                                            Modifier
+                                        }
                                     )
                                     .semantics(mergeDescendants = true) {
                                         if (inSelection || isSelected) {
@@ -1169,7 +1335,9 @@ private fun FullScreenVaultImportDialog(
                                                     MaterialTheme.colorScheme.primary,
                                                     RoundedCornerShape(8.dp)
                                                 )
-                                            } else Modifier
+                                            } else {
+                                                Modifier
+                                            }
                                         )
                                         .semantics(mergeDescendants = true) {
                                             stateDescription = if (isSel) selectedState else notSelectedState
@@ -1281,9 +1449,11 @@ private fun VaultPagerViewerDialog(
         globalProcessingMessage != null
     } else {
         currentPreviewError == null &&
-            (currentDecryptedFile == null ||
-                currentItem.id in decryptingItemIds ||
-                globalProcessingMessage != null)
+            (
+                currentDecryptedFile == null ||
+                    currentItem.id in decryptingItemIds ||
+                    globalProcessingMessage != null
+                )
     }
     val showChrome = chromeVisible || isCurrentDecrypting || currentPreviewError != null
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1631,11 +1801,7 @@ private fun ZoomableVaultImagePage(
 }
 
 @Composable
-private fun VaultPermanentDeleteDialog(
-    count: Int,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
+private fun VaultPermanentDeleteDialog(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -1667,12 +1833,7 @@ private fun VaultPermanentDeleteDialog(
 }
 
 @Composable
-internal fun RecoveryCodeDialog(
-    code: String,
-    onDone: () -> Unit,
-    initialExported: Boolean = false,
-    onExportSuccess: () -> Unit = {}
-) {
+internal fun RecoveryCodeDialog(code: String, onDone: () -> Unit, initialExported: Boolean = false, onExportSuccess: () -> Unit = {}) {
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
     val scope = rememberCoroutineScope()
@@ -1816,7 +1977,9 @@ internal fun RecoveryCodeDialog(
                     Text(stringResource(R.string.export_recovery_code))
                 }
             }
-        } else null,
+        } else {
+            null
+        },
         confirmButton = {
             if (isExported) {
                 Button(onClick = onDone) { Text(stringResource(R.string.done)) }
@@ -1827,11 +1990,7 @@ internal fun RecoveryCodeDialog(
     )
 }
 
-internal suspend fun writeRecoveryBitmapToDocument(
-    context: Context,
-    uri: Uri,
-    code: String
-): Boolean = withContext(Dispatchers.IO) {
+internal suspend fun writeRecoveryBitmapToDocument(context: Context, uri: Uri, code: String): Boolean = withContext(Dispatchers.IO) {
     val bmp = renderFallbackRecoveryBitmap(context, code)
     try {
         runCatching {
@@ -1893,6 +2052,7 @@ private fun formatLockoutDuration(seconds: Long): String {
 @Composable
 private fun IdentityVerificationBlock(
     promptMessage: String,
+    credentialMode: CredentialMode = CredentialMode.PIN,
     hasSecurityQuestions: Boolean,
     securityQuestions: Pair<String, String>?,
     isLockedOut: Boolean = false,
@@ -1905,7 +2065,6 @@ private fun IdentityVerificationBlock(
     isDestructiveConfirm: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     var mode by remember { mutableStateOf(IdentityVerifyMode.PIN) }
     var currentPin by remember { mutableStateOf("") }
     var recoveryCode by remember { mutableStateOf("") }
@@ -1914,12 +2073,14 @@ private fun IdentityVerificationBlock(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     val verifyScope = rememberCoroutineScope()
-    val msgPinIncorrect = stringResource(R.string.current_pin_incorrect)
+    val msgPinIncorrect = stringResource(R.string.credential_incorrect)
     val msgRecoveryInvalid = stringResource(R.string.recovery_code_invalid)
     val msgAnswersMismatch = stringResource(R.string.security_answers_mismatch)
     val lockoutDisplay = if (isLockedOut) {
         stringResource(R.string.lockout_wait_message, formatLockoutDuration(lockoutRemainingSeconds))
-    } else null
+    } else {
+        null
+    }
     LaunchedEffect(isLockedOut) {
         if (!isLockedOut) errorMsg = null
     }
@@ -1933,18 +2094,37 @@ private fun IdentityVerificationBlock(
         ) {
             FilterChip(
                 selected = mode == IdentityVerifyMode.PIN,
-                onClick = { mode = IdentityVerifyMode.PIN; errorMsg = null },
-                label = { Text(stringResource(R.string.verify_with_pin)) }
+                onClick = {
+                    mode = IdentityVerifyMode.PIN
+                    errorMsg = null
+                },
+                label = {
+                    Text(
+                        stringResource(
+                            if (credentialMode == CredentialMode.PASSPHRASE) {
+                                R.string.credential_mode_passphrase
+                            } else {
+                                R.string.verify_with_pin
+                            }
+                        )
+                    )
+                }
             )
             FilterChip(
                 selected = mode == IdentityVerifyMode.RECOVERY_CODE,
-                onClick = { mode = IdentityVerifyMode.RECOVERY_CODE; errorMsg = null },
+                onClick = {
+                    mode = IdentityVerifyMode.RECOVERY_CODE
+                    errorMsg = null
+                },
                 label = { Text(stringResource(R.string.verify_with_recovery)) }
             )
             if (hasSecurityQuestions && securityQuestions != null) {
                 FilterChip(
                     selected = mode == IdentityVerifyMode.SECURITY_QUESTIONS,
-                    onClick = { mode = IdentityVerifyMode.SECURITY_QUESTIONS; errorMsg = null },
+                    onClick = {
+                        mode = IdentityVerifyMode.SECURITY_QUESTIONS
+                        errorMsg = null
+                    },
                     label = { Text(stringResource(R.string.verify_with_questions)) }
                 )
             }
@@ -1955,13 +2135,33 @@ private fun IdentityVerificationBlock(
                 OutlinedTextField(
                     value = currentPin,
                     onValueChange = {
-                        currentPin = it.filter(Char::isDigit).take(8)
+                        currentPin = if (credentialMode == CredentialMode.PASSPHRASE) {
+                            it.take(128)
+                        } else {
+                            it.filter(Char::isDigit).take(8)
+                        }
                         errorMsg = null
                     },
                     enabled = !isLockedOut,
-                    label = { Text(stringResource(R.string.enter_current_pin)) },
+                    label = {
+                        Text(
+                            stringResource(
+                                if (credentialMode == CredentialMode.PASSPHRASE) {
+                                    R.string.enter_passphrase
+                                } else {
+                                    R.string.enter_current_pin
+                                }
+                            )
+                        )
+                    },
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (credentialMode == CredentialMode.PASSPHRASE) {
+                            KeyboardType.Password
+                        } else {
+                            KeyboardType.NumberPassword
+                        }
+                    ),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1987,7 +2187,10 @@ private fun IdentityVerificationBlock(
                 )
                 OutlinedTextField(
                     value = answer1,
-                    onValueChange = { answer1 = it; errorMsg = null },
+                    onValueChange = {
+                        answer1 = it
+                        errorMsg = null
+                    },
                     enabled = !isLockedOut,
                     label = { Text(stringResource(R.string.security_answer_1)) },
                     singleLine = true,
@@ -2000,7 +2203,10 @@ private fun IdentityVerificationBlock(
                 )
                 OutlinedTextField(
                     value = answer2,
-                    onValueChange = { answer2 = it; errorMsg = null },
+                    onValueChange = {
+                        answer2 = it
+                        errorMsg = null
+                    },
                     enabled = !isLockedOut,
                     label = { Text(stringResource(R.string.security_answer_2)) },
                     singleLine = true,
@@ -2013,11 +2219,16 @@ private fun IdentityVerificationBlock(
             Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
 
-        val inputReady = !isLockedOut && when (mode) {
-            IdentityVerifyMode.PIN -> currentPin.length >= 4
-            IdentityVerifyMode.RECOVERY_CODE -> recoveryCode.isNotBlank()
-            IdentityVerifyMode.SECURITY_QUESTIONS -> answer1.isNotBlank() && answer2.isNotBlank()
-        }
+        val inputReady = !isLockedOut &&
+            when (mode) {
+                IdentityVerifyMode.PIN -> if (credentialMode == CredentialMode.PASSPHRASE) {
+                    currentPin.trim().isNotEmpty()
+                } else {
+                    currentPin.length >= 4
+                }
+                IdentityVerifyMode.RECOVERY_CODE -> recoveryCode.isNotBlank()
+                IdentityVerifyMode.SECURITY_QUESTIONS -> answer1.isNotBlank() && answer2.isNotBlank()
+            }
 
         Row(
             horizontalArrangement = Arrangement.End,
@@ -2059,10 +2270,48 @@ private fun IdentityVerificationBlock(
 }
 
 @Composable
+fun SecurityVerificationDialog(
+    title: String,
+    promptMessage: String,
+    onVerified: () -> Unit,
+    onDismiss: () -> Unit,
+    viewModel: PrivacyViewModel = hiltViewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val extended = LocalNizhalColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(title) },
+        text = {
+            SecureScreenEffect()
+            IdentityVerificationBlock(
+                promptMessage = promptMessage,
+                credentialMode = uiState.credentialMode,
+                hasSecurityQuestions = uiState.hasSecurityQuestions,
+                securityQuestions = uiState.securityQuestions,
+                isLockedOut = uiState.isLockedOut,
+                lockoutRemainingSeconds = uiState.lockoutRemainingSeconds,
+                onVerified = onVerified,
+                onCheckPin = viewModel::checkCurrentPin,
+                onCheckRecoveryCode = viewModel::checkRecoveryCodeOnly,
+                onCheckSecurityAnswers = viewModel::checkSecurityAnswersOnly,
+                confirmLabel = stringResource(R.string.confirm),
+                onDismiss = onDismiss
+            )
+        },
+        confirmButton = {},
+        dismissButton = {}
+    )
+}
+
+@Composable
 private fun PinSetupDialog(
     title: String,
     subtitle: String? = null,
     requireCurrentPin: Boolean,
+    credentialMode: CredentialMode = CredentialMode.PIN,
     hasSecurityQuestions: Boolean = false,
     securityQuestions: Pair<String, String>? = null,
     isLockedOut: Boolean = false,
@@ -2070,18 +2319,22 @@ private fun PinSetupDialog(
     onCheckCurrentPin: suspend (String) -> Boolean,
     onCheckRecoveryCode: suspend (String) -> Boolean = { false },
     onCheckSecurityAnswers: suspend (String, String) -> Boolean = { _, _ -> false },
-    onPinConfirmed: (String) -> Unit,
+    onPinConfirmed: (String, CredentialMode) -> Unit,
     onDismiss: () -> Unit
 ) {
     val extended = LocalNizhalColors.current
     var currentPinVerified by remember { mutableStateOf(!requireCurrentPin) }
 
-    var pinLengthChoice by remember { mutableIntStateOf(4) }
-    var pin1 by remember { mutableStateOf("") }
-    var pin2 by remember { mutableStateOf("") }
+    var selectedMode by remember { mutableStateOf(credentialMode) }
+    var pinLengthChoice by remember { mutableIntStateOf(6) }
+    var secret1 by remember { mutableStateOf("") }
+    var secret2 by remember { mutableStateOf("") }
 
-    val exactLenOk = pin1.length == pinLengthChoice && (pin1.length == 4 || pin1.length == 6)
-    val matchOk = pin1 == pin2
+    val credentialValid = when (selectedMode) {
+        CredentialMode.PIN -> secret1.length == pinLengthChoice && (secret1.length == 4 || secret1.length == 6)
+        CredentialMode.PASSPHRASE -> secret1.trim().length >= AppLockManager.MIN_PASSPHRASE_LENGTH
+    }
+    val matchOk = secret1 == secret2
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2094,6 +2347,7 @@ private fun PinSetupDialog(
                 if (!currentPinVerified) {
                     IdentityVerificationBlock(
                         promptMessage = subtitle ?: stringResource(R.string.verify_current_pin_to_change),
+                        credentialMode = credentialMode,
                         hasSecurityQuestions = hasSecurityQuestions,
                         securityQuestions = securityQuestions,
                         isLockedOut = isLockedOut,
@@ -2110,49 +2364,122 @@ private fun PinSetupDialog(
                         Text(subtitle, style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
-                        text = stringResource(R.string.pin_length_label),
+                        text = stringResource(R.string.credential_mode_label),
                         style = MaterialTheme.typography.labelMedium
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(4, 6).forEach { len ->
-                            FilterChip(
-                                selected = pinLengthChoice == len,
-                                onClick = {
-                                    pinLengthChoice = len
-                                    pin1 = pin1.take(len)
-                                    pin2 = pin2.take(len)
-                                },
-                                label = { Text(stringResource(R.string.pin_digits_option, len)) }
-                            )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        FilterChip(
+                            selected = selectedMode == CredentialMode.PIN,
+                            onClick = {
+                                if (selectedMode != CredentialMode.PIN) {
+                                    selectedMode = CredentialMode.PIN
+                                    secret1 = ""
+                                    secret2 = ""
+                                }
+                            },
+                            label = { Text(stringResource(R.string.credential_mode_pin)) }
+                        )
+                        FilterChip(
+                            selected = selectedMode == CredentialMode.PASSPHRASE,
+                            onClick = {
+                                if (selectedMode != CredentialMode.PASSPHRASE) {
+                                    selectedMode = CredentialMode.PASSPHRASE
+                                    secret1 = ""
+                                    secret2 = ""
+                                }
+                            },
+                            label = { Text(stringResource(R.string.credential_mode_passphrase)) }
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.credential_mode_explanation),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (selectedMode == CredentialMode.PIN) {
+                        Text(
+                            text = stringResource(R.string.pin_length_label),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(6, 4).forEach { len ->
+                                FilterChip(
+                                    selected = pinLengthChoice == len,
+                                    onClick = {
+                                        pinLengthChoice = len
+                                        secret1 = secret1.take(len)
+                                        secret2 = secret2.take(len)
+                                    },
+                                    label = { Text(stringResource(R.string.pin_digits_option, len)) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = secret1,
+                            onValueChange = { secret1 = it.filter(Char::isDigit).take(pinLengthChoice) },
+                            label = { Text(stringResource(R.string.enter_pin)) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = secret2,
+                            onValueChange = { secret2 = it.filter(Char::isDigit).take(pinLengthChoice) },
+                            label = { Text(stringResource(R.string.confirm_pin)) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        OutlinedTextField(
+                            value = secret1,
+                            onValueChange = { secret1 = it.take(128) },
+                            label = { Text(stringResource(R.string.enter_passphrase)) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = secret2,
+                            onValueChange = { secret2 = it.take(128) },
+                            label = { Text(stringResource(R.string.confirm_passphrase)) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    val helperMsg = when {
+                        secret1.isNotEmpty() && !credentialValid -> if (selectedMode == CredentialMode.PASSPHRASE) {
+                            stringResource(R.string.passphrase_rule)
+                        } else {
+                            stringResource(R.string.pin_rule_4_or_6) + " ($pinLengthChoice)"
+                        }
+                        secret2.isNotEmpty() && !matchOk -> if (selectedMode == CredentialMode.PASSPHRASE) {
+                            stringResource(R.string.passphrase_mismatch)
+                        } else {
+                            stringResource(R.string.pin_mismatch)
+                        }
+                        else -> if (selectedMode == CredentialMode.PASSPHRASE) {
+                            stringResource(R.string.passphrase_rule)
+                        } else {
+                            stringResource(R.string.pin_rule_4_or_6)
                         }
                     }
-                    OutlinedTextField(
-                        value = pin1,
-                        onValueChange = { pin1 = it.filter(Char::isDigit).take(pinLengthChoice) },
-                        label = { Text(stringResource(R.string.enter_pin)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = pin2,
-                        onValueChange = { pin2 = it.filter(Char::isDigit).take(pinLengthChoice) },
-                        label = { Text(stringResource(R.string.confirm_pin)) },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    val helperMsg = when {
-                        pin1.isNotEmpty() && !exactLenOk -> stringResource(R.string.pin_rule_4_or_6) + " ($pinLengthChoice)"
-                        pin2.isNotEmpty() && !matchOk -> stringResource(R.string.pin_mismatch)
-                        else -> stringResource(R.string.pin_rule_4_or_6)
-                    }
+                    val hasValidationError = (secret1.isNotEmpty() && !credentialValid) ||
+                        (secret2.isNotEmpty() && !matchOk)
                     Text(
                         text = helperMsg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if ((pin1.isNotEmpty() && !exactLenOk) || (pin2.isNotEmpty() && !matchOk)) {
+                        color = if (hasValidationError) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -2164,8 +2491,8 @@ private fun PinSetupDialog(
         confirmButton = {
             if (currentPinVerified) {
                 TextButton(
-                    enabled = exactLenOk && matchOk,
-                    onClick = { onPinConfirmed(pin1) }
+                    enabled = credentialValid && matchOk,
+                    onClick = { onPinConfirmed(secret1, selectedMode) }
                 ) { Text(stringResource(R.string.save)) }
             }
         },
@@ -2177,15 +2504,61 @@ private fun PinSetupDialog(
     )
 }
 
+private sealed interface PendingSecurityChange {
+    data class ToggleAppLock(val targetEnabled: Boolean) : PendingSecurityChange
+    data class ToggleBiometric(val targetEnabled: Boolean) : PendingSecurityChange
+    data class SetAutoLock(val seconds: Int) : PendingSecurityChange
+    data class ToggleShowVaultTab(val targetShow: Boolean) : PendingSecurityChange
+    data object BackupExport : PendingSecurityChange
+    data object BackupRestore : PendingSecurityChange
+    data object SetDecoyPin : PendingSecurityChange
+    data object DisableDecoyPin : PendingSecurityChange
+}
+
 @Composable
 fun PrivacySecuritySettingsCard(
     onOpenVault: () -> Unit,
+    expanded: Boolean = true,
+    onToggleExpanded: (() -> Unit)? = null,
+    reduceAnimations: Boolean = false,
     viewModel: PrivacyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val backupInspection by viewModel.backupInspection.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val extended = LocalNizhalColors.current
     var showPinDialog by remember { mutableStateOf(false) }
+    var showDecoyPinDialog by remember { mutableStateOf(false) }
     var showDisableConfirmDialog by remember { mutableStateOf(false) }
+    var pendingSecurityChange by remember { mutableStateOf<PendingSecurityChange?>(null) }
+    var pendingExportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var restorePassphraseInput by remember { mutableStateOf("") }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            pendingExportUri = uri
+        }
+    }
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.clearBackupInspection()
+            restorePassphraseInput = ""
+            pendingRestoreUri = uri
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collectLatest { event ->
+            if (event is PrivacyEvent.ShowMessage) {
+                Toast.makeText(context, event.message.asString(context), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     var showSecurityQuestionsDialog by remember { mutableStateOf(false) }
     var sqPinVerified by remember { mutableStateOf(false) }
@@ -2193,6 +2566,10 @@ fun PrivacySecuritySettingsCard(
     var a1Input by remember { mutableStateOf("") }
     var q2Input by remember { mutableStateOf("What city were you born in?") }
     var a2Input by remember { mutableStateOf("") }
+
+    val biometricEnrollTitle = stringResource(R.string.biometric_reenroll_title)
+    val biometricEnrollSubtitle = stringResource(R.string.biometric_reenroll_subtitle)
+    val biometricCancel = stringResource(R.string.cancel)
 
     uiState.generatedRecoveryCode?.let { code ->
         RecoveryCodeDialog(
@@ -2203,24 +2580,295 @@ fun PrivacySecuritySettingsCard(
         )
     }
 
-    if (uiState.lockResetRequiredNotice) {
+    pendingSecurityChange?.let { pending ->
+        val promptRes = when (pending) {
+            is PendingSecurityChange.ToggleAppLock -> R.string.verify_pin_to_toggle_app_lock
+            is PendingSecurityChange.ToggleBiometric -> if (pending.targetEnabled) {
+                R.string.verify_pin_to_enable_biometric
+            } else {
+                R.string.verify_pin_to_disable_biometric
+            }
+            is PendingSecurityChange.SetAutoLock,
+            is PendingSecurityChange.ToggleShowVaultTab -> R.string.verify_pin_to_change_security
+            PendingSecurityChange.BackupExport,
+            PendingSecurityChange.BackupRestore -> R.string.verify_pin_for_backup
+            PendingSecurityChange.SetDecoyPin,
+            PendingSecurityChange.DisableDecoyPin -> R.string.verify_pin_for_decoy
+        }
+        SecurityVerificationDialog(
+            title = stringResource(R.string.privacy_and_security),
+            promptMessage = stringResource(promptRes),
+            onVerified = {
+                pendingSecurityChange = null
+                when (pending) {
+                    is PendingSecurityChange.ToggleAppLock -> {
+                        viewModel.toggleAppLock(pending.targetEnabled, verified = true)
+                    }
+                    is PendingSecurityChange.ToggleBiometric -> {
+                        if (pending.targetEnabled) {
+                            val activity = context as? FragmentActivity
+                            if (activity != null) {
+                                viewModel.enrollBiometricWithPrompt(
+                                    activity = activity,
+                                    title = biometricEnrollTitle,
+                                    subtitle = biometricEnrollSubtitle,
+                                    negativeButtonText = biometricCancel
+                                )
+                            }
+                        } else {
+                            viewModel.disableBiometric(verified = true)
+                        }
+                    }
+                    is PendingSecurityChange.SetAutoLock -> {
+                        viewModel.setVaultAutoLockSeconds(pending.seconds, verified = true)
+                    }
+                    is PendingSecurityChange.ToggleShowVaultTab -> {
+                        viewModel.toggleShowVaultInNav(pending.targetShow, verified = true)
+                    }
+                    PendingSecurityChange.BackupExport -> {
+                        viewModel.unlockVaultForVerifiedBackup()
+                        exportBackupLauncher.launch("nizhal_vault_backup.nzlb")
+                    }
+                    PendingSecurityChange.BackupRestore -> {
+                        viewModel.unlockVaultForVerifiedBackup()
+                        restoreBackupLauncher.launch(arrayOf("*/*"))
+                    }
+                    PendingSecurityChange.SetDecoyPin -> {
+                        showDecoyPinDialog = true
+                    }
+                    PendingSecurityChange.DisableDecoyPin -> {
+                        viewModel.disableDecoyPin(verified = true)
+                    }
+                }
+            },
+            onDismiss = { pendingSecurityChange = null },
+            viewModel = viewModel
+        )
+    }
+
+    pendingExportUri?.let { destUri ->
+        var pass1 by remember(destUri) { mutableStateOf("") }
+        var pass2 by remember(destUri) { mutableStateOf("") }
+        val passValid = pass1.length >= VaultBackupManager.MIN_BACKUP_PASSPHRASE_LENGTH
+        val matchOk = pass1 == pass2
         AlertDialog(
-            onDismissRequest = viewModel::acknowledgeLockResetNotice,
+            onDismissRequest = {
+                pass1 = ""
+                pass2 = ""
+                pendingExportUri = null
+            },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text(stringResource(R.string.lock_reset_title)) },
-            text = { Text(stringResource(R.string.lock_reset_message)) },
+            title = { Text(stringResource(R.string.vault_backup_export)) },
+            text = {
+                SecureScreenEffect()
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.vault_backup_passphrase_rule),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pass1,
+                        onValueChange = { pass1 = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(stringResource(R.string.vault_backup_passphrase_hint)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pass2,
+                        onValueChange = { pass2 = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(stringResource(R.string.vault_backup_confirm_passphrase_hint)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = stringResource(R.string.vault_backup_forgot_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(
+                    enabled = passValid && matchOk,
                     onClick = {
-                        viewModel.acknowledgeLockResetNotice()
-                        showPinDialog = true
+                        val chars = pass1.toCharArray()
+                        pass1 = ""
+                        pass2 = ""
+                        pendingExportUri = null
+                        viewModel.exportVaultBackup(destUri, chars)
                     }
-                ) { Text(stringResource(R.string.set_pin)) }
+                ) {
+                    Text(stringResource(R.string.vault_backup_export))
+                }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::acknowledgeLockResetNotice) {
-                    Text(stringResource(R.string.close))
+                TextButton(
+                    onClick = {
+                        pass1 = ""
+                        pass2 = ""
+                        pendingExportUri = null
+                    }
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    pendingRestoreUri?.let { srcUri ->
+        val inspected = backupInspection
+        AlertDialog(
+            onDismissRequest = {
+                restorePassphraseInput = ""
+                viewModel.clearBackupInspection()
+                pendingRestoreUri = null
+            },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.vault_backup_restore)) },
+            text = {
+                SecureScreenEffect()
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (inspected == null) {
+                        OutlinedTextField(
+                            value = restorePassphraseInput,
+                            onValueChange = { restorePassphraseInput = it },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            label = { Text(stringResource(R.string.vault_backup_passphrase_hint)) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = stringResource(R.string.vault_backup_forgot_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(
+                                R.string.vault_backup_inspect_summary,
+                                inspected.formatVersion,
+                                inspected.entryCount,
+                                inspected.totalPlainBytes.formatFileSize()
+                            ),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (inspected.existingVaultCount > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.vault_backup_existing_warning,
+                                    inspected.existingVaultCount
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (!inspected.hasSufficientStorage) {
+                            Text(
+                                text = stringResource(
+                                    R.string.vault_backup_insufficient_storage,
+                                    inspected.requiredStorageBytes.formatFileSize()
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (inspected == null) {
+                    TextButton(
+                        enabled = restorePassphraseInput.length >= VaultBackupManager.MIN_BACKUP_PASSPHRASE_LENGTH,
+                        onClick = {
+                            viewModel.inspectVaultBackup(srcUri, restorePassphraseInput.toCharArray())
+                        }
+                    ) {
+                        Text(stringResource(R.string.confirm))
+                    }
+                } else {
+                    TextButton(
+                        enabled = inspected.hasSufficientStorage,
+                        onClick = {
+                            val chars = restorePassphraseInput.toCharArray()
+                            restorePassphraseInput = ""
+                            pendingRestoreUri = null
+                            viewModel.restoreVaultBackup(srcUri, chars)
+                        }
+                    ) {
+                        Text(stringResource(R.string.vault_backup_confirm_restore))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        restorePassphraseInput = ""
+                        viewModel.clearBackupInspection()
+                        pendingRestoreUri = null
+                    }
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    if (showDecoyPinDialog) {
+        var decoy1 by remember { mutableStateOf("") }
+        var decoy2 by remember { mutableStateOf("") }
+        val decoyValid = decoy1.length in 4..8 && decoy1.all { it.isDigit() } && decoy1 == decoy2
+        AlertDialog(
+            onDismissRequest = { showDecoyPinDialog = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.decoy_pin_title)) },
+            text = {
+                SecureScreenEffect()
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.decoy_pin_rule),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = decoy1,
+                        onValueChange = { if (it.length <= 8 && it.all { ch -> ch.isDigit() }) decoy1 = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(stringResource(R.string.decoy_pin_hint)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = decoy2,
+                        onValueChange = { if (it.length <= 8 && it.all { ch -> ch.isDigit() }) decoy2 = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(stringResource(R.string.decoy_pin_confirm_hint)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = decoyValid,
+                    onClick = {
+                        showDecoyPinDialog = false
+                        viewModel.setDecoyPin(decoy1, verified = true)
+                    }
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDecoyPinDialog = false }) {
+                    Text(stringResource(R.string.cancel))
                 }
             }
         )
@@ -2230,6 +2878,7 @@ fun PrivacySecuritySettingsCard(
         PinSetupDialog(
             title = stringResource(if (uiState.hasPinConfigured) R.string.change_pin else R.string.set_pin),
             requireCurrentPin = uiState.hasPinConfigured,
+            credentialMode = uiState.credentialMode,
             hasSecurityQuestions = uiState.hasSecurityQuestions,
             securityQuestions = uiState.securityQuestions,
             isLockedOut = uiState.isLockedOut,
@@ -2237,8 +2886,12 @@ fun PrivacySecuritySettingsCard(
             onCheckCurrentPin = viewModel::checkCurrentPin,
             onCheckRecoveryCode = viewModel::checkRecoveryCodeOnly,
             onCheckSecurityAnswers = viewModel::checkSecurityAnswersOnly,
-            onPinConfirmed = { newPin ->
-                viewModel.setPin(newPin, enableAppLock = uiState.preferences.appLockEnabled)
+            onPinConfirmed = { newSecret, mode ->
+                if (mode == CredentialMode.PASSPHRASE) {
+                    viewModel.setPassphrase(newSecret, enableAppLock = uiState.preferences.appLockEnabled)
+                } else {
+                    viewModel.setPin(newSecret, enableAppLock = uiState.preferences.appLockEnabled)
+                }
                 showPinDialog = false
             },
             onDismiss = { showPinDialog = false }
@@ -2258,6 +2911,7 @@ fun PrivacySecuritySettingsCard(
                 var verifiedAnswers by remember { mutableStateOf<Pair<String, String>?>(null) }
                 IdentityVerificationBlock(
                     promptMessage = stringResource(R.string.verify_current_pin_to_disable),
+                    credentialMode = uiState.credentialMode,
                     hasSecurityQuestions = uiState.hasSecurityQuestions,
                     securityQuestions = uiState.securityQuestions,
                     isLockedOut = uiState.isLockedOut,
@@ -2312,6 +2966,7 @@ fun PrivacySecuritySettingsCard(
                     if (needVerify) {
                         IdentityVerificationBlock(
                             promptMessage = stringResource(R.string.verify_current_pin_to_change),
+                            credentialMode = uiState.credentialMode,
                             hasSecurityQuestions = uiState.hasSecurityQuestions,
                             securityQuestions = uiState.securityQuestions,
                             isLockedOut = uiState.isLockedOut,
@@ -2414,197 +3069,309 @@ fun PrivacySecuritySettingsCard(
         )
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = stringResource(R.string.privacy_and_security),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+    val cardBody: @Composable () -> Unit = {
+        // Private Folder PIN / Passphrase management
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.private_folder_lock), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = if (uiState.hasPinConfigured) {
+                        if (uiState.credentialMode == CredentialMode.PASSPHRASE) {
+                            stringResource(R.string.passphrase_configured)
+                        } else {
+                            stringResource(R.string.pin_digits_option, uiState.configuredPinLength)
+                        }
+                    } else {
+                        stringResource(R.string.private_folder_lock_subtitle)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = { showPinDialog = true }) {
+                Text(stringResource(if (uiState.hasPinConfigured) R.string.change_pin else R.string.set_pin))
+            }
+            if (uiState.hasPinConfigured) {
+                TextButton(onClick = {
+                    showDisableConfirmDialog = true
+                }) {
+                    Text(stringResource(R.string.disable_pin), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
 
-            // Private Folder PIN management
+        // Optional Whole-App Lock toggle (PIN-gated)
+        if (uiState.hasPinConfigured) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.private_folder_lock), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.lock_entire_app), style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        text = if (uiState.hasPinConfigured) {
-                            "${stringResource(R.string.pin_digits_option, uiState.configuredPinLength)} configured"
+                        stringResource(R.string.lock_entire_app_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = uiState.preferences.appLockEnabled,
+                    onCheckedChange = { target ->
+                        pendingSecurityChange = PendingSecurityChange.ToggleAppLock(target)
+                    }
+                )
+            }
+
+            // Private Folder Auto-Lock interval selector (PIN-gated)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.vault_auto_lock_title),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    val options = listOf(
+                        0 to stringResource(R.string.immediately),
+                        15 to stringResource(R.string.after_seconds, 15),
+                        30 to stringResource(R.string.after_seconds, 30),
+                        60 to stringResource(R.string.after_minute),
+                        300 to stringResource(R.string.after_minutes, 5)
+                    )
+                    options.forEach { (secs, label) ->
+                        FilterChip(
+                            selected = uiState.preferences.vaultAutoLockSeconds == secs,
+                            onClick = {
+                                if (uiState.preferences.vaultAutoLockSeconds != secs) {
+                                    pendingSecurityChange = PendingSecurityChange.SetAutoLock(secs)
+                                }
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            // Backup Security Questions
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.security_questions), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = if (uiState.hasSecurityQuestions) {
+                            stringResource(R.string.security_questions_saved)
                         } else {
-                            stringResource(R.string.private_folder_lock_subtitle)
+                            stringResource(R.string.security_questions_subtitle)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                TextButton(onClick = { showPinDialog = true }) {
-                    Text(stringResource(if (uiState.hasPinConfigured) R.string.change_pin else R.string.set_pin))
-                }
-                if (uiState.hasPinConfigured) {
-                    TextButton(onClick = {
-                        showDisableConfirmDialog = true
-                    }) {
-                        Text(stringResource(R.string.disable_pin), color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = {
+                    sqPinVerified = !uiState.hasPinConfigured
+                    uiState.securityQuestions?.let {
+                        q1Input = it.first
+                        q2Input = it.second
                     }
+                    showSecurityQuestionsDialog = true
+                }) {
+                    Text(stringResource(if (uiState.hasSecurityQuestions) R.string.update_label else R.string.set_label))
                 }
             }
 
-            // Optional Whole-App Lock toggle (disabled by default so Private Folder stays independently protected)
-            if (uiState.hasPinConfigured) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.lock_entire_app), style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            stringResource(R.string.lock_entire_app_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.preferences.appLockEnabled,
-                        onCheckedChange = viewModel::toggleAppLock
-                    )
-                }
-
-                // Private Folder Auto-Lock interval selector
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Isolated Decoy PIN (real PIN verified to configure or remove)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.decoy_pin_title), style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        text = stringResource(R.string.vault_auto_lock_title),
-                        style = MaterialTheme.typography.labelLarge
+                        text = if (uiState.hasDecoyPinConfigured) {
+                            stringResource(R.string.decoy_pin_configured)
+                        } else {
+                            stringResource(R.string.decoy_pin_subtitle)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                    ) {
-                        val options = listOf(
-                            0 to stringResource(R.string.immediately),
-                            15 to stringResource(R.string.after_seconds, 15),
-                            30 to stringResource(R.string.after_seconds, 30),
-                            60 to stringResource(R.string.after_minute),
-                            300 to stringResource(R.string.after_minutes, 5)
-                        )
-                        options.forEach { (secs, label) ->
-                            FilterChip(
-                                selected = uiState.preferences.vaultAutoLockSeconds == secs,
-                                onClick = { viewModel.setVaultAutoLockSeconds(secs) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
                 }
-
-                // Backup Security Questions
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.security_questions), style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = if (uiState.hasSecurityQuestions) {
-                                stringResource(R.string.security_questions_saved)
-                            } else {
-                                stringResource(R.string.security_questions_subtitle)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                TextButton(onClick = {
+                    pendingSecurityChange = PendingSecurityChange.SetDecoyPin
+                }) {
+                    Text(stringResource(if (uiState.hasDecoyPinConfigured) R.string.decoy_pin_change else R.string.decoy_pin_set))
+                }
+                if (uiState.hasDecoyPinConfigured) {
                     TextButton(onClick = {
-                        sqPinVerified = !uiState.hasPinConfigured
-                        uiState.securityQuestions?.let {
-                            q1Input = it.first
-                            q2Input = it.second
-                        }
-                        showSecurityQuestionsDialog = true
+                        pendingSecurityChange = PendingSecurityChange.DisableDecoyPin
                     }) {
-                        Text(stringResource(if (uiState.hasSecurityQuestions) R.string.update_label else R.string.set_label))
+                        Text(stringResource(R.string.decoy_pin_disable), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
+        }
 
-            if (uiState.isBiometricAvailable && uiState.hasPinConfigured) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.biometric_auth), modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = uiState.preferences.biometricEnabled,
-                        onCheckedChange = viewModel::toggleBiometric
-                    )
-                }
-            }
-
+        if (uiState.isBiometricAvailable && uiState.hasPinConfigured) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.remove_exif_gps), modifier = Modifier.weight(1f))
-                Switch(
-                    checked = uiState.preferences.removeExifGpsByDefault,
-                    onCheckedChange = viewModel::toggleStripGpsByDefault
-                )
-            }
-
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                val context = LocalContext.current
-                val allFilesGranted = remember(uiState) {
-                    runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.all_files_permission_title), style = MaterialTheme.typography.bodyLarge)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.biometric_auth))
+                    if (uiState.isBiometricKeyInvalidated) {
                         Text(
-                            text = if (allFilesGranted) {
-                                stringResource(R.string.all_files_access_granted)
-                            } else {
-                                stringResource(R.string.all_files_permission_message)
-                            },
+                            text = stringResource(R.string.biometric_invalidated_message),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
-                    if (!allFilesGranted) {
-                        TextButton(
-                            onClick = {
-                                val intent = android.content.Intent(
-                                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
+                }
+                Switch(
+                    checked = uiState.preferences.biometricEnabled && !uiState.isBiometricKeyInvalidated,
+                    onCheckedChange = { target ->
+                        pendingSecurityChange = PendingSecurityChange.ToggleBiometric(target)
+                    }
+                )
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.remove_exif_gps), modifier = Modifier.weight(1f))
+            Switch(
+                checked = uiState.preferences.removeExifGpsByDefault,
+                onCheckedChange = viewModel::toggleStripGpsByDefault
+            )
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val context = LocalContext.current
+            val allFilesGranted = remember(uiState) {
+                runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.all_files_permission_title), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = if (allFilesGranted) {
+                            stringResource(R.string.all_files_access_granted)
+                        } else {
+                            stringResource(R.string.all_files_permission_message)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!allFilesGranted) {
+                    TextButton(
+                        onClick = {
+                            val intent = android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            runCatching { context.startActivity(intent) }.onFailure {
+                                context.startActivity(
+                                    android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                                 )
-                                runCatching { context.startActivity(intent) }.onFailure {
-                                    context.startActivity(
-                                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                                    )
-                                }
                             }
-                        ) {
-                            Text(stringResource(R.string.grant_access))
                         }
+                    ) {
+                        Text(stringResource(R.string.grant_access))
                     }
                 }
             }
+        }
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.show_vault_tab), modifier = Modifier.weight(1f))
-                Switch(
-                    checked = uiState.preferences.showVaultTab,
-                    onCheckedChange = viewModel::toggleShowVaultInNav
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.show_vault_tab), modifier = Modifier.weight(1f))
+            Switch(
+                checked = uiState.preferences.showVaultTab,
+                onCheckedChange = { target ->
+                    if (uiState.hasPinConfigured) {
+                        pendingSecurityChange = PendingSecurityChange.ToggleShowVaultTab(target)
+                    } else {
+                        viewModel.toggleShowVaultInNav(target, verified = true)
+                    }
+                }
+            )
+        }
+
+        FilledTonalButton(onClick = onOpenVault, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Security, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.private_vault))
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.vault_backup_title),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                text = stringResource(R.string.vault_backup_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    enabled = !uiState.isLockStoreCorrupted,
+                    onClick = {
+                        if (uiState.hasPinConfigured) {
+                            pendingSecurityChange = PendingSecurityChange.BackupExport
+                        } else {
+                            exportBackupLauncher.launch("nizhal_vault_backup.nzlb")
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.vault_backup_export))
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (uiState.hasPinConfigured) {
+                            pendingSecurityChange = PendingSecurityChange.BackupRestore
+                        } else {
+                            restoreBackupLauncher.launch(arrayOf("*/*"))
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.vault_backup_restore))
+                }
+            }
+        }
+
+        VaultStorageWarningBanner()
+
+        Text(
+            text = stringResource(R.string.hide_vs_encrypt_notice),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = stringResource(R.string.vault_recovery_notice),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (onToggleExpanded != null) {
+        ExpandableSettingsCard(
+            title = stringResource(R.string.privacy_and_security),
+            leadingIcon = Icons.Filled.Security,
+            expanded = expanded,
+            onToggleExpanded = onToggleExpanded,
+            reduceAnimations = reduceAnimations
+        ) {
+            cardBody()
+        }
+    } else {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.privacy_and_security),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
                 )
+                cardBody()
             }
-
-            FilledTonalButton(onClick = onOpenVault, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Security, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.private_vault))
-            }
-
-            VaultStorageWarningBanner()
-
-            Text(
-                text = stringResource(R.string.hide_vs_encrypt_notice),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = stringResource(R.string.vault_recovery_notice),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

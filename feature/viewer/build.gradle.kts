@@ -59,6 +59,7 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.exifinterface)
     implementation(libs.coil.video)
+    implementation(libs.tesseract4android)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

@@ -49,6 +49,7 @@ python3 scripts/check_i18n.py
 
 ### Git & Secrets Hygiene
 - **Never commit** `.keystore`, `.jks`, `keystore.properties`, `*-base64.txt`, or built `.apk` files (all excluded via [.gitignore](.gitignore)).
+- Keep security architecture and threat model docs ([docs/VAULT_CRYPTO_ARCHITECTURE.md](docs/VAULT_CRYPTO_ARCHITECTURE.md), [docs/DECOY_PIN_DESIGN.md](docs/DECOY_PIN_DESIGN.md), [SECURITY.md](SECURITY.md)) in sync with vault or lock-store changes.
 - Follow Conventional Commits (e.g., `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
 
 ---

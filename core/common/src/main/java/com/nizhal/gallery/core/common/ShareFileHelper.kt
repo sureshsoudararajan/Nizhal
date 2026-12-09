@@ -28,8 +28,7 @@ object ShareFileHelper {
         testUriProvider = provider
     }
 
-    fun shareDirectory(context: Context): File =
-        File(context.cacheDir, SHARE_DIR_NAME).apply { mkdirs() }
+    fun shareDirectory(context: Context): File = File(context.cacheDir, SHARE_DIR_NAME).apply { mkdirs() }
 
     fun cleanupShareDir(context: Context, maxAgeMs: Long = DEFAULT_MAX_SHARE_AGE_MS) {
         val dir = File(context.cacheDir, SHARE_DIR_NAME)
@@ -66,12 +65,7 @@ object ShareFileHelper {
             lower.contains("vault_thumb")
     }
 
-    fun prepareShareUri(
-        context: Context,
-        sourceUri: Uri,
-        displayName: String,
-        afterCopyTransform: (File) -> Unit = {}
-    ): Uri {
+    fun prepareShareUri(context: Context, sourceUri: Uri, displayName: String, afterCopyTransform: (File) -> Unit = {}): Uri {
         require(!isProtectedInternalPath(context, sourceUri)) {
             "Direct sharing of protected vault or trash files is not allowed"
         }

@@ -2,8 +2,8 @@ package com.nizhal.gallery.core.media
 
 import android.Manifest
 import android.app.Application
-import android.content.pm.ProviderInfo
 import android.content.ContentValues
+import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri

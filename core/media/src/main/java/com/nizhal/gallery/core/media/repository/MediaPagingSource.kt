@@ -4,19 +4,16 @@ import android.os.Bundle
 import android.provider.MediaStore
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import com.nizhal.gallery.core.common.Constants
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import java.util.concurrent.TimeUnit
 
-internal data class MediaWindowPage(
-    val items: List<MediaItem>,
-    val nextOffset: Int?
-)
+internal data class MediaWindowPage(val items: List<MediaItem>, val nextOffset: Int?)
 
-internal class MediaWindowPagingSource(
-    private val loader: suspend (offset: Int, loadSize: Int) -> MediaWindowPage
-) : PagingSource<Int, MediaItem>() {
+internal class MediaWindowPagingSource(private val loader: suspend (offset: Int, loadSize: Int) -> MediaWindowPage) :
+    PagingSource<Int, MediaItem>() {
 
     override fun getRefreshKey(state: PagingState<Int, MediaItem>): Int? {
         val anchor = state.anchorPosition ?: return null
@@ -42,9 +39,7 @@ internal class MediaWindowPagingSource(
     }
 }
 
-internal class ListWindowPagingSource(
-    private val items: List<MediaItem>
-) : PagingSource<Int, MediaItem>() {
+internal class ListWindowPagingSource(private val items: List<MediaItem>) : PagingSource<Int, MediaItem>() {
 
     override fun getRefreshKey(state: PagingState<Int, MediaItem>): Int? {
         val anchor = state.anchorPosition ?: return null
@@ -69,11 +64,7 @@ internal class ListWindowPagingSource(
     }
 }
 
-internal data class MediaStoreQuerySpec(
-    val selection: String,
-    val selectionArgs: Array<String>,
-    val sortOrder: String
-)
+internal data class MediaStoreQuerySpec(val selection: String, val selectionArgs: Array<String>, val sortOrder: String)
 
 internal fun buildMediaStoreQuerySpec(
     filter: MediaFilter,
@@ -85,19 +76,48 @@ internal fun buildMediaStoreQuerySpec(
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
 
+    fun addVideoFallbackPredicate(targetClauses: MutableList<String>, targetArgs: MutableList<String>) {
+        val videoParts = mutableListOf<String>()
+        videoParts.add("${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?")
+        targetArgs.add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString())
+
+        videoParts.add("${MediaStore.Files.FileColumns.MIME_TYPE} LIKE ?")
+        targetArgs.add("video/%")
+
+        Constants.VIDEO_CONTAINER_MIME_ALIASES.forEach { aliasMime ->
+            videoParts.add("${MediaStore.Files.FileColumns.MIME_TYPE} = ?")
+            targetArgs.add(aliasMime)
+        }
+
+        Constants.SUPPORTED_VIDEO_EXTENSIONS.forEach { ext ->
+            videoParts.add("${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?")
+            targetArgs.add("%.$ext")
+        }
+        targetClauses.add("(${videoParts.joinToString(" OR ")})")
+    }
+
     when (filter) {
         MediaFilter.PHOTOS -> {
-            clauses.add("${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?")
+            clauses.add(
+                "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MIME_TYPE} LIKE ?)"
+            )
             args.add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString())
+            args.add("image/%")
         }
         MediaFilter.VIDEOS -> {
-            clauses.add("${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?")
-            args.add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString())
+            addVideoFallbackPredicate(clauses, args)
         }
         else -> {
-            clauses.add("(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?)")
+            val combinedParts = mutableListOf<String>()
+            combinedParts.add("${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?")
             args.add(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString())
-            args.add(MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString())
+            combinedParts.add("${MediaStore.Files.FileColumns.MIME_TYPE} LIKE ?")
+            args.add("image/%")
+
+            val videoSub = mutableListOf<String>()
+            addVideoFallbackPredicate(videoSub, args)
+            combinedParts.add(videoSub.single())
+            clauses.add("(${combinedParts.joinToString(" OR ")})")
         }
     }
 
@@ -128,13 +148,15 @@ internal fun buildMediaStoreQuerySpec(
         args.add(likeArg)
     }
 
+    val nameCol = MediaStore.Files.FileColumns.DISPLAY_NAME
+    val idCol = MediaStore.Files.FileColumns._ID
     val orderSql = when (sortOrder) {
-        MediaSortOrder.DATE_DESC -> "${MediaStore.Files.FileColumns.DATE_ADDED} DESC, ${MediaStore.Files.FileColumns._ID} DESC"
-        MediaSortOrder.DATE_ASC -> "${MediaStore.Files.FileColumns.DATE_ADDED} ASC, ${MediaStore.Files.FileColumns._ID} ASC"
-        MediaSortOrder.NAME_ASC -> "${MediaStore.Files.FileColumns.DISPLAY_NAME} COLLATE NOCASE ASC, ${MediaStore.Files.FileColumns._ID} ASC"
-        MediaSortOrder.NAME_DESC -> "${MediaStore.Files.FileColumns.DISPLAY_NAME} COLLATE NOCASE DESC, ${MediaStore.Files.FileColumns._ID} DESC"
-        MediaSortOrder.SIZE_DESC -> "${MediaStore.Files.FileColumns.SIZE} DESC, ${MediaStore.Files.FileColumns._ID} DESC"
-        MediaSortOrder.SIZE_ASC -> "${MediaStore.Files.FileColumns.SIZE} ASC, ${MediaStore.Files.FileColumns._ID} ASC"
+        MediaSortOrder.DATE_DESC -> "${MediaStore.Files.FileColumns.DATE_ADDED} DESC, $idCol DESC"
+        MediaSortOrder.DATE_ASC -> "${MediaStore.Files.FileColumns.DATE_ADDED} ASC, $idCol ASC"
+        MediaSortOrder.NAME_ASC -> "$nameCol COLLATE NOCASE ASC, $idCol ASC"
+        MediaSortOrder.NAME_DESC -> "$nameCol COLLATE NOCASE DESC, $idCol DESC"
+        MediaSortOrder.SIZE_DESC -> "${MediaStore.Files.FileColumns.SIZE} DESC, $idCol DESC"
+        MediaSortOrder.SIZE_ASC -> "${MediaStore.Files.FileColumns.SIZE} ASC, $idCol ASC"
     }
 
     return MediaStoreQuerySpec(
@@ -144,11 +166,7 @@ internal fun buildMediaStoreQuerySpec(
     )
 }
 
-internal fun buildApi30WindowArgs(
-    spec: MediaStoreQuerySpec,
-    limit: Int,
-    offset: Int
-): Bundle = Bundle().apply {
+internal fun buildApi30WindowArgs(spec: MediaStoreQuerySpec, limit: Int, offset: Int): Bundle = Bundle().apply {
     putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, spec.selection)
     putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, spec.selectionArgs)
     putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, spec.sortOrder)

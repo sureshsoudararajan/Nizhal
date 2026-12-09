@@ -39,15 +39,9 @@ internal class VaultThumbnailFetcher(
         )
     }
 
-    class Factory(
-        private val vaultManager: VaultManager,
-        private val appLockManager: AppLockManager
-    ) : Fetcher.Factory<VaultThumbnailRequest> {
-        override fun create(
-            data: VaultThumbnailRequest,
-            options: Options,
-            imageLoader: ImageLoader
-        ): Fetcher = VaultThumbnailFetcher(
+    class Factory(private val vaultManager: VaultManager, private val appLockManager: AppLockManager) :
+        Fetcher.Factory<VaultThumbnailRequest> {
+        override fun create(data: VaultThumbnailRequest, options: Options, imageLoader: ImageLoader): Fetcher = VaultThumbnailFetcher(
             data = data,
             vaultManager = vaultManager,
             appLockManager = appLockManager,

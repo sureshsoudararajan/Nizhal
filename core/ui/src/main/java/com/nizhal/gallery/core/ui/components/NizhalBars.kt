@@ -93,10 +93,7 @@ fun NizhalDivider(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun NizhalSectionHeader(
-    title: String,
-    modifier: Modifier = Modifier
-) {
+fun NizhalSectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,

@@ -26,7 +26,7 @@ If applicable, add screenshots.
 ## Device Information
 - Device: [e.g., Pixel 8]
 - Android Version: [e.g., 15]
-- App Version: [e.g., 1.1.1]
+- App Version: [e.g., 1.2.0]
 
 ## Additional Context
 Any other context about the problem.

@@ -38,10 +38,10 @@ import com.nizhal.gallery.core.database.security.VaultMetadataFieldCipher
         RecentlyViewedEntity::class,
         VaultMediaEntity::class,
         ExcludedFolderEntity::class,
-        RecentlyDeletedEntity::class,
+        RecentlyDeletedEntity::class
     ],
     version = 2,
-    exportSchema = true,
+    exportSchema = true
 )
 abstract class NizhalDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao

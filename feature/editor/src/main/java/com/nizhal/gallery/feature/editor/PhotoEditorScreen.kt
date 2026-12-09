@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -58,7 +56,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,15 +97,20 @@ import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 
 private enum class EditorTool {
-    CROP, TRANSFORM, ADJUST, FILTERS, EFFECTS, FRAME, DRAW, TEXT, WATERMARK, RESIZE
+    CROP,
+    TRANSFORM,
+    ADJUST,
+    FILTERS,
+    EFFECTS,
+    FRAME,
+    DRAW,
+    TEXT,
+    WATERMARK,
+    RESIZE
 }
 
 @Composable
-fun PhotoEditorScreen(
-    mediaUri: String,
-    onBack: () -> Unit,
-    viewModel: EditorViewModel = hiltViewModel()
-) {
+fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
@@ -297,7 +299,9 @@ fun PhotoEditorScreen(
                                                 }
                                             )
                                         }
-                                    } else Modifier
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                         ) {
                             Image(
@@ -552,7 +556,9 @@ fun PhotoEditorScreen(
                                                                 width = if (isColorSelected) 3.dp else 1.dp,
                                                                 color = if (isColorSelected) {
                                                                     MaterialTheme.colorScheme.primary
-                                                                } else Color.Gray,
+                                                                } else {
+                                                                    Color.Gray
+                                                                },
                                                                 shape = CircleShape
                                                             )
                                                     )
@@ -563,7 +569,8 @@ fun PhotoEditorScreen(
                                 }
 
                                 EditorTool.DRAW -> {
-                                    val palette = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.White, Color.Black)
+                                    val palette =
+                                        listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.White, Color.Black)
                                     val selectedState = stringResource(R.string.state_selected)
                                     val notSelectedState = stringResource(R.string.state_not_selected)
                                     Row(
@@ -600,7 +607,10 @@ fun PhotoEditorScreen(
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    Text("${stringResource(R.string.brush_size)}: ${brushSize.toInt()}", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        "${stringResource(R.string.brush_size)}: ${brushSize.toInt()}",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                     Slider(
                                         value = brushSize,
                                         onValueChange = { brushSize = it },
@@ -770,12 +780,7 @@ fun PhotoEditorScreen(
 }
 
 @Composable
-private fun AdjustSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit
-) {
+private fun AdjustSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Column {
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,

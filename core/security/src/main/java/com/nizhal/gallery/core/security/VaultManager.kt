@@ -22,18 +22,6 @@ import com.nizhal.gallery.core.common.suspendRunCatching
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -66,11 +54,21 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
-data class VaultThumbnailRequest(
-    val entity: VaultMediaEntity
-)
+data class VaultThumbnailRequest(val entity: VaultMediaEntity)
 
 data class VaultSourceDescriptor(
     val sourceUri: Uri,
@@ -79,24 +77,15 @@ data class VaultSourceDescriptor(
     val displayName: String,
     val mimeType: String,
     val sizeBytes: Long,
-    val isVideo: Boolean
+    val isVideo: Boolean,
+    val originalTimestampMs: Long? = null
 )
 
-data class VaultRebuildSummary(
-    val scannedArchives: Int,
-    val restoredCount: Int,
-    val alreadyIndexedCount: Int
-)
+data class VaultRebuildSummary(val scannedArchives: Int, val restoredCount: Int, val alreadyIndexedCount: Int)
 
-data class VaultBatchOutcome(
-    val succeededIds: List<Long>,
-    val failures: Map<Long, String>
-)
+data class VaultBatchOutcome(val succeededIds: List<Long>, val failures: Map<Long, String>)
 
-internal data class WrittenArchiveSpec(
-    val expectedFileLength: Long,
-    val plainBytes: Long
-)
+internal data class WrittenArchiveSpec(val expectedFileLength: Long, val plainBytes: Long)
 
 internal data class VaultArchiveMetadata(
     val originalMediaId: Long?,
@@ -117,11 +106,7 @@ private data class ParsedNzl4Header(
     val metadata: VaultArchiveMetadata
 )
 
-private data class ParsedNzl4Footer(
-    val totalPlainSize: Long,
-    val chunkCount: Long,
-    val totalCipherPayloadBytes: Long
-)
+private data class ParsedNzl4Footer(val totalPlainSize: Long, val chunkCount: Long, val totalCipherPayloadBytes: Long)
 
 /**
  * Random-access authenticated reader for `NZL3` and `NZL4` chunked AES-256-GCM vault archives.
@@ -266,7 +251,8 @@ class VaultManager internal constructor(
     private val sdkIntProvider: () -> Int,
     private val availableStorageBytesProvider: () -> Long = {
         queryAvailableStorageBytes(File(context.filesDir, "nizhal_vault"))
-    }
+    },
+    private val appLockManager: AppLockManager? = null
 ) {
     @VisibleForTesting
     internal constructor(
@@ -278,7 +264,8 @@ class VaultManager internal constructor(
         vaultMediaDao = vaultMediaDao,
         keyOverride = keyOverride,
         masterKeyStore = AndroidVaultMasterKeyStore,
-        sdkIntProvider = { Build.VERSION.SDK_INT }
+        sdkIntProvider = { Build.VERSION.SDK_INT },
+        appLockManager = null
     )
 
     @VisibleForTesting
@@ -290,8 +277,29 @@ class VaultManager internal constructor(
     @Inject
     constructor(
         @ApplicationContext context: Context,
+        vaultMediaDao: VaultMediaDao,
+        appLockManager: AppLockManager
+    ) : this(
+        context = context,
+        vaultMediaDao = vaultMediaDao,
+        keyOverride = null,
+        masterKeyStore = AndroidVaultMasterKeyStore,
+        sdkIntProvider = { Build.VERSION.SDK_INT },
+        appLockManager = appLockManager
+    )
+
+    @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+    constructor(
+        context: Context,
         vaultMediaDao: VaultMediaDao
-    ) : this(context, vaultMediaDao, null)
+    ) : this(
+        context = context,
+        vaultMediaDao = vaultMediaDao,
+        keyOverride = null,
+        masterKeyStore = AndroidVaultMasterKeyStore,
+        sdkIntProvider = { Build.VERSION.SDK_INT },
+        appLockManager = null
+    )
 
     private val vaultDir: File by lazy {
         File(context.filesDir, "nizhal_vault").apply { mkdirs() }
@@ -311,16 +319,25 @@ class VaultManager internal constructor(
 
     val vaultItems: Flow<List<VaultMediaEntity>> = vaultMediaDao.getAllVaultMedia()
 
+    private fun requireVaultUnlockedForCrypto() {
+        val lock = appLockManager ?: return
+        check(!lock.isStoreCorrupted()) { "Vault lock store is locked due to verification error" }
+        check(lock.isVaultUnlocked.value) { "Vault is locked; authenticate with PIN or biometric first" }
+    }
+
     /**
      * Returns the active master key used to wrap new vault archives.
      *
-     * Uses a versioned alias (`nizhal_vault_aes256_gcm_key_v2`) so newly generated keys are bound
-     * with `setUnlockedDeviceRequired(true)` (API 28+) and attempt StrongBox backing with a TEE
-     * fallback on [StrongBoxUnavailableException]. Pre-existing legacy keys under
-     * `nizhal_vault_aes256_gcm_key` are never regenerated so old vaults stay decryptable.
+     * When bound to [AppLockManager], returns the session Vault Master Key (VMK) unwrapped
+     * via the user's PIN/passphrase/recovery/biometric slot and fails closed if locked.
      */
     internal fun getOrCreateMasterKey(): SecretKey {
         if (keyOverride != null) return keyOverride
+        if (appLockManager != null) {
+            requireVaultUnlockedForCrypto()
+            return appLockManager.getActiveVaultMasterKey()
+                ?: error("Vault Master Key unavailable; verify PIN to unlock vault")
+        }
         masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)?.let { return it }
         return generateHardenedMasterKeyV2()
     }
@@ -396,7 +413,8 @@ class VaultManager internal constructor(
         displayName: String,
         mimeType: String,
         sizeBytes: Long,
-        isVideo: Boolean
+        isVideo: Boolean,
+        originalTimestampMs: Long? = null
     ): Result<VaultMediaEntity> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             val requiredSpace = estimateRequiredVaultBytes(sizeBytes, isVideo)
@@ -414,7 +432,7 @@ class VaultManager internal constructor(
             val writtenSpec: WrittenArchiveSpec
             val sourceDigest: ByteArray
             val thumbBytes: ByteArray?
-            val now = System.currentTimeMillis()
+            val now = resolveSourceTimestampMillis(sourceUri, originalTimestampMs)
             val initialMetadata = VaultArchiveMetadata(
                 originalMediaId = originalMediaId,
                 originalPath = originalPath,
@@ -507,19 +525,14 @@ class VaultManager internal constructor(
      * Encrypts multiple source media descriptors concurrently with bounded parallelism and returns
      * the [VaultSourceDescriptor.originalMediaId] values that passed integrity verification.
      */
-    suspend fun encryptBatch(
-        items: List<VaultSourceDescriptor>,
-        maxConcurrency: Int = 2
-    ): List<Long> = encryptBatchDetailed(items, maxConcurrency).succeededIds
+    suspend fun encryptBatch(items: List<VaultSourceDescriptor>, maxConcurrency: Int = 2): List<Long> =
+        encryptBatchDetailed(items, maxConcurrency).succeededIds
 
     /**
      * Encrypts and verifies a batch of source media items, reporting both verified IDs (safe to
      * remove public copies for) and per-item failure reasons.
      */
-    suspend fun encryptBatchDetailed(
-        items: List<VaultSourceDescriptor>,
-        maxConcurrency: Int = 2
-    ): VaultBatchOutcome {
+    suspend fun encryptBatchDetailed(items: List<VaultSourceDescriptor>, maxConcurrency: Int = 2): VaultBatchOutcome {
         if (items.isEmpty()) return VaultBatchOutcome(emptyList(), emptyMap())
 
         val totalRequiredSpace = items.sumOf {
@@ -546,7 +559,8 @@ class VaultManager internal constructor(
                             displayName = item.displayName,
                             mimeType = item.mimeType,
                             sizeBytes = item.sizeBytes,
-                            isVideo = item.isVideo
+                            isVideo = item.isVideo,
+                            originalTimestampMs = item.originalTimestampMs
                         )
                         item.originalMediaId to res
                     }
@@ -650,15 +664,14 @@ class VaultManager internal constructor(
                 context.contentResolver.openInputStream(sourceUri)?.use {
                     BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
                 }
-            } else null
+            } else {
+                null
+            }
         } ?: return null
         return compressScaledThumbnailJpeg(rawBmp)
     }
 
-    private fun extractThumbnailJpegBytesFromFile(
-        fullFile: File,
-        isVideo: Boolean
-    ): ByteArray? {
+    private fun extractThumbnailJpegBytesFromFile(fullFile: File, isVideo: Boolean): ByteArray? {
         val bmp = if (isVideo) {
             val retriever = MediaMetadataRetriever()
             try {
@@ -682,7 +695,9 @@ class VaultManager internal constructor(
                     fullFile.absolutePath,
                     BitmapFactory.Options().apply { inSampleSize = sample }
                 )
-            } else null
+            } else {
+                null
+            }
         } ?: return null
 
         return compressScaledThumbnailJpeg(bmp)
@@ -809,7 +824,37 @@ class VaultManager internal constructor(
     }
 
     private fun unwrapEnvelopeDataKey(wrapIv: ByteArray, wrappedKey: ByteArray): SecretKeySpec {
-        val v2Key = if (keyOverride != null) keyOverride else masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)
+        if (keyOverride != null) {
+            val rawDataKey = unwrapWithKey(keyOverride, wrapIv, wrappedKey)
+            return try {
+                SecretKeySpec(rawDataKey, "AES")
+            } finally {
+                rawDataKey.fill(0)
+            }
+        }
+        if (appLockManager != null) {
+            requireVaultUnlockedForCrypto()
+            val vmk = appLockManager.getActiveVaultMasterKey()
+            val legacyV2Key = runCatching { masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2) }.getOrNull()
+            val legacyV1Key = runCatching { getLegacyMasterKeyOrNull() }.getOrNull()
+            val candidates = listOfNotNull(vmk, legacyV2Key, legacyV1Key).distinct()
+            var lastAuthError: Throwable? = null
+            for (candidate in candidates) {
+                try {
+                    val rawDataKey = unwrapWithKey(candidate, wrapIv, wrappedKey)
+                    return try {
+                        SecretKeySpec(rawDataKey, "AES")
+                    } finally {
+                        rawDataKey.fill(0)
+                    }
+                } catch (e: AEADBadTagException) {
+                    lastAuthError = e
+                }
+            }
+            throw (lastAuthError ?: IllegalStateException("No valid master key available to unwrap vault archive"))
+        }
+
+        val v2Key = masterKeyStore.getExistingKey(VAULT_KEY_ALIAS_V2)
         val legacyKey = getLegacyMasterKeyOrNull()
         val primaryKey = v2Key ?: legacyKey ?: getOrCreateMasterKey()
         val rawDataKey = try {
@@ -847,12 +892,7 @@ class VaultManager internal constructor(
         return Triple(dataKey, wrapIv, wrappedKeyBytes)
     }
 
-    private fun verifyWrittenArchive(
-        encryptedFile: File,
-        expectedFileLength: Long,
-        expectedPlainBytes: Long,
-        expectedSha256: ByteArray
-    ) {
+    private fun verifyWrittenArchive(encryptedFile: File, expectedFileLength: Long, expectedPlainBytes: Long, expectedSha256: ByteArray) {
         require(encryptedFile.exists()) { "Encrypted archive missing after write" }
         val actualLength = encryptedFile.length()
         require(actualLength == expectedFileLength) {
@@ -1172,11 +1212,7 @@ class VaultManager internal constructor(
         }
     }
 
-    private fun upgradeLegacyArchiveAtomically(
-        verifiedPlainFile: File,
-        legacyArchive: File,
-        isVideo: Boolean
-    ) {
+    private fun upgradeLegacyArchiveAtomically(verifiedPlainFile: File, legacyArchive: File, isVideo: Boolean) {
         val v2Tmp = File(vaultDir, "${legacyArchive.name}.v2tmp_${UUID.randomUUID()}")
         val bakFile = File(vaultDir, "${legacyArchive.name}.bak_${UUID.randomUUID()}")
         try {
@@ -1229,10 +1265,7 @@ class VaultManager internal constructor(
         }
     }
 
-    private fun readAndVerifyNzl4Header(
-        alreadyConsumedMagic: ByteArray,
-        readFully: (ByteArray, Int, Int) -> Unit
-    ): ParsedNzl4Header {
+    private fun readAndVerifyNzl4Header(alreadyConsumedMagic: ByteArray, readFully: (ByteArray, Int, Int) -> Unit): ParsedNzl4Header {
         require(alreadyConsumedMagic.contentEquals(ENVELOPE_MAGIC_V4)) { "Not an NZL4 archive" }
         val headerBaos = ByteArrayOutputStream(256)
         val hdos = DataOutputStream(headerBaos)
@@ -1485,6 +1518,7 @@ class VaultManager internal constructor(
                     error("Unsupported vault archive version: $versionByte")
                 }
             } else {
+                requireVaultUnlockedForCrypto()
                 // Legacy v1 format (direct Android Keystore key): use direct 64KB chunked update() instead of 512B CipherInputStream
                 val ivLen = firstByte
                 require(ivLen in 12..16) { "Corrupt vault file header" }
@@ -1500,12 +1534,7 @@ class VaultManager internal constructor(
         }
     }
 
-    private fun streamCipherTransform(
-        input: InputStream,
-        output: OutputStream,
-        cipher: Cipher,
-        chunkSize: Int
-    ): Long {
+    private fun streamCipherTransform(input: InputStream, output: OutputStream, cipher: Cipher, chunkSize: Int): Long {
         var totalInputBytes = 0L
         val inBuf = ByteArray(chunkSize)
         var outBuf = ByteArray(maxOf(cipher.getOutputSize(chunkSize), chunkSize + 64))
@@ -1564,24 +1593,43 @@ class VaultManager internal constructor(
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                     }
                 }
-                val targetDirName = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-                val relativeRestoredDir = "$targetDirName/NizhalRestored"
+                val targetRelativeDir = resolveRestoredRelativeDir(item.originalPath, item.isVideo)
+                val restoredTimestampMs = normalizeEpochMillis(item.dateAdded) ?: System.currentTimeMillis()
+                val restoredTimestampSec = restoredTimestampMs / 1000L
                 val uniqueDisplayName = resolveNonCollidingDisplayName(
                     collection = collection,
-                    relativeDir = relativeRestoredDir,
+                    relativeDir = targetRelativeDir,
                     desiredName = item.displayName
                 )
 
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueDisplayName)
                     put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+                    put(MediaStore.MediaColumns.DATE_TAKEN, restoredTimestampMs)
+                    put(MediaStore.MediaColumns.DATE_ADDED, restoredTimestampSec)
+                    put(MediaStore.MediaColumns.DATE_MODIFIED, restoredTimestampSec)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, relativeRestoredDir)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, targetRelativeDir)
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        val legacyDir = File(Environment.getExternalStorageDirectory(), targetRelativeDir).apply {
+                            mkdirs()
+                        }
+                        @Suppress("DEPRECATION")
+                        put(MediaStore.MediaColumns.DATA, resolveSafeChildFile(legacyDir, uniqueDisplayName).absolutePath)
                     }
                 }
-                outUri = context.contentResolver.insert(collection, values)
-                    ?: error("Failed to create MediaStore entry")
+                outUri = runCatching {
+                    context.contentResolver.insert(collection, values)
+                }.getOrNull() ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.insert(
+                        MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                        values
+                    )
+                } else {
+                    null
+                } ?: error("Failed to create MediaStore entry")
 
                 context.contentResolver.openOutputStream(outUri)?.use { rawOut ->
                     BufferedOutputStream(rawOut, SOFTWARE_BUFFER_SIZE).use { out ->
@@ -1595,8 +1643,12 @@ class VaultManager internal constructor(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     values.clear()
                     values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    values.put(MediaStore.MediaColumns.DATE_TAKEN, restoredTimestampMs)
+                    values.put(MediaStore.MediaColumns.DATE_ADDED, restoredTimestampSec)
+                    values.put(MediaStore.MediaColumns.DATE_MODIFIED, restoredTimestampSec)
                     context.contentResolver.update(outUri, values, null, null)
                 }
+                applyFileLastModifiedIfWritable(outUri, restoredTimestampMs)
 
                 // Verify the published public copy matches expected byte length and SHA-256 before removing vault entry
                 val verifyDigest = MessageDigest.getInstance("SHA-256")
@@ -1635,11 +1687,7 @@ class VaultManager internal constructor(
         }
     }
 
-    private fun resolveNonCollidingDisplayName(
-        collection: Uri,
-        relativeDir: String,
-        desiredName: String
-    ): String {
+    private fun resolveNonCollidingDisplayName(collection: Uri, relativeDir: String, desiredName: String): String {
         val cleanDesired = sanitizeFileName(desiredName, fallback = "restored_media")
         val dotIdx = cleanDesired.lastIndexOf('.')
         val stem = if (dotIdx > 0) cleanDesired.substring(0, dotIdx) else cleanDesired
@@ -1656,11 +1704,96 @@ class VaultManager internal constructor(
         return sanitizeFileName("${stem.take(64)}_${System.currentTimeMillis()}$ext", fallback = "restored_media")
     }
 
-    private fun mediaStoreEntryExists(
-        collection: Uri,
-        relativeDir: String,
-        displayName: String
-    ): Boolean {
+    internal fun resolveRestoredRelativeDir(originalPath: String, isVideo: Boolean): String {
+        val fallback = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+        val normalized = originalPath.trim().replace('\\', '/')
+        if (normalized.isEmpty()) return fallback
+        val lastSlash = normalized.lastIndexOf('/')
+        val parent = if (lastSlash > 0) normalized.substring(0, lastSlash) else return fallback
+
+        val stripped = when {
+            parent.startsWith("/storage/emulated/") -> {
+                val remainder = parent.removePrefix("/storage/emulated/")
+                val userSlash = remainder.indexOf('/')
+                if (userSlash >= 0) remainder.substring(userSlash + 1) else ""
+            }
+            parent.startsWith("/storage/") -> {
+                val remainder = parent.removePrefix("/storage/")
+                val volSlash = remainder.indexOf('/')
+                if (volSlash >= 0) remainder.substring(volSlash + 1) else ""
+            }
+            parent.startsWith("/sdcard/") -> parent.removePrefix("/sdcard/")
+            parent.startsWith("/mnt/sdcard/") -> parent.removePrefix("/mnt/sdcard/")
+            else -> parent.trimStart('/')
+        }.trim('/')
+
+        val isInternalAppPath = stripped.isEmpty() ||
+            stripped.startsWith("data/", ignoreCase = true) ||
+            stripped.startsWith("tmp/", ignoreCase = true) ||
+            stripped.startsWith("var/", ignoreCase = true) ||
+            stripped.startsWith("Users/", ignoreCase = true) ||
+            stripped.contains("/cache/", ignoreCase = true)
+        return if (isInternalAppPath) fallback else stripped
+    }
+
+    private fun resolveSourceTimestampMillis(sourceUri: Uri, explicitTimestampMs: Long?): Long {
+        normalizeEpochMillis(explicitTimestampMs)?.let { return it }
+        if ("content".equals(sourceUri.scheme, ignoreCase = true)) {
+            runCatching {
+                val cols = arrayOf(
+                    MediaStore.MediaColumns.DATE_TAKEN,
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.DATE_ADDED
+                )
+                context.contentResolver.query(sourceUri, cols, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val takenIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
+                        val modIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                        val addIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                        val taken = if (takenIdx >= 0) normalizeEpochMillis(cursor.getLong(takenIdx)) else null
+                        if (taken != null) return taken
+                        val modified = if (modIdx >= 0) normalizeEpochMillis(cursor.getLong(modIdx)) else null
+                        if (modified != null) return modified
+                        val added = if (addIdx >= 0) normalizeEpochMillis(cursor.getLong(addIdx)) else null
+                        if (added != null) return added
+                    }
+                }
+            }
+        } else if ("file".equals(sourceUri.scheme, ignoreCase = true)) {
+            sourceUri.path?.let { path ->
+                val lastMod = File(path).lastModified()
+                normalizeEpochMillis(lastMod)?.let { return it }
+            }
+        }
+        return System.currentTimeMillis()
+    }
+
+    private fun normalizeEpochMillis(raw: Long?): Long? {
+        if (raw == null || raw <= 0L) return null
+        return if (raw < 10_000_000_000L) raw * 1000L else raw
+    }
+
+    private fun applyFileLastModifiedIfWritable(uri: Uri, timestampMs: Long) {
+        if (timestampMs <= 0L) return
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    if (idx >= 0) {
+                        val path = c.getString(idx)
+                        if (!path.isNullOrBlank()) {
+                            val file = File(path)
+                            if (file.exists() && file.canWrite()) {
+                                file.setLastModified(timestampMs)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun mediaStoreEntryExists(collection: Uri, relativeDir: String, displayName: String): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val found = runCatching {
                 val projection = arrayOf(MediaStore.MediaColumns._ID)
@@ -1841,6 +1974,191 @@ class VaultManager internal constructor(
         wipePreviewCaches(context)
     }
 
+    /**
+     * Safely migrates legacy Keystore-wrapped archives (`v1`, `NZL2`, `NZL3`, `NZL4`, `.thumb`, `.meta`)
+     * to the active PIN-bound Vault Master Key (VMK) while unlocked, using atomic staging + SHA-256
+     * verification so original archives are never lost on interruption.
+     */
+    suspend fun migrateLegacyArchivesToActiveKey(): Int = withContext(Dispatchers.IO) {
+        val lock = appLockManager ?: return@withContext 0
+        if (!lock.isVaultUnlocked.value || lock.isStoreCorrupted()) return@withContext 0
+        val activeVmk = lock.getActiveVaultMasterKey() ?: return@withContext 0
+        val files = vaultDir.listFiles()?.filter { it.isFile && !it.name.contains(".tmp") && !it.name.contains(".bak") }
+            ?: return@withContext 0
+        var migratedCount = 0
+        for (file in files) {
+            currentCoroutineContext().ensureActive()
+            if (isFileWrappedWithKey(file, activeVmk)) continue
+            val isSidecar = file.name.endsWith(".thumb") || file.name.endsWith(".meta")
+            val isNzlArchive = file.name.endsWith(".nzl", ignoreCase = true)
+            if (!isSidecar && !isNzlArchive) continue
+
+            val migrated = runCatching {
+                val tmp = File(vaultDir, "${file.name}.vmkmig_${UUID.randomUUID()}")
+                val bak = File(vaultDir, "${file.name}.vmkbak_${UUID.randomUUID()}")
+                try {
+                    if (isSidecar) {
+                        val plainBytes = decryptFileToBytes(file)
+                        encryptBytesToFile(plainBytes, tmp)
+                        val verifyBytes = decryptFileToBytes(tmp)
+                        require(plainBytes.contentEquals(verifyBytes)) { "Sidecar migration verification failed" }
+                    } else {
+                        val meta = readSelfDescribingMetadata(file)
+                        val plainTmp = File(previewCacheDir, ".mig_${UUID.randomUUID()}")
+                        try {
+                            val sha = MessageDigest.getInstance("SHA-256")
+                            BufferedOutputStream(
+                                DigestOutputStream(FileOutputStream(plainTmp), sha),
+                                SOFTWARE_BUFFER_SIZE
+                            ).use { out ->
+                                decryptAnyVersionToStream(file, out)
+                                out.flush()
+                            }
+                            val expectedHash = sha.digest()
+                            val spec = BufferedInputStream(FileInputStream(plainTmp), SOFTWARE_BUFFER_SIZE).use { inp ->
+                                encryptNzl4ToFile(inp, tmp, meta)
+                            }
+                            verifyWrittenArchive(tmp, spec.expectedFileLength, spec.plainBytes, expectedHash)
+                        } finally {
+                            plainTmp.delete()
+                        }
+                    }
+                    moveAtomically(file, bak)
+                    try {
+                        moveAtomically(tmp, file)
+                        bak.delete()
+                    } catch (swapErr: Throwable) {
+                        if (!file.exists() && bak.exists()) {
+                            runCatching { moveAtomically(bak, file) }
+                        }
+                        throw swapErr
+                    }
+                    true
+                } finally {
+                    tmp.delete()
+                    if (file.exists()) bak.delete()
+                }
+            }.getOrDefault(false)
+            if (migrated) migratedCount++
+        }
+        migratedCount
+    }
+
+    private fun isFileWrappedWithKey(file: File, key: SecretKey): Boolean {
+        return runCatching {
+            FileInputStream(file).use { fis ->
+                val dis = DataInputStream(fis)
+                val magic = ByteArray(4)
+                if (fis.read(magic) != 4) return false
+                if (!magic.contentEquals(ENVELOPE_MAGIC_V2) &&
+                    !magic.contentEquals(ENVELOPE_MAGIC_V3) &&
+                    !magic.contentEquals(ENVELOPE_MAGIC_V4)
+                ) {
+                    return false
+                }
+                if (magic.contentEquals(ENVELOPE_MAGIC_V4)) {
+                    dis.readUnsignedByte() // version
+                }
+                val wrapIvLen = dis.readUnsignedByte()
+                if (wrapIvLen !in 12..16) return false
+                val wrapIv = ByteArray(wrapIvLen)
+                dis.readFully(wrapIv)
+                val wrappedLen = dis.readUnsignedShort()
+                if (wrappedLen !in 32..128) return false
+                val wrappedKey = ByteArray(wrappedLen)
+                dis.readFully(wrappedKey)
+                val raw = unwrapWithKey(key, wrapIv, wrappedKey)
+                raw.fill(0)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Permanently wipes all encrypted vault files, sidecars, previews, and DB rows.
+     * ONLY called after explicit user confirmation on a corrupted lock-store reset screen.
+     */
+    suspend fun wipeAllVaultDataForConfirmedReset() = withContext(Dispatchers.IO) {
+        val items = runCatching { vaultMediaDao.getAllVaultMedia().first() }.getOrDefault(emptyList())
+        items.forEach { runCatching { vaultMediaDao.deleteById(it.id) } }
+        vaultDir.listFiles()?.forEach { it.deleteRecursively() }
+        wipePreviewCaches(context)
+    }
+
+    internal suspend fun listVaultEntitiesSnapshot(): List<VaultMediaEntity> = withContext(Dispatchers.IO) {
+        vaultMediaDao.getAllVaultMedia().first()
+    }
+
+    internal fun checkAvailableRestoreStorageBytes(): Long = availableStorageBytesProvider()
+
+    internal fun streamDecryptedItemForBackup(item: VaultMediaEntity, output: OutputStream) {
+        val archive = File(vaultDir, item.encryptedFileName)
+        require(archive.exists()) { "Encrypted vault archive missing: ${item.displayName}" }
+        decryptAnyVersionToStream(archive, output)
+    }
+
+    internal fun readDecryptedThumbForBackup(item: VaultMediaEntity): ByteArray? {
+        val encThumb = thumbArchiveFile(item.encryptedFileName)
+        if (!encThumb.exists()) return null
+        return runCatching { decryptFileToBytes(encThumb) }.getOrNull()
+    }
+
+    internal suspend fun restoreStreamedItemFromBackup(
+        plainInput: InputStream,
+        thumbBytes: ByteArray?,
+        metadata: VaultArchiveMetadata
+    ): VaultMediaEntity = withContext(Dispatchers.IO) {
+        val encryptedFileName = "${UUID.randomUUID()}.nzl"
+        val destFile = File(vaultDir, encryptedFileName)
+        val tmpFile = File(vaultDir, "$encryptedFileName.tmp")
+        val encThumbFile = thumbArchiveFile(encryptedFileName)
+        val encMetaFile = metaArchiveFile(encryptedFileName)
+        try {
+            currentCoroutineContext().ensureActive()
+            val shaDigest = MessageDigest.getInstance("SHA-256")
+            val writtenSpec = DigestInputStream(
+                BufferedInputStream(plainInput, SOFTWARE_BUFFER_SIZE),
+                shaDigest
+            ).use { digestIn ->
+                encryptNzl4ToFile(digestIn, tmpFile, metadata)
+            }
+            val sourceDigest = shaDigest.digest()
+            if (!tmpFile.renameTo(destFile)) {
+                tmpFile.copyTo(destFile, overwrite = true)
+                tmpFile.delete()
+            }
+            verifyWrittenArchive(
+                encryptedFile = destFile,
+                expectedFileLength = writtenSpec.expectedFileLength,
+                expectedPlainBytes = writtenSpec.plainBytes,
+                expectedSha256 = sourceDigest
+            )
+            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                runCatching { encryptBytesToFile(thumbBytes, encThumbFile) }
+            }
+            val finalMeta = metadata.copy(sizeBytes = writtenSpec.plainBytes)
+            runCatching { encryptBytesToFile(encodeVaultMetadata(finalMeta), encMetaFile) }
+            val entity = VaultMediaEntity(
+                originalMediaId = finalMeta.originalMediaId,
+                originalPath = finalMeta.originalPath,
+                encryptedFileName = encryptedFileName,
+                displayName = finalMeta.displayName,
+                mimeType = finalMeta.mimeType,
+                sizeBytes = writtenSpec.plainBytes,
+                isVideo = finalMeta.isVideo,
+                dateAdded = finalMeta.dateAdded
+            )
+            val insertedId = vaultMediaDao.insert(entity)
+            entity.copy(id = insertedId)
+        } catch (t: Throwable) {
+            tmpFile.delete()
+            destFile.delete()
+            encThumbFile.delete()
+            encMetaFile.delete()
+            throw t
+        }
+    }
+
     companion object {
         private const val VAULT_KEY_ALIAS_V1 = "nizhal_vault_aes256_gcm_key"
         private const val VAULT_KEY_ALIAS_V2 = "nizhal_vault_aes256_gcm_key_v2"
@@ -1873,11 +2191,8 @@ class VaultManager internal constructor(
 
         @JvmStatic
         @VisibleForTesting
-        fun createForTesting(
-            context: Context,
-            vaultMediaDao: VaultMediaDao,
-            keyOverride: SecretKey
-        ): VaultManager = VaultManager(context, vaultMediaDao, keyOverride)
+        fun createForTesting(context: Context, vaultMediaDao: VaultMediaDao, keyOverride: SecretKey): VaultManager =
+            VaultManager(context, vaultMediaDao, keyOverride)
 
         @JvmStatic
         fun wipePreviewCaches(context: Context) {
@@ -1893,8 +2208,7 @@ class VaultManager internal constructor(
     }
 }
 
-private fun chunkIndexToBytes(chunkIndex: Long): ByteArray =
-    ByteBuffer.allocate(8).putLong(chunkIndex).array()
+private fun chunkIndexToBytes(chunkIndex: Long): ByteArray = ByteBuffer.allocate(8).putLong(chunkIndex).array()
 
 private fun deriveChunkNonce(baseNonce: ByteArray, chunkIndex: Long): ByteArray {
     val nonce = baseNonce.copyOf(12)
@@ -1905,18 +2219,14 @@ private fun deriveChunkNonce(baseNonce: ByteArray, chunkIndex: Long): ByteArray 
     return nonce
 }
 
-private fun buildNzl4ChunkAad(
-    headerHash: ByteArray,
-    chunkIndex: Long,
-    isFinalChunk: Boolean
-): ByteArray = ByteBuffer.allocate(headerHash.size + 9)
-    .put(headerHash)
-    .putLong(chunkIndex)
-    .put(if (isFinalChunk) 1.toByte() else 0.toByte())
-    .array()
+private fun buildNzl4ChunkAad(headerHash: ByteArray, chunkIndex: Long, isFinalChunk: Boolean): ByteArray =
+    ByteBuffer.allocate(headerHash.size + 9)
+        .put(headerHash)
+        .putLong(chunkIndex)
+        .put(if (isFinalChunk) 1.toByte() else 0.toByte())
+        .array()
 
-private fun buildNzl4FooterAad(headerHash: ByteArray): ByteArray =
-    headerHash + "NZL4_FOOTER".toByteArray(Charsets.US_ASCII)
+private fun buildNzl4FooterAad(headerHash: ByteArray): ByteArray = headerHash + "NZL4_FOOTER".toByteArray(Charsets.US_ASCII)
 
 private fun decryptNzl4ChunkInto(
     cipher: Cipher,

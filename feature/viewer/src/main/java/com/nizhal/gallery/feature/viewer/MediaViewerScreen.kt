@@ -3,6 +3,8 @@ package com.nizhal.gallery.feature.viewer
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -19,18 +21,28 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.RotateRight
@@ -43,12 +55,16 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -62,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,11 +87,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -88,11 +108,11 @@ import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
 import com.nizhal.gallery.core.ui.LocalRequestPip
 import com.nizhal.gallery.core.ui.R
-import com.nizhal.gallery.core.ui.components.ConfirmDialog
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.LoadingState
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
@@ -268,6 +288,135 @@ fun MediaViewerScreen(
         )
     }
 
+    val ocrDialogState = uiState.ocrState
+    if (ocrDialogState !is OcrDialogState.Hidden) {
+        val clipboardScope = rememberCoroutineScope()
+        val copiedMessage = stringResource(R.string.text_copied_to_clipboard)
+        val extractedClipLabel = stringResource(R.string.extracted_text_title)
+        AlertDialog(
+            onDismissRequest = viewModel::dismissOcrDialog,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(stringResource(R.string.extracted_text_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        listOf(
+                            OcrLanguageMode.AUTO to R.string.ocr_lang_auto,
+                            OcrLanguageMode.ENGLISH to R.string.ocr_lang_english,
+                            OcrLanguageMode.TAMIL to R.string.ocr_lang_tamil
+                        ).forEach { (mode, labelRes) ->
+                            FilterChip(
+                                selected = uiState.ocrLanguageMode == mode,
+                                onClick = {
+                                    if (uiState.ocrLanguageMode != mode || ocrDialogState !is OcrDialogState.Processing) {
+                                        viewModel.extractTextFromImage(currentItem, mode)
+                                    }
+                                },
+                                label = { Text(stringResource(labelRes)) }
+                            )
+                        }
+                    }
+
+                    when (ocrDialogState) {
+                        is OcrDialogState.Processing -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                                Text(stringResource(R.string.extracting_text))
+                            }
+                        }
+                        is OcrDialogState.Failure -> {
+                            Text(
+                                text = ocrDialogState.message.asString(context),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        is OcrDialogState.Success -> {
+                            if (ocrDialogState.text.isBlank()) {
+                                Text(
+                                    text = stringResource(R.string.no_text_detected),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                var textFieldValue by remember(ocrDialogState.text) {
+                                    mutableStateOf(TextFieldValue(text = ocrDialogState.text))
+                                }
+                                OutlinedTextField(
+                                    value = textFieldValue,
+                                    onValueChange = { updated ->
+                                        textFieldValue = TextFieldValue(
+                                            text = ocrDialogState.text,
+                                            selection = updated.selection,
+                                            composition = updated.composition
+                                        )
+                                    },
+                                    readOnly = true,
+                                    maxLines = 12,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            textFieldValue = TextFieldValue(
+                                                text = ocrDialogState.text,
+                                                selection = TextRange(0, ocrDialogState.text.length)
+                                            )
+                                        }
+                                    ) {
+                                        Text(stringResource(R.string.select_all))
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val cm = context.getSystemService(ClipboardManager::class.java)
+                                            cm?.setPrimaryClip(
+                                                ClipData.newPlainText(extractedClipLabel, ocrDialogState.text)
+                                            )
+                                            clipboardScope.launch {
+                                                snackbarHostState.showSnackbar(copiedMessage)
+                                            }
+                                        }
+                                    ) {
+                                        Text(stringResource(R.string.copy_all))
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, ocrDialogState.text)
+                                            }
+                                            context.startActivity(Intent.createChooser(shareIntent, null))
+                                        }
+                                    ) {
+                                        Text(stringResource(R.string.share))
+                                    }
+                                }
+                            }
+                        }
+                        OcrDialogState.Hidden -> Unit
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissOcrDialog) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
+    }
+
     fun openWithExternal(item: MediaItem) {
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(item.uri, item.mimeType)
@@ -304,7 +453,9 @@ fun MediaViewerScreen(
                         startMuted = uiState.preferences.startVideoMuted,
                         resumePositionMs = if (uiState.preferences.resumeVideoPosition) {
                             viewModel.getPlaybackPosition(item.id)
-                        } else 0L,
+                        } else {
+                            0L
+                        },
                         onSavePosition = { pos -> viewModel.savePlaybackPosition(item.id, pos) },
                         onOpenExternal = { openWithExternal(item) },
                         controlsVisible = !isInPipMode && chromeVisible,
@@ -353,6 +504,9 @@ fun MediaViewerScreen(
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
+                val safeTopInsets = WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .union(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -361,7 +515,7 @@ fun MediaViewerScreen(
                                 listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
                             )
                         )
-                        .statusBarsPadding()
+                        .windowInsetsPadding(safeTopInsets)
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     Row(
@@ -384,6 +538,13 @@ fun MediaViewerScreen(
                             modifier = Modifier.weight(1f)
                         )
                         if (currentItem.isImage) {
+                            IconButton(onClick = { viewModel.extractTextFromImage(currentItem) }) {
+                                Icon(
+                                    imageVector = Icons.Filled.TextFields,
+                                    contentDescription = stringResource(R.string.extract_text),
+                                    tint = Color.White
+                                )
+                            }
                             IconButton(onClick = viewModel::toggleSlideshow) {
                                 Icon(
                                     imageVector = if (uiState.isSlideshowPlaying) Icons.Filled.Stop else Icons.Filled.Slideshow,
@@ -408,6 +569,13 @@ fun MediaViewerScreen(
                                 containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainer
                             ) {
                                 if (currentItem.isImage) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.extract_text)) },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            viewModel.extractTextFromImage(currentItem)
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.rotate_right)) },
                                         onClick = {
@@ -514,7 +682,11 @@ fun MediaViewerScreen(
                             }
                         } else {
                             IconButton(onClick = { viewModel.rotatePreview90() }) {
-                                Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = stringResource(R.string.rotate_right), tint = Color.White)
+                                Icon(
+                                    Icons.AutoMirrored.Filled.RotateRight,
+                                    contentDescription = stringResource(R.string.rotate_right),
+                                    tint = Color.White
+                                )
                             }
                         }
                         IconButton(onClick = { viewModel.toggleFavorite(currentItem) }) {

@@ -107,7 +107,9 @@ interface RecentlyViewedDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: RecentlyViewedEntity)
 
-    @Query("DELETE FROM recently_viewed WHERE mediaId NOT IN (SELECT mediaId FROM recently_viewed ORDER BY lastViewed DESC LIMIT :keepLimit)")
+    @Query(
+        "DELETE FROM recently_viewed WHERE mediaId NOT IN (SELECT mediaId FROM recently_viewed ORDER BY lastViewed DESC LIMIT :keepLimit)"
+    )
     suspend fun pruneOld(keepLimit: Int = 100)
 
     @Query("DELETE FROM recently_viewed")

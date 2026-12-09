@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,12 +53,7 @@ import com.nizhal.gallery.core.ui.asString
  * or erasing permanently (with an explicit second-step confirmation for permanent erase).
  */
 @Composable
-fun DeleteChoiceDialog(
-    itemCount: Int = 1,
-    onMoveToRecycleBin: () -> Unit,
-    onDeletePermanently: () -> Unit,
-    onDismiss: () -> Unit
-) {
+fun DeleteChoiceDialog(itemCount: Int = 1, onMoveToRecycleBin: () -> Unit, onDeletePermanently: () -> Unit, onDismiss: () -> Unit) {
     var confirmPermanent by remember { mutableStateOf(false) }
 
     if (confirmPermanent) {
@@ -172,13 +166,16 @@ fun HashVerificationCard(
 
     val normalized = expectedInput.trim().lowercase().replace(" ", "")
     val matchedAlgo: String? = remember(normalized, md5, sha1, sha256, sha512) {
-        if (normalized.isBlank()) null
-        else when {
-            !md5.isNullOrBlank() && normalized == md5.lowercase() -> "MD5"
-            !sha1.isNullOrBlank() && normalized == sha1.lowercase() -> "SHA-1"
-            !sha256.isNullOrBlank() && normalized == sha256.lowercase() -> "SHA-256"
-            !sha512.isNullOrBlank() && normalized == sha512.lowercase() -> "SHA-512"
-            else -> ""
+        if (normalized.isBlank()) {
+            null
+        } else {
+            when {
+                !md5.isNullOrBlank() && normalized == md5.lowercase() -> "MD5"
+                !sha1.isNullOrBlank() && normalized == sha1.lowercase() -> "SHA-1"
+                !sha256.isNullOrBlank() && normalized == sha256.lowercase() -> "SHA-256"
+                !sha512.isNullOrBlank() && normalized == sha512.lowercase() -> "SHA-512"
+                else -> ""
+            }
         }
     }
 

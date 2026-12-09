@@ -15,12 +15,12 @@ import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
+import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
-import java.util.Locale
 
 const val HIDDEN_FILES_ALBUM_ID = "hidden_files"
 
@@ -37,28 +37,27 @@ interface MediaRepository {
         sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
         searchQuery: String = "",
         includeHidden: Boolean = false
-    ): Flow<PagingData<MediaItem>> =
-        getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).flatMapLatest { list ->
-            val q = searchQuery.trim().lowercase(Locale.getDefault())
-            val filtered = if (q.isEmpty()) {
-                list
-            } else {
-                list.filter {
-                    it.name.lowercase(Locale.getDefault()).contains(q) ||
-                        it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
-                        it.mimeType.lowercase(Locale.getDefault()).contains(q)
-                }
+    ): Flow<PagingData<MediaItem>> = getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).flatMapLatest { list ->
+        val q = searchQuery.trim().lowercase(Locale.getDefault())
+        val filtered = if (q.isEmpty()) {
+            list
+        } else {
+            list.filter {
+                it.name.lowercase(Locale.getDefault()).contains(q) ||
+                    it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
+                    it.mimeType.lowercase(Locale.getDefault()).contains(q)
             }
-            Pager(
-                config = PagingConfig(
-                    pageSize = 90,
-                    prefetchDistance = 45,
-                    initialLoadSize = 180,
-                    enablePlaceholders = false
-                ),
-                pagingSourceFactory = { ListWindowPagingSource(filtered) }
-            ).flow
         }
+        Pager(
+            config = PagingConfig(
+                pageSize = 90,
+                prefetchDistance = 45,
+                initialLoadSize = 180,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = { ListWindowPagingSource(filtered) }
+        ).flow
+    }
 
     suspend fun getFilteredMediaIds(
         filter: MediaFilter = MediaFilter.ALL,
@@ -96,10 +95,7 @@ interface MediaRepository {
 
     fun searchMedia(query: String, includeHidden: Boolean = false): Flow<List<MediaItem>>
 
-    fun getAlbums(
-        sortOrder: AlbumSortOrder = AlbumSortOrder.NAME_ASC,
-        includeHidden: Boolean = false
-    ): Flow<List<Album>>
+    fun getAlbums(sortOrder: AlbumSortOrder = AlbumSortOrder.NAME_ASC, includeHidden: Boolean = false): Flow<List<Album>>
 
     fun getAlbumById(albumId: String): Flow<Album?>
 
@@ -129,10 +125,7 @@ interface MediaRepository {
     suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean = false): Result<Int>
     suspend fun moveMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String): MoveOutcome
     suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome
-    suspend fun backupToLocalTrashAndCreateDeleteIntent(
-        items: List<MediaItem>,
-        moveToTrash: Boolean = true
-    ): DeleteRequestOutcome
+    suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean = true): DeleteRequestOutcome
     suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri>
     suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity)
     suspend fun purgeExpiredTrash(
@@ -143,8 +136,7 @@ interface MediaRepository {
     suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri>
     suspend fun createShareableUri(item: MediaItem, stripGps: Boolean = false): Result<Uri>
     suspend fun computeFileHashes(uri: Uri): FileHashInfo?
-    suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome =
-        DeleteRequestOutcome.Completed(0)
+    suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
     fun clearPendingSystemConfirmation() {}
 }
 

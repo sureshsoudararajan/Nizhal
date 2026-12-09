@@ -18,10 +18,7 @@ interface TrashPurgeEntryPoint {
     fun mediaRepository(): MediaRepository
 }
 
-class TrashPurgeWorker(
-    appContext: Context,
-    workerParams: WorkerParameters
-) : CoroutineWorker(appContext, workerParams) {
+class TrashPurgeWorker(appContext: Context, workerParams: WorkerParameters) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
         return runCatching {

@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.NizhalDatabase
+import java.io.File
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -13,15 +16,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class VaultIndexRebuildTest {
 
-    private fun testKey(): SecretKey =
-        SecretKeySpec(ByteArray(32) { (it * 3 + 7).toByte() }, "AES")
+    private fun testKey(): SecretKey = SecretKeySpec(ByteArray(32) { (it * 3 + 7).toByte() }, "AES")
 
     @Test
     fun `deleting room database and calling rebuildVaultIndex restores vault items with names types and sizes`(): Unit = runBlocking {

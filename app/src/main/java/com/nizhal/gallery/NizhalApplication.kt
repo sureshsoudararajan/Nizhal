@@ -13,16 +13,18 @@ import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.VaultManager
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
 
 @HiltAndroidApp
-class NizhalApplication : Application(), ImageLoaderFactory {
+class NizhalApplication :
+    Application(),
+    ImageLoaderFactory {
 
     @Inject
     lateinit var vaultManager: VaultManager
@@ -92,10 +94,7 @@ class NizhalApplication : Application(), ImageLoaderFactory {
         }
     }
 
-    private fun buildImageLoader(
-        vault: VaultManager,
-        lockManager: AppLockManager
-    ): ImageLoader {
+    private fun buildImageLoader(vault: VaultManager, lockManager: AppLockManager): ImageLoader {
         return ImageLoader.Builder(this)
             .components {
                 add(VaultThumbnailKeyer())

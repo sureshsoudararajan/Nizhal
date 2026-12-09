@@ -32,9 +32,27 @@ class ExtensionsTest {
         assertTrue("video/mp4".isVideoMimeType())
         assertTrue("image/webp".isSupportedMediaType())
         assertTrue("video/mp4".isSupportedMediaType())
+        assertTrue("application/x-matroska".isSupportedMediaType())
         assertEquals("jpg", "photo.JPG".getFileExtension())
         assertEquals("image/jpeg", "jpg".extensionToMimeType())
         assertEquals("video/mp4", "mp4".extensionToMimeType())
+        assertEquals("video/x-matroska", "mkv".extensionToMimeType())
+    }
+
+    @Test
+    fun `video fallback helper identifies mkv and rejects audio or text files`() {
+        assertTrue(isVideoMediaFile(name = "movie.mkv", mimeType = "video/x-matroska"))
+        assertTrue(isVideoMediaFile(name = "movie.MKV", mimeType = "application/x-matroska"))
+        assertTrue(isVideoMediaFile(name = "movie.mkv", mimeType = "application/octet-stream"))
+        assertTrue(isVideoMediaFile(name = "movie.mkv", mimeType = ""))
+        assertTrue(isVideoMediaFile(name = "clip.avi", mimeType = ""))
+        assertTrue(isVideoMediaFile(name = "clip.mov", mimeType = ""))
+        assertTrue(isVideoMediaFile(name = "clip.webm", mimeType = ""))
+        assertFalse(isVideoMediaFile(name = "audio.mka", mimeType = "audio/x-matroska"))
+        assertFalse(isVideoMediaFile(name = "index.ts", mimeType = "text/plain"))
+        assertFalse(isVideoMediaFile(name = "photo.jpg", mimeType = "image/jpeg"))
+        assertEquals("video/x-matroska", resolveVideoMimeType("application/x-matroska", "movie.mkv"))
+        assertEquals("video/x-matroska", resolveVideoMimeType(null, "movie.mkv"))
     }
 
     @Test

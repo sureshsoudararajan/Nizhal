@@ -31,32 +31,21 @@ import com.nizhal.gallery.core.common.formatTimestamp
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.util.Locale
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.Locale
-import javax.inject.Inject
 
-data class InfoEntry(
-    val label: String,
-    val value: String,
-    val monospace: Boolean = false
-)
+data class InfoEntry(val label: String, val value: String, val monospace: Boolean = false)
 
-data class DiagnosticCategory(
-    val id: String,
-    val title: String,
-    val entries: List<InfoEntry>
-)
+data class DiagnosticCategory(val id: String, val title: String, val entries: List<InfoEntry>)
 
-data class DeviceInfoUiState(
-    val isLoading: Boolean = true,
-    val categories: List<DiagnosticCategory> = emptyList()
-)
+data class DeviceInfoUiState(val isLoading: Boolean = true, val categories: List<DiagnosticCategory> = emptyList())
 
 @HiltViewModel
 class DeviceInfoViewModel @Inject constructor(
@@ -250,10 +239,14 @@ class DeviceInfoViewModel @Inject constructor(
         display?.getRealMetrics(metrics)
         val widthPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             wm.currentWindowMetrics.bounds.width()
-        } else metrics.widthPixels
+        } else {
+            metrics.widthPixels
+        }
         val heightPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             wm.currentWindowMetrics.bounds.height()
-        } else metrics.heightPixels
+        } else {
+            metrics.heightPixels
+        }
 
         val refreshRate = display?.refreshRate ?: 60f
         val supportedRates = display?.supportedModes
@@ -263,11 +256,15 @@ class DeviceInfoViewModel @Inject constructor(
         val hdrTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val caps = display?.hdrCapabilities?.supportedHdrTypes ?: intArrayOf()
             if (caps.isEmpty()) "Not supported" else caps.joinToString(", ") { hdrTypeName(it) }
-        } else "Unavailable"
+        } else {
+            "Unavailable"
+        }
 
         val wideColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             if (display?.isWideColorGamut == true) "Supported" else "Not reported"
-        } else "Unavailable"
+        } else {
+            "Unavailable"
+        }
 
         val orientation = when (context.resources.configuration.orientation) {
             Configuration.ORIENTATION_LANDSCAPE -> "Landscape"
@@ -371,7 +368,9 @@ class DeviceInfoViewModel @Inject constructor(
 
         val metered = if (caps != null) {
             if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) "Unmetered" else "Metered"
-        } else "—"
+        } else {
+            "—"
+        }
 
         return DiagnosticCategory(
             id = "network",
@@ -456,13 +455,17 @@ class DeviceInfoViewModel @Inject constructor(
         val pm = context.packageManager
         val hasVulkan = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
-        } else false
+        } else {
+            false
+        }
         val vulkanVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && hasVulkan) {
             pm.systemAvailableFeatures
                 .firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION }
                 ?.version
                 ?.let { v -> "${(v shr 22)}.${(v shr 12) and 0x3FF}.${v and 0xFFF}" } ?: "Supported"
-        } else "Not detected"
+        } else {
+            "Not detected"
+        }
 
         return DiagnosticCategory(
             id = "graphics",

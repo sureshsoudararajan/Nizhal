@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -17,9 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 class AppLockManagerTest {
@@ -226,7 +226,13 @@ class AppLockManagerTest {
 
         // Empty or matching questions
         expectRejected(" ", "validanswer1", "Second question?", "validanswer2", SecurityQuestionValidationError.EMPTY_QUESTIONS)
-        expectRejected("Favorite color?", "blueocean", "  favorite color?  ", "greenvalley", SecurityQuestionValidationError.QUESTIONS_EQUAL)
+        expectRejected(
+            "Favorite color?",
+            "blueocean",
+            "  favorite color?  ",
+            "greenvalley",
+            SecurityQuestionValidationError.QUESTIONS_EQUAL
+        )
 
         // < 6 chars after trim/lowercase
         expectRejected("First school?", "  ab12  ", "Birth city?", "chennai", SecurityQuestionValidationError.ANSWER_TOO_SHORT)
@@ -236,8 +242,20 @@ class AppLockManagerTest {
         expectRejected("First school?", "  Kaveri  ", "Birth city?", "kaveri", SecurityQuestionValidationError.ANSWERS_EQUAL)
 
         // Equal to or substring of question text
-        expectRejected("Favorite childhood pet?", "childhood", "Mother maiden city?", "coimbatore", SecurityQuestionValidationError.ANSWER_IN_QUESTION)
-        expectRejected("Favorite childhood pet?", "shadowdog", "Mother maiden city?", "maiden city", SecurityQuestionValidationError.ANSWER_IN_QUESTION)
+        expectRejected(
+            "Favorite childhood pet?",
+            "childhood",
+            "Mother maiden city?",
+            "coimbatore",
+            SecurityQuestionValidationError.ANSWER_IN_QUESTION
+        )
+        expectRejected(
+            "Favorite childhood pet?",
+            "shadowdog",
+            "Mother maiden city?",
+            "maiden city",
+            SecurityQuestionValidationError.ANSWER_IN_QUESTION
+        )
 
         // Strong valid answers succeed
         assertEquals(null, manager.validateSecurityQuestions("Favorite childhood pet?", "ShadowDog", "Mother maiden city?", "Coimbatore"))

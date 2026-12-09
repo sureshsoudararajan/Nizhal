@@ -23,22 +23,58 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class BiometricSessionFailure {
+    NOT_ENROLLED,
+    KEY_INVALIDATED,
+    CRYPTO_UNAVAILABLE,
+    VERIFICATION_FAILED
+}
+
 /**
  * Hardware-bound Class 3 biometric authentication helper.
  *
- * Every biometric prompt binds an [AndroidKeyStore] AES-256-GCM key configured with
- * `setUserAuthenticationRequired(true)` and `setInvalidatedByBiometricEnrollment(true)`
- * into [BiometricPrompt.CryptoObject]. The authentication callback performs an authenticated
- * cipher operation and verifies the sealed challenge before unlocking.
+ * Security invariants:
+ * - Unlock prompts strictly require an already-enrolled [AndroidKeyStore] AES-256-GCM key
+ *   (`setUserAuthenticationRequired(true)` + `setInvalidatedByBiometricEnrollment(true)`) and a
+ *   valid sealed token record.
+ * - On [KeyPermanentlyInvalidatedException] or missing/corrupt token material during unlock,
+ *   this helper ALWAYS fails closed and NEVER silently replaces the key or auto-enrolls a new
+ *   biometric credential.
+ * - Generating and sealing a new biometric key is only permitted through [showEnrollmentPrompt]
+ *   after the caller has verified the user's PIN/passphrase.
  */
 @Singleton
 class BiometricHelper @Inject constructor(@ApplicationContext private val context: Context) {
     private val secureRandom = SecureRandom()
 
+    @VisibleForTesting
+    internal var keyStoreProvider: (() -> KeyStore)? = null
+
+    @VisibleForTesting
+    internal var unlockCipherInitHook: ((SecretKey, ByteArray) -> Cipher)? = null
+
     fun isBiometricAvailable(): Boolean {
         val manager = BiometricManager.from(context)
         val result = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
         return result == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    fun isBiometricEnrolled(): Boolean {
+        if (loadSealedTokenRecord() == null) return false
+        return getExistingBiometricKeyOrNull() != null
+    }
+
+    fun isBiometricKeyInvalidated(): Boolean {
+        val record = loadSealedTokenRecord() ?: return false
+        val key = getExistingBiometricKeyOrNull() ?: return true
+        return try {
+            initDecryptCipher(key, record.iv)
+            false
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            true
+        } catch (_: GeneralSecurityException) {
+            true
+        }
     }
 
     fun showPrompt(
@@ -47,13 +83,23 @@ class BiometricHelper @Inject constructor(@ApplicationContext private val contex
         subtitle: String,
         negativeButtonText: String,
         onSuccess: () -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        onKeyInvalidated: (() -> Unit)? = null,
+        onUnwrappedVmk: ((ByteArray?) -> Unit)? = null
     ) {
-        val session = runCatching { prepareCryptoSession() }.getOrElse { err ->
-            if (err is KeyPermanentlyInvalidatedException) {
-                resetBiometricKeyMaterial()
+        val (session, failure) = prepareUnlockSession()
+        if (session == null) {
+            if (failure == BiometricSessionFailure.KEY_INVALIDATED ||
+                failure == BiometricSessionFailure.NOT_ENROLLED
+            ) {
+                onKeyInvalidated?.invoke()
             }
-            onError(err.message ?: BIOMETRIC_CRYPTO_UNAVAILABLE)
+            val msg = when (failure) {
+                BiometricSessionFailure.KEY_INVALIDATED -> BIOMETRIC_KEY_INVALIDATED
+                BiometricSessionFailure.NOT_ENROLLED -> BIOMETRIC_NOT_ENROLLED
+                else -> BIOMETRIC_CRYPTO_UNAVAILABLE
+            }
+            onError(msg)
             return
         }
 
@@ -65,10 +111,15 @@ class BiometricHelper @Inject constructor(@ApplicationContext private val contex
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
                     val authedCipher = result.cryptoObject?.cipher
-                    if (authedCipher != null && verifyBiometricCryptoResult(authedCipher, session)) {
+                    val outcome = if (authedCipher != null) {
+                        verifyAndExtractBiometricResult(authedCipher, session)
+                    } else {
+                        null
+                    }
+                    if (outcome != null && outcome.verified) {
+                        onUnwrappedVmk?.invoke(outcome.unwrappedVmk)
                         onSuccess()
                     } else {
-                        resetBiometricKeyMaterial()
                         onError(BIOMETRIC_VERIFICATION_FAILED)
                     }
                 }
@@ -92,36 +143,138 @@ class BiometricHelper @Inject constructor(@ApplicationContext private val contex
         prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(session.cipher))
     }
 
+    /**
+     * Explicit biometric enrollment / re-enrollment flow.
+     * Callers MUST verify the user's PIN/passphrase before invoking this method.
+     */
+    fun showEnrollmentPrompt(
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String,
+        negativeButtonText: String,
+        vmkToSeal: ByteArray? = null,
+        onEnrolled: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val session = runCatching {
+            resetBiometricKeyMaterial()
+            val freshKey = generateFreshBiometricKey()
+            prepareEnrollmentEncryptSession(freshKey, vmkToSeal)
+        }.getOrElse { err ->
+            onError(err.message ?: BIOMETRIC_CRYPTO_UNAVAILABLE)
+            return
+        }
+
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    val authedCipher = result.cryptoObject?.cipher
+                    if (authedCipher != null && verifyBiometricCryptoResult(authedCipher, session)) {
+                        onEnrolled()
+                    } else {
+                        resetBiometricKeyMaterial()
+                        onError(BIOMETRIC_VERIFICATION_FAILED)
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    resetBiometricKeyMaterial()
+                    onError(errString.toString())
+                }
+            }
+        )
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButtonText(negativeButtonText)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .build()
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(session.cipher))
+    }
+
+    /**
+     * Explicit biometric enrollment bound to [appLockManager]'s unlocked or staged VMK.
+     * Refuses enrollment when a credential is configured without verified PIN/passphrase state.
+     */
+    fun showEnrollmentPromptForVault(
+        activity: FragmentActivity,
+        appLockManager: AppLockManager,
+        title: String,
+        subtitle: String,
+        negativeButtonText: String,
+        onMissingPinAuth: () -> Unit,
+        onEnrolled: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val vmk = appLockManager.getStagedOrActiveVmkBytesCopy()
+        if (appLockManager.hasPinConfigured() && vmk == null) {
+            onMissingPinAuth()
+            return
+        }
+        try {
+            showEnrollmentPrompt(
+                activity = activity,
+                title = title,
+                subtitle = subtitle,
+                negativeButtonText = negativeButtonText,
+                vmkToSeal = vmk,
+                onEnrolled = onEnrolled,
+                onError = onError
+            )
+        } finally {
+            vmk?.fill(0)
+        }
+    }
+
     @VisibleForTesting
     internal data class CryptoSession(
         val cipher: Cipher,
         val pendingChallenge: ByteArray?,
         val ciphertext: ByteArray?,
-        val expectedChallengeHash: ByteArray?
+        val expectedChallengeHash: ByteArray?,
+        val pendingVmkBytes: ByteArray? = null
     )
 
-    private fun prepareCryptoSession(): CryptoSession {
-        val key = getOrCreateBiometricKey()
+    internal data class VerifiedBiometricOutcome(val verified: Boolean, val unwrappedVmk: ByteArray?)
+
+    @VisibleForTesting
+    internal fun prepareUnlockSession(): Pair<CryptoSession?, BiometricSessionFailure?> {
         val existingRecord = loadSealedTokenRecord()
-        if (existingRecord != null) {
-            return runCatching {
-                val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, existingRecord.iv))
-                CryptoSession(
-                    cipher = cipher,
-                    pendingChallenge = null,
-                    ciphertext = existingRecord.ciphertext,
-                    expectedChallengeHash = existingRecord.challengeHash
-                )
-            }.getOrElse {
-                resetBiometricKeyMaterial()
-                prepareEnrollmentEncryptSession(getOrCreateBiometricKey())
-            }
+            ?: return null to BiometricSessionFailure.NOT_ENROLLED
+        val existingKey = getExistingBiometricKeyOrNull()
+            ?: return null to BiometricSessionFailure.KEY_INVALIDATED
+
+        return try {
+            val cipher = initDecryptCipher(existingKey, existingRecord.iv)
+            CryptoSession(
+                cipher = cipher,
+                pendingChallenge = null,
+                ciphertext = existingRecord.ciphertext,
+                expectedChallengeHash = existingRecord.challengeHash
+            ) to null
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            // Never reset or auto-replace an invalidated key during unlock; require PIN auth first.
+            null to BiometricSessionFailure.KEY_INVALIDATED
+        } catch (_: GeneralSecurityException) {
+            null to BiometricSessionFailure.KEY_INVALIDATED
+        } catch (_: Throwable) {
+            null to BiometricSessionFailure.CRYPTO_UNAVAILABLE
         }
-        return prepareEnrollmentEncryptSession(key)
     }
 
-    private fun prepareEnrollmentEncryptSession(key: SecretKey): CryptoSession {
+    private fun initDecryptCipher(key: SecretKey, iv: ByteArray): Cipher {
+        unlockCipherInitHook?.let { return it(key, iv) }
+        return Cipher.getInstance(CIPHER_TRANSFORMATION).apply {
+            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        }
+    }
+
+    private fun prepareEnrollmentEncryptSession(key: SecretKey, vmkToSeal: ByteArray? = null): CryptoSession {
         val challenge = ByteArray(CHALLENGE_BYTES).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -129,47 +282,89 @@ class BiometricHelper @Inject constructor(@ApplicationContext private val contex
             cipher = cipher,
             pendingChallenge = challenge,
             ciphertext = null,
-            expectedChallengeHash = null
+            expectedChallengeHash = null,
+            pendingVmkBytes = vmkToSeal?.copyOf()
         )
     }
 
     @VisibleForTesting
     internal fun verifyBiometricCryptoResult(cipher: Cipher, session: CryptoSession): Boolean {
+        return verifyAndExtractBiometricResult(cipher, session)?.verified == true
+    }
+
+    internal fun verifyAndExtractBiometricResult(cipher: Cipher, session: CryptoSession): VerifiedBiometricOutcome? {
         return try {
             val challengeToSeal = session.pendingChallenge
             if (challengeToSeal != null) {
-                val ciphertext = cipher.doFinal(challengeToSeal)
-                val iv = cipher.iv ?: return false
                 val hash = sha256(challengeToSeal)
+                val vmk = session.pendingVmkBytes
+                val plainToSeal = if (vmk != null && vmk.size == VMK_BYTES) {
+                    ByteArray(CHALLENGE_BYTES + VMK_BYTES).apply {
+                        System.arraycopy(challengeToSeal, 0, this, 0, CHALLENGE_BYTES)
+                        System.arraycopy(vmk, 0, this, CHALLENGE_BYTES, VMK_BYTES)
+                    }
+                } else {
+                    challengeToSeal.copyOf()
+                }
+                val ciphertext = try {
+                    cipher.doFinal(plainToSeal)
+                } finally {
+                    plainToSeal.fill(0)
+                }
+                val iv = cipher.iv ?: return null
                 saveSealedTokenRecord(SealedTokenRecord(iv = iv, ciphertext = ciphertext, challengeHash = hash))
-                true
+                VerifiedBiometricOutcome(verified = true, unwrappedVmk = vmk?.copyOf())
             } else {
-                val ciphertext = session.ciphertext ?: return false
-                val expectedHash = session.expectedChallengeHash ?: return false
+                val ciphertext = session.ciphertext ?: return null
+                val expectedHash = session.expectedChallengeHash ?: return null
                 val decrypted = cipher.doFinal(ciphertext)
-                val actualHash = sha256(decrypted)
-                MessageDigest.isEqual(actualHash, expectedHash)
+                try {
+                    if (decrypted.size != CHALLENGE_BYTES && decrypted.size != CHALLENGE_BYTES + VMK_BYTES) {
+                        return null
+                    }
+                    val challengePart = decrypted.copyOfRange(0, CHALLENGE_BYTES)
+                    val actualHash = sha256(challengePart)
+                    challengePart.fill(0)
+                    if (!MessageDigest.isEqual(actualHash, expectedHash)) {
+                        return null
+                    }
+                    val vmk = if (decrypted.size == CHALLENGE_BYTES + VMK_BYTES) {
+                        decrypted.copyOfRange(CHALLENGE_BYTES, decrypted.size)
+                    } else {
+                        null
+                    }
+                    VerifiedBiometricOutcome(verified = true, unwrappedVmk = vmk)
+                } finally {
+                    decrypted.fill(0)
+                }
             }
         } catch (_: GeneralSecurityException) {
-            false
+            null
         }
     }
 
-    @VisibleForTesting
-    internal fun resetBiometricKeyMaterial() {
+    fun resetBiometricKeyMaterial() {
         runCatching { tokenFile().delete() }
         runCatching {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val ks = loadKeyStore()
             if (ks.containsAlias(BIOMETRIC_KEY_ALIAS)) {
                 ks.deleteEntry(BIOMETRIC_KEY_ALIAS)
             }
         }
     }
 
-    private fun getOrCreateBiometricKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (ks.getKey(BIOMETRIC_KEY_ALIAS, null) as? SecretKey)?.let { return it }
+    private fun loadKeyStore(): KeyStore {
+        keyStoreProvider?.let { return it() }
+        return KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
 
+    private fun getExistingBiometricKeyOrNull(): SecretKey? {
+        return runCatching {
+            loadKeyStore().getKey(BIOMETRIC_KEY_ALIAS, null) as? SecretKey
+        }.getOrNull()
+    }
+
+    private fun generateFreshBiometricKey(): SecretKey {
         val specBuilder = KeyGenParameterSpec.Builder(
             BIOMETRIC_KEY_ALIAS,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
@@ -244,7 +439,10 @@ class BiometricHelper @Inject constructor(@ApplicationContext private val contex
         private const val AES_KEY_BITS = 256
         private const val GCM_TAG_BITS = 128
         private const val CHALLENGE_BYTES = 32
+        private const val VMK_BYTES = 32
         private const val SHA256_BYTES = 32
+        internal const val BIOMETRIC_KEY_INVALIDATED = "Biometrics changed on device. Unlock with PIN and re-enroll biometrics."
+        internal const val BIOMETRIC_NOT_ENROLLED = "Biometrics not enrolled. Unlock with PIN and enable biometrics in Settings."
         private const val BIOMETRIC_CRYPTO_UNAVAILABLE = "Hardware biometric key unavailable"
         private const val BIOMETRIC_VERIFICATION_FAILED = "Biometric cryptographic verification failed"
     }

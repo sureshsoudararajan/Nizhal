@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.DateFormatOption
@@ -18,13 +19,13 @@ import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.TimelineGrouping
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "nizhal_user_preferences",
+    name = "nizhal_user_preferences"
 )
 
 enum class ThemeMode {
@@ -56,8 +57,7 @@ enum class ColorPreset(val key: String) {
     DYNAMIC("dynamic");
 
     companion object {
-        fun fromKey(key: String?): ColorPreset =
-            entries.firstOrNull { it.key == key || it.name == key } ?: MATERIAL_PURPLE
+        fun fromKey(key: String?): ColorPreset = entries.firstOrNull { it.key == key || it.name == key } ?: MATERIAL_PURPLE
     }
 }
 
@@ -129,13 +129,22 @@ data class UserPreferences(
     val widgetSource: GalleryWidgetSource = GalleryWidgetSource.RECENT,
     val widgetRefreshHours: Int = 6,
     val widgetShowCaption: Boolean = true,
-    val widgetRespectAppLock: Boolean = true
+    val widgetRespectAppLock: Boolean = true,
+    val expandedSettingsSections: Set<String> = DEFAULT_EXPANDED_SETTINGS_SECTIONS
 )
 
+object SettingsSectionKey {
+    const val BROWSE = "browse"
+    const val VIEWER = "viewer"
+    const val PRIVACY = "privacy"
+    const val LANGUAGE_CACHE = "language_cache"
+    const val WIDGET = "widget"
+}
+
+val DEFAULT_EXPANDED_SETTINGS_SECTIONS: Set<String> = emptySet()
+
 @Singleton
-class UserPreferencesRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
-) {
+class UserPreferencesRepository @Inject constructor(@ApplicationContext private val context: Context) {
     private val dataStore = context.userPreferencesDataStore
 
     private object Keys {
@@ -179,6 +188,7 @@ class UserPreferencesRepository @Inject constructor(
         val WIDGET_REFRESH_HOURS = intPreferencesKey("widget_refresh_hours")
         val WIDGET_SHOW_CAPTION = booleanPreferencesKey("widget_show_caption")
         val WIDGET_RESPECT_APP_LOCK = booleanPreferencesKey("widget_respect_app_lock")
+        val EXPANDED_SETTINGS_SECTIONS = stringSetPreferencesKey("expanded_settings_sections")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -233,7 +243,9 @@ class UserPreferencesRepository @Inject constructor(
                 ?: GalleryWidgetSource.RECENT,
             widgetRefreshHours = prefs[Keys.WIDGET_REFRESH_HOURS] ?: 6,
             widgetShowCaption = prefs[Keys.WIDGET_SHOW_CAPTION] ?: true,
-            widgetRespectAppLock = prefs[Keys.WIDGET_RESPECT_APP_LOCK] ?: true
+            widgetRespectAppLock = prefs[Keys.WIDGET_RESPECT_APP_LOCK] ?: true,
+            expandedSettingsSections = prefs[Keys.EXPANDED_SETTINGS_SECTIONS]
+                ?: DEFAULT_EXPANDED_SETTINGS_SECTIONS
         )
     }
 
@@ -287,19 +299,45 @@ class UserPreferencesRepository @Inject constructor(
             }
         }
     }
-    suspend fun updateGridColumns(columns: Int) { dataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(2, 6) } }
-    suspend fun updateThumbnailSize(size: ThumbnailSize) { dataStore.edit { it[Keys.THUMBNAIL_SIZE] = size.name } }
-    suspend fun updateLayoutType(layout: LayoutType) { dataStore.edit { it[Keys.LAYOUT_TYPE] = layout.name } }
-    suspend fun updateTimelineGrouping(grouping: TimelineGrouping) { dataStore.edit { it[Keys.TIMELINE_GROUPING] = grouping.name } }
-    suspend fun updateMediaSortOrder(order: MediaSortOrder) { dataStore.edit { it[Keys.MEDIA_SORT_ORDER] = order.name } }
-    suspend fun updateAlbumSortOrder(order: AlbumSortOrder) { dataStore.edit { it[Keys.ALBUM_SORT_ORDER] = order.name } }
-    suspend fun updateDateFormat(format: DateFormatOption) { dataStore.edit { it[Keys.DATE_FORMAT] = format.name } }
-    suspend fun updateTimeFormat(format: TimeFormatOption) { dataStore.edit { it[Keys.TIME_FORMAT] = format.name } }
-    suspend fun updateReduceAnimations(reduce: Boolean) { dataStore.edit { it[Keys.REDUCE_ANIMATIONS] = reduce } }
-    suspend fun updateDoubleTapZoom(enabled: Boolean) { dataStore.edit { it[Keys.DOUBLE_TAP_ZOOM] = enabled } }
-    suspend fun updateSwipeNavigate(enabled: Boolean) { dataStore.edit { it[Keys.SWIPE_NAVIGATE] = enabled } }
-    suspend fun updateShowMediaOverlayInfo(show: Boolean) { dataStore.edit { it[Keys.SHOW_MEDIA_OVERLAY_INFO] = show } }
-    suspend fun updateShowHiddenAlbums(show: Boolean) { dataStore.edit { it[Keys.SHOW_HIDDEN_ALBUMS] = show } }
+    suspend fun updateGridColumns(columns: Int) {
+        dataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(2, 6) }
+    }
+    suspend fun updateThumbnailSize(size: ThumbnailSize) {
+        dataStore.edit { it[Keys.THUMBNAIL_SIZE] = size.name }
+    }
+    suspend fun updateLayoutType(layout: LayoutType) {
+        dataStore.edit { it[Keys.LAYOUT_TYPE] = layout.name }
+    }
+    suspend fun updateTimelineGrouping(grouping: TimelineGrouping) {
+        dataStore.edit { it[Keys.TIMELINE_GROUPING] = grouping.name }
+    }
+    suspend fun updateMediaSortOrder(order: MediaSortOrder) {
+        dataStore.edit { it[Keys.MEDIA_SORT_ORDER] = order.name }
+    }
+    suspend fun updateAlbumSortOrder(order: AlbumSortOrder) {
+        dataStore.edit { it[Keys.ALBUM_SORT_ORDER] = order.name }
+    }
+    suspend fun updateDateFormat(format: DateFormatOption) {
+        dataStore.edit { it[Keys.DATE_FORMAT] = format.name }
+    }
+    suspend fun updateTimeFormat(format: TimeFormatOption) {
+        dataStore.edit { it[Keys.TIME_FORMAT] = format.name }
+    }
+    suspend fun updateReduceAnimations(reduce: Boolean) {
+        dataStore.edit { it[Keys.REDUCE_ANIMATIONS] = reduce }
+    }
+    suspend fun updateDoubleTapZoom(enabled: Boolean) {
+        dataStore.edit { it[Keys.DOUBLE_TAP_ZOOM] = enabled }
+    }
+    suspend fun updateSwipeNavigate(enabled: Boolean) {
+        dataStore.edit { it[Keys.SWIPE_NAVIGATE] = enabled }
+    }
+    suspend fun updateShowMediaOverlayInfo(show: Boolean) {
+        dataStore.edit { it[Keys.SHOW_MEDIA_OVERLAY_INFO] = show }
+    }
+    suspend fun updateShowHiddenAlbums(show: Boolean) {
+        dataStore.edit { it[Keys.SHOW_HIDDEN_ALBUMS] = show }
+    }
     suspend fun updateSlideshowSettings(intervalSec: Int, loop: Boolean) {
         dataStore.edit {
             it[Keys.SLIDESHOW_INTERVAL] = intervalSec.coerceIn(1, 30)
@@ -316,19 +354,35 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun updateSubtitleBackground(style: SubtitleBackground) {
         dataStore.edit { it[Keys.SUBTITLE_BACKGROUND] = style.name }
     }
-    suspend fun updateAppLockEnabled(enabled: Boolean) { dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled } }
-    suspend fun updateBiometricEnabled(enabled: Boolean) { dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled } }
-    suspend fun updateVaultAutoLockSeconds(seconds: Int) { dataStore.edit { it[Keys.VAULT_AUTO_LOCK_SEC] = seconds } }
-    suspend fun updateRemoveExifGps(remove: Boolean) { dataStore.edit { it[Keys.REMOVE_EXIF_GPS] = remove } }
-    suspend fun updateShowVaultTab(show: Boolean) { dataStore.edit { it[Keys.SHOW_VAULT_TAB] = show } }
-    suspend fun updateShowManageTab(show: Boolean) { dataStore.edit { it[Keys.SHOW_MANAGE_TAB] = show } }
-    suspend fun updateShowBottomBar(show: Boolean) { dataStore.edit { it[Keys.SHOW_BOTTOM_BAR] = show } }
+    suspend fun updateAppLockEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+    suspend fun updateBiometricEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+    }
+    suspend fun updateVaultAutoLockSeconds(seconds: Int) {
+        dataStore.edit { it[Keys.VAULT_AUTO_LOCK_SEC] = seconds }
+    }
+    suspend fun updateRemoveExifGps(remove: Boolean) {
+        dataStore.edit { it[Keys.REMOVE_EXIF_GPS] = remove }
+    }
+    suspend fun updateShowVaultTab(show: Boolean) {
+        dataStore.edit { it[Keys.SHOW_VAULT_TAB] = show }
+    }
+    suspend fun updateShowManageTab(show: Boolean) {
+        dataStore.edit { it[Keys.SHOW_MANAGE_TAB] = show }
+    }
+    suspend fun updateShowBottomBar(show: Boolean) {
+        dataStore.edit { it[Keys.SHOW_BOTTOM_BAR] = show }
+    }
     suspend fun updateBottomNavOrder(order: List<BottomNavTab>) {
         dataStore.edit {
             it[Keys.BOTTOM_NAV_ORDER] = order.joinToString(",") { tab -> tab.name }
         }
     }
-    suspend fun updateAppLanguage(lang: String) { dataStore.edit { it[Keys.APP_LANGUAGE] = lang } }
+    suspend fun updateAppLanguage(lang: String) {
+        dataStore.edit { it[Keys.APP_LANGUAGE] = lang }
+    }
     suspend fun updateHasPromptedAllFilesAccess(prompted: Boolean) {
         dataStore.edit { it[Keys.PROMPTED_ALL_FILES_ACCESS] = prompted }
     }
@@ -343,5 +397,18 @@ class UserPreferencesRepository @Inject constructor(
     }
     suspend fun updateWidgetRespectAppLock(respect: Boolean) {
         dataStore.edit { it[Keys.WIDGET_RESPECT_APP_LOCK] = respect }
+    }
+    suspend fun updateExpandedSettingsSections(sections: Set<String>) {
+        dataStore.edit { it[Keys.EXPANDED_SETTINGS_SECTIONS] = sections }
+    }
+    suspend fun toggleSettingsSectionExpanded(sectionKey: String) {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.EXPANDED_SETTINGS_SECTIONS] ?: DEFAULT_EXPANDED_SETTINGS_SECTIONS
+            prefs[Keys.EXPANDED_SETTINGS_SECTIONS] = if (sectionKey in current) {
+                current - sectionKey
+            } else {
+                current + sectionKey
+            }
+        }
     }
 }

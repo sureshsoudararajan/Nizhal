@@ -21,21 +21,23 @@ import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
+import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val cacheSizeBytes: Long = 0L,
-    val statusMessage: UiText? = null
+    val statusMessage: UiText? = null,
+    val hasPinConfigured: Boolean = false
 )
 
 @HiltViewModel
@@ -43,7 +45,8 @@ class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesRepository: UserPreferencesRepository,
     private val utilitiesManager: MediaUtilitiesManager,
-    private val widgetController: GalleryWidgetController
+    private val widgetController: GalleryWidgetController,
+    private val appLockManager: AppLockManager
 ) : ViewModel() {
 
     private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
@@ -52,12 +55,14 @@ class SettingsViewModel @Inject constructor(
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.userPreferences,
         cacheSizeBytes,
-        statusMessage
-    ) { prefs, cacheBytes, msg ->
+        statusMessage,
+        appLockManager.hasPinConfiguredFlow
+    ) { prefs, cacheBytes, msg, hasPin ->
         SettingsUiState(
             preferences = prefs,
             cacheSizeBytes = cacheBytes,
-            statusMessage = msg
+            statusMessage = msg,
+            hasPinConfigured = hasPin
         )
     }.stateIn(
         scope = viewModelScope,
@@ -138,7 +143,8 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.updateSlideshowSettings(intervalSec, loop)
     }
 
-    fun setShowVaultTab(show: Boolean) = viewModelScope.launch {
+    fun setShowVaultTab(show: Boolean, verified: Boolean = false) = viewModelScope.launch {
+        if (appLockManager.hasPinConfigured() && !verified) return@launch
         preferencesRepository.updateShowVaultTab(show)
     }
 
@@ -194,9 +200,14 @@ class SettingsViewModel @Inject constructor(
         widgetController.refreshWidgets()
     }
 
-    fun setWidgetRespectAppLock(respect: Boolean) = viewModelScope.launch {
+    fun setWidgetRespectAppLock(respect: Boolean, verified: Boolean = false) = viewModelScope.launch {
+        if (appLockManager.hasPinConfigured() && !verified) return@launch
         preferencesRepository.updateWidgetRespectAppLock(respect)
         widgetController.refreshWidgets()
+    }
+
+    fun toggleSettingsSection(sectionKey: String) = viewModelScope.launch {
+        preferencesRepository.toggleSettingsSectionExpanded(sectionKey)
     }
 
     fun refreshGalleryWidgets() {

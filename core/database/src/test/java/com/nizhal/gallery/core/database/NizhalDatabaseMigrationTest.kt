@@ -8,6 +8,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import com.nizhal.gallery.core.database.security.VaultFieldKeyProvider
 import com.nizhal.gallery.core.database.security.VaultMetadataFieldCipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -20,8 +22,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class NizhalDatabaseMigrationTest {

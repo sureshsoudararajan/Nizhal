@@ -28,6 +28,11 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,11 +40,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 enum class CropAspect(@param:androidx.annotation.StringRes val labelRes: Int, val label: String, val ratio: Float?) {
     FREE(UiR.string.crop_free, "Free", null),
@@ -72,18 +72,9 @@ enum class EditorFrameStyle(@param:androidx.annotation.StringRes val labelRes: I
     POLAROID(UiR.string.editor_frame_polaroid, "Polaroid")
 }
 
-data class StrokePath(
-    val pointsNormalized: List<Offset>,
-    val colorArgb: Int,
-    val strokeWidth: Float
-)
+data class StrokePath(val pointsNormalized: List<Offset>, val colorArgb: Int, val strokeWidth: Float)
 
-data class TextOverlay(
-    val text: String,
-    val colorArgb: Int,
-    val textSizeSp: Float,
-    val yFraction: Float = 0.5f
-)
+data class TextOverlay(val text: String, val colorArgb: Int, val textSizeSp: Float, val yFraction: Float = 0.5f)
 
 data class EditorParams(
     val rotationDegrees: Int = 0,
@@ -109,7 +100,7 @@ data class EditorParams(
     val textOverlays: List<TextOverlay> = emptyList(),
     val watermarkText: String = "",
     val targetWidth: Int? = null,
-    val targetHeight: Int? = null,
+    val targetHeight: Int? = null
 )
 
 data class EditorUiState(
@@ -784,15 +775,21 @@ class EditorViewModel @Inject constructor(
                 val d = src[i + w]
                 val l = src[i - 1]
                 val r = src[i + 1]
-                val rr = ((c shr 16 and 0xFF) * centerWeight - k * (
-                    (u shr 16 and 0xFF) + (d shr 16 and 0xFF) + (l shr 16 and 0xFF) + (r shr 16 and 0xFF)
-                )).toInt().coerceIn(0, 255)
-                val gg = ((c shr 8 and 0xFF) * centerWeight - k * (
-                    (u shr 8 and 0xFF) + (d shr 8 and 0xFF) + (l shr 8 and 0xFF) + (r shr 8 and 0xFF)
-                )).toInt().coerceIn(0, 255)
-                val bb = ((c and 0xFF) * centerWeight - k * (
-                    (u and 0xFF) + (d and 0xFF) + (l and 0xFF) + (r and 0xFF)
-                )).toInt().coerceIn(0, 255)
+                val rr = (
+                    (c shr 16 and 0xFF) * centerWeight - k * (
+                        (u shr 16 and 0xFF) + (d shr 16 and 0xFF) + (l shr 16 and 0xFF) + (r shr 16 and 0xFF)
+                        )
+                    ).toInt().coerceIn(0, 255)
+                val gg = (
+                    (c shr 8 and 0xFF) * centerWeight - k * (
+                        (u shr 8 and 0xFF) + (d shr 8 and 0xFF) + (l shr 8 and 0xFF) + (r shr 8 and 0xFF)
+                        )
+                    ).toInt().coerceIn(0, 255)
+                val bb = (
+                    (c and 0xFF) * centerWeight - k * (
+                        (u and 0xFF) + (d and 0xFF) + (l and 0xFF) + (r and 0xFF)
+                        )
+                    ).toInt().coerceIn(0, 255)
                 val aa = c ushr 24 and 0xFF
                 dst[i] = (aa shl 24) or (rr shl 16) or (gg shl 8) or bb
             }
@@ -814,7 +811,10 @@ class EditorViewModel @Inject constructor(
         for (y in 0 until h) {
             val off = y * w
             for (x in 0 until w) {
-                var aSum = 0; var rSum = 0; var gSum = 0; var bSum = 0
+                var aSum = 0
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
                 for (dx in -r..r) {
                     val sx = (x + dx).coerceIn(0, w - 1)
                     val px = src[off + sx]
@@ -829,7 +829,10 @@ class EditorViewModel @Inject constructor(
         // Vertical pass
         for (x in 0 until w) {
             for (y in 0 until h) {
-                var aSum = 0; var rSum = 0; var gSum = 0; var bSum = 0
+                var aSum = 0
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
                 for (dy in -r..r) {
                     val sy = (y + dy).coerceIn(0, h - 1)
                     val px = tmp[sy * w + x]

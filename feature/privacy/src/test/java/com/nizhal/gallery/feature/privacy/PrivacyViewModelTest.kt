@@ -23,6 +23,8 @@ import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.BiometricHelper
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultManager
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -43,8 +45,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.File
-import javax.crypto.spec.SecretKeySpec
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -75,7 +75,8 @@ class PrivacyViewModelTest {
     private fun buildNoopMediaRepo(media: List<MediaItem>): MediaRepository = object : MediaRepository {
         override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(media)
         override fun getMediaById(id: Long): Flow<MediaItem?> = flowOf(media.find { it.id == id })
-        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
+        override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
+            flowOf(emptyList())
         override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
         override fun getAlbums(sortOrder: AlbumSortOrder, includeHidden: Boolean): Flow<List<Album>> = flowOf(emptyList())
         override fun getAlbumById(albumId: String): Flow<Album?> = flowOf(null)
@@ -96,10 +97,12 @@ class PrivacyViewModelTest {
         override suspend fun setAlbumCover(album: Album, coverUri: String?) {}
         override suspend fun excludeFolder(path: String, bucketId: Long?) {}
         override suspend fun includeFolder(path: String) {}
-        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> = Result.success(0)
+        override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> =
+            Result.success(0)
         override suspend fun moveMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String): MoveOutcome = MoveOutcome.Completed(0)
         override suspend fun renameMediaItem(item: MediaItem, newName: String): RenameOutcome = RenameOutcome.Success
-        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
+        override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome =
+            DeleteRequestOutcome.Completed(0)
         override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> = Result.failure(IllegalStateException())
         override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) {}
         override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = 0
@@ -208,5 +211,96 @@ class PrivacyViewModelTest {
 
         srcFile.delete()
         VaultManager.wipePreviewCaches(app)
+    }
+
+    @Test
+    fun `security toggles reject unverified calls and passphrase setup preserves vault unlock`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = UserPreferencesRepository(app)
+        prefs.updateAppLockEnabled(true)
+        prefs.updateShowVaultTab(true)
+        prefs.updateVaultAutoLockSeconds(0)
+        prefs.updateBiometricEnabled(true)
+
+        val lockPrefs = app.getSharedPreferences("privacy_vm_gate_test_lock", 0).apply { edit().clear().commit() }
+        val appLock = AppLockManager.createForTesting(
+            context = app,
+            overridePrefs = lockPrefs,
+            elapsedRealtimeProvider = { 10_000L },
+            bootCountProvider = { 1 },
+            targetPbkdf2Iterations = 10_000
+        )
+        val dao = MemoryVaultDao()
+        val vault = VaultManager.createForTesting(app, dao, SecretKeySpec(ByteArray(32) { (it + 3).toByte() }, "AES"))
+        val vm = PrivacyViewModel(
+            preferencesRepository = prefs,
+            appLockManager = appLock,
+            vaultManager = vault,
+            biometricHelper = BiometricHelper(app),
+            mediaRepository = buildNoopMediaRepo(emptyList())
+        )
+
+        vm.setPassphrase("nizhal-strong-pass", enableAppLock = true)
+        val stateAfterPass = vm.uiState.first { it.hasPinConfigured && it.generatedRecoveryCode != null }
+        assertTrue(stateAfterPass.preferences.appLockEnabled)
+
+        // Unverified mutations MUST be rejected when a credential is configured
+        vm.toggleAppLock(false, verified = false)
+        vm.disableBiometric(verified = false)
+        vm.setVaultAutoLockSeconds(60, verified = false)
+        vm.toggleShowVaultInNav(false, verified = false)
+        assertTrue(prefs.userPreferences.first().appLockEnabled)
+        assertTrue(prefs.userPreferences.first().biometricEnabled)
+        assertEquals(0, prefs.userPreferences.first().vaultAutoLockSeconds)
+        assertTrue(prefs.userPreferences.first().showVaultTab)
+
+        // Verified mutations succeed cleanly
+        vm.disableBiometric(verified = true)
+        vm.setVaultAutoLockSeconds(60, verified = true)
+        vm.toggleShowVaultInNav(false, verified = true)
+        vm.toggleAppLock(false, verified = true)
+        val updatedPrefs = prefs.userPreferences.first {
+            !it.appLockEnabled && !it.biometricEnabled && it.vaultAutoLockSeconds == 60 && !it.showVaultTab
+        }
+        assertFalse(updatedPrefs.appLockEnabled)
+        assertFalse(updatedPrefs.biometricEnabled)
+        assertEquals(60, updatedPrefs.vaultAutoLockSeconds)
+        assertFalse(updatedPrefs.showVaultTab)
+
+        vm.lockVaultNow()
+        assertFalse(vm.verifyPin("wrong-passphrase", LockTarget.VAULT))
+        assertTrue(vm.verifyPin("nizhal-strong-pass", LockTarget.VAULT))
+
+        // Insert a real vault record and test Decoy PIN isolation
+        dao.insert(
+            VaultMediaEntity(
+                originalMediaId = 7L,
+                originalPath = "/DCIM/secret.jpg",
+                encryptedFileName = "secret.nzl",
+                displayName = "secret.jpg",
+                mimeType = "image/jpeg",
+                sizeBytes = 1234L,
+                isVideo = false,
+                dateAdded = 100L
+            )
+        )
+        assertEquals(1, vm.uiState.first { it.isVaultUnlocked && it.vaultItems.size == 1 }.vaultItems.size)
+
+        vm.setDecoyPin("112233", verified = false)
+        assertFalse(appLock.hasDecoyPinConfigured())
+        vm.setDecoyPin("112233", verified = true)
+        assertTrue(vm.uiState.first { it.hasDecoyPinConfigured }.hasDecoyPinConfigured)
+
+        vm.lockVaultNow()
+        assertTrue(vm.verifyPin("112233", LockTarget.VAULT))
+        val decoyUi = vm.uiState.first { it.isVaultUnlocked }
+        assertTrue("Decoy session must expose 0 real vault items", decoyUi.vaultItems.isEmpty())
+        assertFalse(vm.checkCurrentPin("112233"))
+
+        vm.lockVaultNow()
+        assertTrue(vm.verifyPin("nizhal-strong-pass", LockTarget.VAULT))
+        assertEquals(1, vm.uiState.first { it.isVaultUnlocked && it.vaultItems.size == 1 }.vaultItems.size)
+        vm.disableDecoyPin(verified = true)
+        assertFalse(vm.uiState.first { !it.hasDecoyPinConfigured }.hasDecoyPinConfigured)
     }
 }

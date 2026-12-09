@@ -47,10 +47,7 @@ fun Long.formatTime(pattern: String = Constants.TIME_FORMAT_12H): String {
 /**
  * Formats a timestamp (millis) to a date and time string.
  */
-fun Long.formatDateTime(
-    datePattern: String = Constants.DATE_FORMAT_DEFAULT,
-    timePattern: String = Constants.TIME_FORMAT_12H
-): String {
+fun Long.formatDateTime(datePattern: String = Constants.DATE_FORMAT_DEFAULT, timePattern: String = Constants.TIME_FORMAT_12H): String {
     return "${this.formatDate(datePattern)} ${this.formatTime(timePattern)}"
 }
 
@@ -113,7 +110,46 @@ fun String.isVideoMimeType(): Boolean {
  */
 fun String.isSupportedMediaType(): Boolean {
     return this in Constants.SUPPORTED_IMAGE_MIME_TYPES ||
-            this in Constants.SUPPORTED_VIDEO_MIME_TYPES
+        this in Constants.SUPPORTED_VIDEO_MIME_TYPES ||
+        this in Constants.VIDEO_CONTAINER_MIME_ALIASES
+}
+
+/**
+ * Returns true if the given filename/path or MIME type represents a video file,
+ * handling missing or misclassified container MIME types such as Matroska (.mkv).
+ */
+fun isVideoMediaFile(name: String, path: String = "", mimeType: String = ""): Boolean {
+    val normMime = mimeType.trim().lowercase(Locale.US)
+    val ext = name.getFileExtension().ifBlank { path.getFileExtension() }
+    if (ext in Constants.NON_VIDEO_EXTENSIONS) return false
+    if (normMime.startsWith("image/") || normMime.startsWith("audio/") || normMime.startsWith("text/")) {
+        return false
+    }
+    if (normMime.startsWith("video/")) return true
+    if (normMime in Constants.VIDEO_CONTAINER_MIME_ALIASES) {
+        return ext.isBlank() || ext in Constants.SUPPORTED_VIDEO_EXTENSIONS
+    }
+    return ext in Constants.SUPPORTED_VIDEO_EXTENSIONS
+}
+
+/**
+ * Normalizes a video MIME type using the file extension when MediaStore provides an empty,
+ * generic (`application/octet-stream`), or non-`video/` container MIME type.
+ */
+fun resolveVideoMimeType(rawMimeType: String?, name: String, path: String = ""): String {
+    val cleaned = rawMimeType?.trim().orEmpty()
+    val lower = cleaned.lowercase(Locale.US)
+    val ext = name.getFileExtension().ifBlank { path.getFileExtension() }
+    if (lower.startsWith("video/") && lower != "video/*") {
+        return cleaned
+    }
+    if (ext in Constants.SUPPORTED_VIDEO_EXTENSIONS) {
+        return ext.extensionToMimeType()
+    }
+    if (lower == "application/x-matroska" || lower == "application/matroska") {
+        return "video/x-matroska"
+    }
+    return cleaned.takeIf { lower.startsWith("video/") } ?: "video/*"
 }
 
 /**
@@ -142,13 +178,23 @@ fun String.extensionToMimeType(): String {
         "bmp" -> "image/bmp"
         "heif" -> "image/heif"
         "heic" -> "image/heic"
+        "avif" -> "image/avif"
+        "dng" -> "image/x-adobe-dng"
         "svg" -> "image/svg+xml"
         "mp4" -> "video/mp4"
-        "3gp" -> "video/3gpp"
-        "avi" -> "video/avi"
-        "mkv" -> "video/x-matroska"
+        "m4v" -> "video/m4v"
+        "3gp", "3gpp" -> "video/3gpp"
+        "3g2" -> "video/3gpp2"
+        "avi", "divx" -> "video/avi"
+        "mkv", "mk3d" -> "video/x-matroska"
         "webm" -> "video/webm"
         "mov" -> "video/quicktime"
+        "ts", "m2ts", "mts" -> "video/mp2t"
+        "flv" -> "video/x-flv"
+        "wmv" -> "video/x-ms-wmv"
+        "asf" -> "video/x-ms-asf"
+        "mpg", "mpeg", "vob" -> "video/mpeg"
+        "ogv" -> "video/ogg"
         else -> "application/octet-stream"
     }
 }
@@ -157,7 +203,7 @@ fun String.extensionToMimeType(): String {
  * Returns dimension string "W × H".
  */
 fun Pair<Int, Int>.formatDimensions(): String {
-    return "${first} × ${second}"
+    return "$first × $second"
 }
 
 /**
@@ -172,11 +218,7 @@ fun Pair<Int, Int>.aspectRatio(): Float {
  * Sanitizes a user/MediaStore-supplied filename so it cannot contain path separators, traversal
  * segments, control/NUL characters, or exceed safe filesystem filename limits.
  */
-fun sanitizeFileName(
-    raw: String,
-    fallback: String = "media",
-    maxLength: Int = 120
-): String {
+fun sanitizeFileName(raw: String, fallback: String = "media", maxLength: Int = 120): String {
     val safeFallback = fallback.ifBlank { "media" }
     val cleaned = raw
         .filterNot { it.code < 0x20 || it.code == 0x7F }

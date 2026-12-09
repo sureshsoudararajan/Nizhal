@@ -4,8 +4,7 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:clipToOutline="true"
+    android:background="@android:color/transparent"
     tools:targetApi="s">
 
     <ImageView
@@ -13,12 +12,13 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="@string/widget_gallery_title"
-        android:scaleType="centerCrop" />
+        android:scaleType="fitCenter" />
 
     <LinearLayout
         android:id="@+id/widget_empty_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:background="@drawable/widget_bg"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="16dp"
@@ -44,14 +44,17 @@
 
     <LinearLayout
         android:id="@+id/widget_caption_container"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:background="@drawable/widget_caption_scrim"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/widget_btn_bg"
         android:paddingStart="12dp"
-        android:paddingTop="18dp"
+        android:paddingTop="5dp"
         android:paddingEnd="12dp"
-        android:paddingBottom="10dp">
+        android:paddingBottom="5dp">
 
         <TextView
             android:id="@+id/widget_caption"
@@ -63,17 +66,5 @@
             android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
-
-    <ImageButton
-        android:id="@+id/widget_next_btn"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_gravity="top|end"
-        android:layout_margin="10dp"
-        android:background="@drawable/widget_btn_bg"
-        android:contentDescription="@string/widget_next_photo"
-        android:padding="8dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_widget_refresh" />
 
 </FrameLayout>

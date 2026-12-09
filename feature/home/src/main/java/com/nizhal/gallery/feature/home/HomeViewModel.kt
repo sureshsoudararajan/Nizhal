@@ -1,6 +1,5 @@
 package com.nizhal.gallery.feature.home
 
-import android.content.Intent
 import android.content.IntentSender
 import android.net.Uri
 import androidx.compose.runtime.Stable
@@ -26,6 +25,8 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultSourceDescriptor
 import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -39,22 +40,14 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.util.concurrent.ConcurrentHashMap
-import javax.inject.Inject
 
 @Stable
 sealed interface HomeTimelineItem {
     val stableKey: Any
 
-    data class Header(
-        override val stableKey: String,
-        val dateLabel: String
-    ) : HomeTimelineItem
+    data class Header(override val stableKey: String, val dateLabel: String) : HomeTimelineItem
 
-    data class Media(
-        val item: MediaItem,
-        val dateLabel: String
-    ) : HomeTimelineItem {
+    data class Media(val item: MediaItem, val dateLabel: String) : HomeTimelineItem {
         override val stableKey: Long get() = item.id
     }
 }
@@ -158,6 +151,7 @@ class HomeViewModel @Inject constructor(
         val filter = values[1] as MediaFilter
         val query = values[2] as String
         val searchOn = values[3] as Boolean
+
         @Suppress("UNCHECKED_CAST")
         val selected = values[4] as Set<Long>
         val statusMsg = values[5] as UiText?
@@ -178,11 +172,7 @@ class HomeViewModel @Inject constructor(
         initialValue = HomeUiState()
     )
 
-    private data class QueryConfig(
-        val filter: MediaFilter,
-        val searchQuery: String,
-        val prefs: UserPreferences
-    )
+    private data class QueryConfig(val filter: MediaFilter, val searchQuery: String, val prefs: UserPreferences)
 
     fun refresh() {
         viewModelScope.launch {
@@ -310,7 +300,8 @@ class HomeViewModel @Inject constructor(
                     displayName = item.name,
                     mimeType = item.mimeType,
                     sizeBytes = item.size,
-                    isVideo = item.isVideo
+                    isVideo = item.isVideo,
+                    originalTimestampMs = item.effectiveTimestampMillis
                 )
             }
             val batch = vaultManager.encryptBatchDetailed(descriptors, maxConcurrency = 2)

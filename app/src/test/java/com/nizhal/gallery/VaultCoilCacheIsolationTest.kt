@@ -14,6 +14,9 @@ import com.nizhal.gallery.core.database.entity.VaultMediaEntity
 import com.nizhal.gallery.core.security.LockTarget
 import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.security.VaultThumbnailRequest
+import java.io.ByteArrayOutputStream
+import java.io.File
+import javax.crypto.KeyGenerator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,9 +31,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
-import java.io.ByteArrayOutputStream
-import java.io.File
-import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 class VaultCoilCacheIsolationTest {
@@ -55,10 +55,7 @@ class VaultCoilCacheIsolationTest {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun executeWhilePumpingLooper(
-        imageLoader: ImageLoader,
-        request: ImageRequest
-    ): ImageResult {
+    private fun executeWhilePumpingLooper(imageLoader: ImageLoader, request: ImageRequest): ImageResult {
         val result = CompletableDeferred<Result<ImageResult>>()
         CoroutineScope(Dispatchers.IO).launch {
             result.complete(runCatching { imageLoader.execute(request) })

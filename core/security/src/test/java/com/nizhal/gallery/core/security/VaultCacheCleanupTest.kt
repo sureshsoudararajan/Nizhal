@@ -6,6 +6,10 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import java.io.ByteArrayOutputStream
+import java.io.File
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -15,10 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.ByteArrayOutputStream
-import java.io.File
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class VaultCacheCleanupTest {
@@ -46,8 +46,7 @@ class VaultCacheCleanupTest {
         }
     }
 
-    private fun testAesKey(): SecretKey =
-        SecretKeySpec(ByteArray(32) { (it + 11).toByte() }, "AES")
+    private fun testAesKey(): SecretKey = SecretKeySpec(ByteArray(32) { (it + 11).toByte() }, "AES")
 
     private fun sampleJpegBytes(): ByteArray {
         val bmp = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)

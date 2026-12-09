@@ -43,7 +43,7 @@ data class BottomNavItem(
     @StringRes val labelRes: Int,
     val route: String,
     val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
 )
 
 private val navRegistry = mapOf(
@@ -84,11 +84,7 @@ private val navRegistry = mapOf(
     )
 )
 
-fun buildNavItems(
-    order: List<BottomNavTab>,
-    showManageTab: Boolean,
-    showVaultTab: Boolean = true
-): List<BottomNavItem> {
+fun buildNavItems(order: List<BottomNavTab>, showManageTab: Boolean, showVaultTab: Boolean = true): List<BottomNavItem> {
     return order.filter { tab ->
         (showManageTab || tab != BottomNavTab.FILES) &&
             (showVaultTab || tab != BottomNavTab.VAULT)
@@ -100,7 +96,7 @@ fun NizhalBottomNavigation(
     items: List<BottomNavItem>,
     currentRoute: String?,
     onItemSelected: (BottomNavItem) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier
 ) {
     val extended = LocalNizhalColors.current
     val containerColor = if (extended.isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainer
@@ -108,7 +104,7 @@ fun NizhalBottomNavigation(
     NavigationBar(
         modifier = modifier,
         containerColor = containerColor,
-        tonalElevation = if (extended.isAmoled) 0.dp else 3.dp,
+        tonalElevation = if (extended.isAmoled) 0.dp else 3.dp
     ) {
         items.forEach { item ->
             val selected = currentRoute == item.route
@@ -118,9 +114,9 @@ fun NizhalBottomNavigation(
                 targetValue = if (selected && !extended.reduceAnimations) 1.08f else 1.0f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessLow,
+                    stiffness = Spring.StiffnessLow
                 ),
-                label = "navIconScale",
+                label = "navIconScale"
             )
 
             val iconTint by animateColorAsState(
@@ -129,7 +125,7 @@ fun NizhalBottomNavigation(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                label = "navIconTint",
+                label = "navIconTint"
             )
 
             NavigationBarItem(
@@ -142,13 +138,13 @@ fun NizhalBottomNavigation(
                         tint = iconTint,
                         modifier = Modifier
                             .size(24.dp)
-                            .scale(scale),
+                            .scale(scale)
                     )
                 },
                 label = {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
@@ -156,8 +152,8 @@ fun NizhalBottomNavigation(
                     selectedTextColor = MaterialTheme.colorScheme.primary,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                ),
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                )
             )
         }
     }

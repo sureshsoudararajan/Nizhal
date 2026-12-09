@@ -7,21 +7,30 @@ import android.provider.Settings
 import android.util.Base64
 import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
-import java.security.SecureRandom
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.PBEKeySpec
-import javax.inject.Inject
-import javax.inject.Singleton
 
 enum class LockTarget {
     APP,
     VAULT
+}
+
+enum class CredentialMode {
+    PIN,
+    PASSPHRASE
 }
 
 enum class SecurityQuestionValidationError {
@@ -32,14 +41,14 @@ enum class SecurityQuestionValidationError {
     ANSWER_IN_QUESTION
 }
 
-data class LockoutState(
-    val failedAttempts: Int = 0,
-    val remainingLockoutMs: Long = 0L
-) {
+data class LockoutState(val failedAttempts: Int = 0, val remainingLockoutMs: Long = 0L) {
     val isLockedOut: Boolean get() = remainingLockoutMs > 0L
     val remainingSecondsCeil: Long get() = if (remainingLockoutMs <= 0L) 0L else (remainingLockoutMs + 999L) / 1000L
 }
 
+enum class VaultSessionMode { LOCKED, REAL, DECOY }
+
+@Suppress("LargeClass")
 @Singleton
 class AppLockManager @VisibleForTesting internal constructor(
     private val context: Context,
@@ -95,36 +104,100 @@ class AppLockManager @VisibleForTesting internal constructor(
     val lockResetRequiredNotice: StateFlow<Boolean>
         get() = secureStore?.lockResetRequiredNotice ?: noResetNoticeFlow
 
+    val lockStoreStatus: StateFlow<LockStoreStatus>
+        get() = secureStore?.storeStatus ?: readyStoreStatusFlow
+
     private val noResetNoticeFlow = MutableStateFlow(false).asStateFlow()
+    private val readyStoreStatusFlow = MutableStateFlow(LockStoreStatus.READY).asStateFlow()
+
+    private val _biometricInvalidated = MutableStateFlow(false)
+    val biometricInvalidated: StateFlow<Boolean> = _biometricInvalidated.asStateFlow()
+
+    private val pinConfiguredState: MutableStateFlow<Boolean> by lazy {
+        MutableStateFlow(hasPinConfigured())
+    }
+    val hasPinConfiguredFlow: StateFlow<Boolean> get() = pinConfiguredState.asStateFlow()
+
+    private val vmkLock = Any()
+
+    @Volatile
+    private var activeVaultMasterKeyBytes: ByteArray? = null
+
+    @Volatile
+    private var stagedCredentialChangeVmkBytes: ByteArray? = null
 
     /**
-     * Initializes encrypted lock preferences off the caller's UI thread and runs one-time
-     * migration or corruption recovery without crashing app startup.
+     * Initializes encrypted lock preferences off the caller's UI thread.
+     * Any lock-store read/decryption failure fails closed without clearing existing vault data.
      */
     suspend fun warmUp() = withContext(Dispatchers.IO) {
         secureStore?.warmUp()
         _isAppUnlocked.value = computeColdStartUnlockedState()
+        pinConfiguredState.value = hasPinConfigured()
+        _biometricInvalidated.value = if (isStoreCorrupted()) {
+            false
+        } else {
+            prefs.getBoolean(KEY_BIOMETRIC_INVALIDATED, false)
+        }
         refreshLockoutState()
+    }
+
+    fun isStoreCorrupted(): Boolean = secureStore?.storeStatus?.value == LockStoreStatus.CORRUPTED_LOCKED
+
+    fun retryCorruptedStore(): LockStoreStatus {
+        val status = secureStore?.retryLoad() ?: LockStoreStatus.READY
+        _isAppUnlocked.value = computeColdStartUnlockedState()
+        pinConfiguredState.value = hasPinConfigured()
+        _biometricInvalidated.value = if (status == LockStoreStatus.CORRUPTED_LOCKED) {
+            false
+        } else {
+            prefs.getBoolean(KEY_BIOMETRIC_INVALIDATED, false)
+        }
+        refreshLockoutState()
+        return status
+    }
+
+    fun performConfirmedDestructiveReset(wipeVaultData: () -> Unit) {
+        clearAllVmkMemory()
+        secureStore?.performConfirmedDestructiveReset(wipeVaultData)
+        if (secureStore == null) {
+            wipeVaultData()
+            prefs.edit().clear().commit()
+        }
+        _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
+        pinConfiguredState.value = false
+        _biometricInvalidated.value = false
+        _isAppUnlocked.value = true
+        setVaultLocked()
     }
 
     fun acknowledgeLockResetNotice() {
         secureStore?.acknowledgeResetNotice()
     }
 
+    fun markBiometricInvalidated(invalidated: Boolean) {
+        if (isStoreCorrupted()) return
+        prefs.edit().putBoolean(KEY_BIOMETRIC_INVALIDATED, invalidated).commit()
+        _biometricInvalidated.value = invalidated
+    }
+
     fun setAppLockEnabled(enabled: Boolean) {
+        if (isStoreCorrupted()) return
         prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).commit()
-        if (!enabled) {
+        if (!enabled && !isStoreCorrupted()) {
             _isAppUnlocked.value = true
         }
     }
 
     fun syncAppLockEnabled(enabled: Boolean) {
+        if (isStoreCorrupted()) return
         if (prefs.getBoolean(KEY_APP_LOCK_ENABLED, false) != enabled) {
             prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).commit()
         }
     }
 
     private fun computeColdStartUnlockedState(): Boolean {
+        if (isStoreCorrupted()) return false
         if (!hasPinConfigured()) return true
         val appLockEnabled = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
         return !appLockEnabled
@@ -137,6 +210,9 @@ class AppLockManager @VisibleForTesting internal constructor(
 
     private val _isVaultUnlocked = MutableStateFlow(false)
     val isVaultUnlocked: StateFlow<Boolean> = _isVaultUnlocked.asStateFlow()
+
+    private val _vaultSessionMode = MutableStateFlow(VaultSessionMode.LOCKED)
+    val vaultSessionMode: StateFlow<VaultSessionMode> = _vaultSessionMode.asStateFlow()
 
     private val _lockoutState: MutableStateFlow<LockoutState> by lazy {
         MutableStateFlow(computeAndSyncLockoutState())
@@ -151,23 +227,37 @@ class AppLockManager @VisibleForTesting internal constructor(
     private var lastVaultExitTimestamp: Long = UNSET_TIMESTAMP
 
     fun hasPinConfigured(): Boolean {
+        if (isStoreCorrupted()) return false
         return !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
     }
 
+    fun hasDecoyPinConfigured(): Boolean {
+        if (isStoreCorrupted()) return false
+        return hasPinConfigured() && !prefs.getString(KEY_DECOY_PIN_HASH, null).isNullOrBlank()
+    }
+
+    fun getCredentialMode(): CredentialMode {
+        val raw = prefs.getString(KEY_CREDENTIAL_MODE, null)
+        return CredentialMode.entries.firstOrNull { it.name == raw } ?: CredentialMode.PIN
+    }
+
     /**
-     * Returns configured PIN length. Preserves legacy 4..8 range (e.g., 5/7/8-digit PINs created
-     * by earlier versions) while new PIN creation in [setPin] is strictly 4 or 6 digits.
+     * Returns configured PIN length. Preserves legacy 4..8 range while defaulting new setups
+     * to 6 digits (existing unmigrated PINs with no saved length default to 4).
      */
     fun getConfiguredPinLength(): Int {
         val saved = prefs.getInt(KEY_PIN_LENGTH, 0)
-        return if (saved in 4..8) saved else 4
+        if (saved in 4..8) return saved
+        return if (hasPinConfigured()) 4 else DEFAULT_PIN_LENGTH
     }
 
     fun hasRecoveryCodeConfigured(): Boolean {
+        if (isStoreCorrupted()) return false
         return !prefs.getString(KEY_RECOVERY_HASH, null).isNullOrBlank()
     }
 
     fun hasSecurityQuestionsConfigured(): Boolean {
+        if (isStoreCorrupted()) return false
         return !prefs.getString(KEY_SQ_Q1, null).isNullOrBlank() &&
             !prefs.getString(KEY_SQ_A1_HASH, null).isNullOrBlank() &&
             !prefs.getString(KEY_SQ_Q2, null).isNullOrBlank() &&
@@ -175,12 +265,59 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun getSecurityQuestions(): Pair<String, String>? {
+        if (isStoreCorrupted()) return null
         val q1 = prefs.getString(KEY_SQ_Q1, null)?.takeIf { it.isNotBlank() } ?: return null
         val q2 = prefs.getString(KEY_SQ_Q2, null)?.takeIf { it.isNotBlank() } ?: return null
         return q1 to q2
     }
 
+    /**
+     * Returns the in-memory Vault Master Key ONLY while the Private Vault is actively unlocked.
+     */
+    internal fun getActiveVaultMasterKey(): SecretKey? {
+        if (!_isVaultUnlocked.value || _vaultSessionMode.value != VaultSessionMode.REAL || isStoreCorrupted()) {
+            return null
+        }
+        synchronized(vmkLock) {
+            val raw = activeVaultMasterKeyBytes ?: return null
+            if (raw.size != VMK_BYTES) return null
+            return SecretKeySpec(raw, "AES")
+        }
+    }
+
+    internal fun getActiveVaultMasterKeyBytesCopy(): ByteArray? {
+        if (!_isVaultUnlocked.value || _vaultSessionMode.value != VaultSessionMode.REAL || isStoreCorrupted()) {
+            return null
+        }
+        synchronized(vmkLock) {
+            return activeVaultMasterKeyBytes?.copyOf()
+        }
+    }
+
+    internal fun getStagedOrActiveVmkBytesCopy(): ByteArray? {
+        if (isStoreCorrupted()) return null
+        synchronized(vmkLock) {
+            val active = if (_isVaultUnlocked.value) activeVaultMasterKeyBytes else null
+            return (active ?: stagedCredentialChangeVmkBytes)?.copyOf()
+        }
+    }
+
+    fun promoteStagedVmkToVaultUnlock() {
+        if (isStoreCorrupted()) return
+        synchronized(vmkLock) {
+            val staged = stagedCredentialChangeVmkBytes ?: return
+            activeVaultMasterKeyBytes?.fill(0)
+            activeVaultMasterKeyBytes = staged.copyOf()
+        }
+        applyUnlock(LockTarget.VAULT)
+    }
+
     fun refreshLockoutState(): LockoutState {
+        if (isStoreCorrupted()) {
+            val state = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
+            _lockoutState.value = state
+            return state
+        }
         val synced = computeAndSyncLockoutState()
         _lockoutState.value = synced
         return synced
@@ -191,49 +328,114 @@ class AppLockManager @VisibleForTesting internal constructor(
     fun isLockedOut(): Boolean = refreshLockoutState().isLockedOut
 
     /**
-     * Stores a salted PBKDF2-HMAC-SHA256 hash of a 4- or 6-digit [pin] and returns a freshly
-     * generated one-time offline recovery code.
+     * Stores a salted PBKDF2-HMAC-SHA256 hash of a 4- or 6-digit [pin], wraps (or re-wraps)
+     * the Vault Master Key under the PIN and freshly generated recovery code, and returns the
+     * one-time offline recovery code.
      */
     fun setPin(pin: String): String {
         require((pin.length == 4 || pin.length == 6) && pin.all { it.isDigit() }) {
             "PIN must be strictly 4 or 6 digits"
         }
-        val pinRecord = encodeVersionedHash(pin.toCharArray())
-        val recoveryCode = generateRecoveryCode()
-        val recoveryRecord = encodeVersionedHash(recoveryCode.toCharArray())
-
-        prefs.edit()
-            .remove(KEY_PIN_SALT)
-            .putString(KEY_PIN_HASH, pinRecord)
-            .putInt(KEY_PIN_LENGTH, pin.length)
-            .remove(KEY_RECOVERY_SALT)
-            .putString(KEY_RECOVERY_HASH, recoveryRecord)
-            .remove(KEY_FAILED_ATTEMPTS)
-            .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
-            .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
-            .remove(KEY_LOCKOUT_DURATION_MS)
-            .remove(KEY_LOCKOUT_BOOT_COUNT)
-            .commit()
-
-        _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
-        // Configuring/updating PIN unlocks the active session safely without cross-unlocking Vault from App lock
-        _isAppUnlocked.value = true
-        _isVaultUnlocked.value = true
-        lastVaultExitTimestamp = UNSET_TIMESTAMP
-        lastBackgroundTimestamp = UNSET_TIMESTAMP
-        return recoveryCode
+        return configureCredentialInternal(
+            secret = pin,
+            mode = CredentialMode.PIN,
+            pinLength = pin.length
+        )
     }
 
     suspend fun setPinOffMain(pin: String): String = withContext(Dispatchers.Default) {
         setPin(pin)
     }
 
-    fun validateSecurityQuestions(
-        q1: String,
-        a1: String,
-        q2: String,
-        a2: String
-    ): SecurityQuestionValidationError? {
+    /**
+     * Configures an alphanumeric passphrase (minimum 6 characters) as the vault credential,
+     * deriving both verification hash and Vault Master Key KEK via PBKDF2-HMAC-SHA256.
+     */
+    fun setPassphrase(passphrase: String): String {
+        val trimmed = passphrase.trim()
+        require(trimmed.length >= MIN_PASSPHRASE_LENGTH) {
+            "Passphrase must be at least $MIN_PASSPHRASE_LENGTH characters"
+        }
+        return configureCredentialInternal(
+            secret = trimmed,
+            mode = CredentialMode.PASSPHRASE,
+            pinLength = DEFAULT_PIN_LENGTH
+        )
+    }
+
+    suspend fun setPassphraseOffMain(passphrase: String): String = withContext(Dispatchers.Default) {
+        setPassphrase(passphrase)
+    }
+
+    private fun configureCredentialInternal(secret: String, mode: CredentialMode, pinLength: Int): String {
+        check(!isStoreCorrupted()) { "Cannot configure credentials while lock store is unreadable" }
+        val secretChars = secret.toCharArray()
+        require(!hasDecoyPinConfigured() || !verifyDecoyPinRaw(secretChars)) {
+            "Primary credential cannot match the Decoy PIN"
+        }
+        val recoveryCode = generateRecoveryCode()
+        val recoveryChars = recoveryCode.toCharArray()
+
+        val vmkBytes = resolveOrCreateVmkForCredentialWrite()
+        try {
+            val pinRecord = encodeVersionedHash(secretChars)
+            val recoveryRecord = encodeVersionedHash(recoveryChars)
+            val vmkPinSlot = wrapVmkWithSecret(vmkBytes, secretChars, AAD_VMK_PIN)
+            val vmkRecoverySlot = wrapVmkWithSecret(vmkBytes, recoveryChars, AAD_VMK_RECOVERY)
+
+            val committed = prefs.edit()
+                .remove(KEY_PIN_SALT)
+                .putString(KEY_PIN_HASH, pinRecord)
+                .putInt(KEY_PIN_LENGTH, pinLength)
+                .putString(KEY_CREDENTIAL_MODE, mode.name)
+                .putString(KEY_VMK_PIN_SLOT, vmkPinSlot)
+                .remove(KEY_RECOVERY_SALT)
+                .putString(KEY_RECOVERY_HASH, recoveryRecord)
+                .putString(KEY_VMK_RECOVERY_SLOT, vmkRecoverySlot)
+                .remove(KEY_FAILED_ATTEMPTS)
+                .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
+                .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
+                .remove(KEY_LOCKOUT_DURATION_MS)
+                .remove(KEY_LOCKOUT_BOOT_COUNT)
+                .commit()
+            check(committed) { "Failed to persist encrypted lock credentials" }
+
+            synchronized(vmkLock) {
+                activeVaultMasterKeyBytes?.fill(0)
+                activeVaultMasterKeyBytes = vmkBytes.copyOf()
+                stagedCredentialChangeVmkBytes?.fill(0)
+                stagedCredentialChangeVmkBytes = null
+            }
+            _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
+            pinConfiguredState.value = true
+            _vaultSessionMode.value = VaultSessionMode.REAL
+            _isAppUnlocked.value = true
+            _isVaultUnlocked.value = true
+            lastVaultExitTimestamp = UNSET_TIMESTAMP
+            lastBackgroundTimestamp = UNSET_TIMESTAMP
+            return recoveryCode
+        } finally {
+            secretChars.fill('\u0000')
+            recoveryChars.fill('\u0000')
+            vmkBytes.fill(0)
+        }
+    }
+
+    private fun resolveOrCreateVmkForCredentialWrite(): ByteArray {
+        synchronized(vmkLock) {
+            val existingInMem = activeVaultMasterKeyBytes ?: stagedCredentialChangeVmkBytes
+            if (existingInMem != null && existingInMem.size == VMK_BYTES) {
+                return existingInMem.copyOf()
+            }
+        }
+        val existingSlot = prefs.getString(KEY_VMK_PIN_SLOT, null)
+        check(existingSlot.isNullOrBlank()) {
+            "Existing Vault Master Key must be verified before replacing credentials"
+        }
+        return ByteArray(VMK_BYTES).also { SecureRandom().nextBytes(it) }
+    }
+
+    fun validateSecurityQuestions(q1: String, a1: String, q2: String, a2: String): SecurityQuestionValidationError? {
         val cleanQ1 = q1.trim()
         val cleanQ2 = q2.trim()
         val normQ1 = normalizeAnswer(cleanQ1)
@@ -246,8 +448,10 @@ class AppLockManager @VisibleForTesting internal constructor(
             return SecurityQuestionValidationError.ANSWER_TOO_SHORT
         }
         if (cleanA1 == cleanA2) return SecurityQuestionValidationError.ANSWERS_EQUAL
-        if (normQ1.contains(cleanA1) || normQ2.contains(cleanA1) ||
-            normQ1.contains(cleanA2) || normQ2.contains(cleanA2)
+        if (normQ1.contains(cleanA1) ||
+            normQ2.contains(cleanA1) ||
+            normQ1.contains(cleanA2) ||
+            normQ2.contains(cleanA2)
         ) {
             return SecurityQuestionValidationError.ANSWER_IN_QUESTION
         }
@@ -255,6 +459,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun setSecurityQuestions(q1: String, a1: String, q2: String, a2: String) {
+        check(!isStoreCorrupted()) { "Lock store unreadable" }
         validateSecurityQuestions(q1, a1, q2, a2)?.let { error ->
             val message = when (error) {
                 SecurityQuestionValidationError.EMPTY_QUESTIONS -> "Security questions cannot be empty"
@@ -274,42 +479,88 @@ class AppLockManager @VisibleForTesting internal constructor(
 
         val a1Record = encodeVersionedHash(cleanA1.toCharArray())
         val a2Record = encodeVersionedHash(cleanA2.toCharArray())
+        val combinedChars = "$cleanA1\u0000$cleanA2".toCharArray()
+        val vmkForSq = getStagedOrActiveVmkBytesCopy()
+        val sqVmkSlot = if (vmkForSq != null) {
+            try {
+                wrapVmkWithSecret(vmkForSq, combinedChars, AAD_VMK_SQ)
+            } finally {
+                vmkForSq.fill(0)
+            }
+        } else {
+            null
+        }
+        combinedChars.fill('\u0000')
 
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_SQ_Q1, cleanQ1)
             .remove(KEY_SQ_A1_SALT)
             .putString(KEY_SQ_A1_HASH, a1Record)
             .putString(KEY_SQ_Q2, cleanQ2)
             .remove(KEY_SQ_A2_SALT)
             .putString(KEY_SQ_A2_HASH, a2Record)
-            .apply()
+        if (sqVmkSlot != null) {
+            editor.putString(KEY_VMK_SQ_SLOT, sqVmkSlot)
+        }
+        editor.commit()
     }
 
-    suspend fun setSecurityQuestionsOffMain(q1: String, a1: String, q2: String, a2: String) =
-        withContext(Dispatchers.Default) {
-            setSecurityQuestions(q1, a1, q2, a2)
+    suspend fun setSecurityQuestionsOffMain(q1: String, a1: String, q2: String, a2: String) = withContext(Dispatchers.Default) {
+        setSecurityQuestions(q1, a1, q2, a2)
+    }
+
+    fun setDecoyPin(decoyPin: String) {
+        check(!isStoreCorrupted()) { "Cannot configure decoy PIN while lock store is unreadable" }
+        require(hasPinConfigured()) { "Configure a primary PIN or passphrase before setting a Decoy PIN" }
+        require(decoyPin.length in 4..8 && decoyPin.all { it.isDigit() }) {
+            "Decoy PIN must be strictly 4 to 8 digits"
         }
+        val decoyChars = decoyPin.toCharArray()
+        try {
+            require(!verifyPrimaryCredentialRaw(decoyChars)) {
+                "Decoy PIN must differ from primary credential"
+            }
+            val decoyRecord = encodeVersionedHash(decoyChars)
+            val committed = prefs.edit().putString(KEY_DECOY_PIN_HASH, decoyRecord).commit()
+            check(committed) { "Failed to persist decoy PIN" }
+        } finally {
+            decoyChars.fill('\u0000')
+        }
+    }
+
+    suspend fun setDecoyPinOffMain(decoyPin: String) = withContext(Dispatchers.Default) {
+        setDecoyPin(decoyPin)
+    }
+
+    fun clearDecoyPin() {
+        if (isStoreCorrupted()) return
+        prefs.edit().remove(KEY_DECOY_PIN_HASH).commit()
+        if (_vaultSessionMode.value == VaultSessionMode.DECOY) {
+            setVaultLocked()
+        }
+    }
 
     /**
-     * Checks [pin] against the stored hash without changing unlock flags.
+     * Checks [pin] (or passphrase) against ONLY the primary credential hash without unlocking or accepting decoy PINs.
+     * On match, stages the unwrapped Vault Master Key in memory so subsequent credential/security
+     * updates preserve the same master key.
      */
     fun checkCurrentPin(pin: String): Boolean {
+        if (isStoreCorrupted()) return false
         if (refreshLockoutState().isLockedOut) return false
-        val storedRecord = prefs.getString(KEY_PIN_HASH, null) ?: return false
-        val legacySalt = prefs.getString(KEY_PIN_SALT, null)
-        val (matches, needsUpgrade) = verifyHashRecord(pin.toCharArray(), storedRecord, legacySalt)
-        if (matches) {
-            if (needsUpgrade) {
-                prefs.edit()
-                    .remove(KEY_PIN_SALT)
-                    .putString(KEY_PIN_HASH, encodeVersionedHash(pin.toCharArray()))
-                    .commit()
+        val chars = pin.toCharArray()
+        return try {
+            val matches = verifyPrimaryCredentialRaw(chars, upgradeLegacy = true)
+            if (matches) {
+                ensureAndUnwrapVmkForCredential(chars)
+                resetLockoutFailures()
+            } else {
+                recordLockoutFailure()
             }
-            resetLockoutFailures()
-        } else {
-            recordLockoutFailure()
+            matches
+        } finally {
+            chars.fill('\u0000')
         }
-        return matches
     }
 
     suspend fun checkCurrentPinOffMain(pin: String): Boolean = withContext(Dispatchers.Default) {
@@ -317,40 +568,81 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun verifyPin(pin: String, target: LockTarget = LockTarget.VAULT): Boolean {
-        val matches = checkCurrentPin(pin)
-        if (matches) {
-            // Preserve legacy 4..8-digit PINs (including 5/7/8-digit PINs) on upgrade/migration
-            if (prefs.getInt(KEY_PIN_LENGTH, 0) == 0 && pin.length in 4..8) {
-                prefs.edit().putInt(KEY_PIN_LENGTH, pin.length).apply()
+        if (isStoreCorrupted()) return false
+        if (refreshLockoutState().isLockedOut) return false
+        val chars = pin.toCharArray()
+        return try {
+            if (verifyPrimaryCredentialRaw(chars, upgradeLegacy = true)) {
+                ensureAndUnwrapVmkForCredential(chars)
+                resetLockoutFailures()
+                if (getCredentialMode() == CredentialMode.PIN &&
+                    prefs.getInt(KEY_PIN_LENGTH, 0) == 0 &&
+                    pin.length in 4..8
+                ) {
+                    prefs.edit().putInt(KEY_PIN_LENGTH, pin.length).apply()
+                }
+                applyUnlock(target)
+                return true
             }
-            applyUnlock(target)
+            if (hasDecoyPinConfigured() && verifyDecoyPinRaw(chars)) {
+                resetLockoutFailures()
+                applyDecoyUnlock(target)
+                return true
+            }
+            recordLockoutFailure()
+            false
+        } finally {
+            chars.fill('\u0000')
+        }
+    }
+
+    private fun verifyPrimaryCredentialRaw(chars: CharArray, upgradeLegacy: Boolean = false): Boolean {
+        val storedRecord = prefs.getString(KEY_PIN_HASH, null) ?: return false
+        val legacySalt = prefs.getString(KEY_PIN_SALT, null)
+        val (matches, needsUpgrade) = verifyHashRecord(chars, storedRecord, legacySalt)
+        if (matches && upgradeLegacy && needsUpgrade) {
+            prefs.edit()
+                .remove(KEY_PIN_SALT)
+                .putString(KEY_PIN_HASH, encodeVersionedHash(chars))
+                .commit()
         }
         return matches
     }
 
-    suspend fun verifyPinOffMain(pin: String, target: LockTarget = LockTarget.VAULT): Boolean =
-        withContext(Dispatchers.Default) {
-            verifyPin(pin, target)
-        }
+    private fun verifyDecoyPinRaw(chars: CharArray): Boolean {
+        val decoyRecord = prefs.getString(KEY_DECOY_PIN_HASH, null) ?: return false
+        return verifyHashRecord(chars, decoyRecord, null).first
+    }
+
+    suspend fun verifyPinOffMain(pin: String, target: LockTarget = LockTarget.VAULT): Boolean = withContext(Dispatchers.Default) {
+        verifyPin(pin, target)
+    }
 
     fun checkRecoveryCode(code: String): Boolean {
+        if (isStoreCorrupted()) return false
         if (refreshLockoutState().isLockedOut) return false
         val normalized = code.trim().uppercase()
         val storedRecord = prefs.getString(KEY_RECOVERY_HASH, null) ?: return false
         val legacySalt = prefs.getString(KEY_RECOVERY_SALT, null)
-        val (matches, needsUpgrade) = verifyHashRecord(normalized.toCharArray(), storedRecord, legacySalt)
-        if (matches) {
-            if (needsUpgrade) {
-                prefs.edit()
-                    .remove(KEY_RECOVERY_SALT)
-                    .putString(KEY_RECOVERY_HASH, encodeVersionedHash(normalized.toCharArray()))
-                    .commit()
+        val chars = normalized.toCharArray()
+        return try {
+            val (matches, needsUpgrade) = verifyHashRecord(chars, storedRecord, legacySalt)
+            if (matches) {
+                if (needsUpgrade) {
+                    prefs.edit()
+                        .remove(KEY_RECOVERY_SALT)
+                        .putString(KEY_RECOVERY_HASH, encodeVersionedHash(chars))
+                        .commit()
+                }
+                ensureAndUnwrapVmkForRecovery(chars)
+                resetLockoutFailures()
+            } else {
+                recordLockoutFailure()
             }
-            resetLockoutFailures()
-        } else {
-            recordLockoutFailure()
+            matches
+        } finally {
+            chars.fill('\u0000')
         }
-        return matches
     }
 
     suspend fun checkRecoveryCodeOffMain(code: String): Boolean = withContext(Dispatchers.Default) {
@@ -358,6 +650,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun checkSecurityAnswers(a1: String, a2: String): Boolean {
+        if (isStoreCorrupted()) return false
         if (refreshLockoutState().isLockedOut) return false
         val r1 = prefs.getString(KEY_SQ_A1_HASH, null) ?: return false
         val s1 = prefs.getString(KEY_SQ_A1_SALT, null)
@@ -384,6 +677,12 @@ class AppLockManager @VisibleForTesting internal constructor(
                     }
                     .commit()
             }
+            val combinedChars = "$norm1\u0000$norm2".toCharArray()
+            try {
+                ensureAndUnwrapVmkForSecurityQuestions(combinedChars)
+            } finally {
+                combinedChars.fill('\u0000')
+            }
             resetLockoutFailures()
         } else {
             recordLockoutFailure()
@@ -391,10 +690,9 @@ class AppLockManager @VisibleForTesting internal constructor(
         return matches
     }
 
-    suspend fun checkSecurityAnswersOffMain(a1: String, a2: String): Boolean =
-        withContext(Dispatchers.Default) {
-            checkSecurityAnswers(a1, a2)
-        }
+    suspend fun checkSecurityAnswersOffMain(a1: String, a2: String): Boolean = withContext(Dispatchers.Default) {
+        checkSecurityAnswers(a1, a2)
+    }
 
     fun verifyRecoveryCode(code: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val matches = checkRecoveryCode(code)
@@ -404,10 +702,9 @@ class AppLockManager @VisibleForTesting internal constructor(
         return matches
     }
 
-    suspend fun verifyRecoveryCodeOffMain(code: String, target: LockTarget = LockTarget.VAULT): Boolean =
-        withContext(Dispatchers.Default) {
-            verifyRecoveryCode(code, target)
-        }
+    suspend fun verifyRecoveryCodeOffMain(code: String, target: LockTarget = LockTarget.VAULT): Boolean = withContext(Dispatchers.Default) {
+        verifyRecoveryCode(code, target)
+    }
 
     fun verifySecurityAnswers(a1: String, a2: String, target: LockTarget = LockTarget.VAULT): Boolean {
         val matches = checkSecurityAnswers(a1, a2)
@@ -417,27 +714,32 @@ class AppLockManager @VisibleForTesting internal constructor(
         return matches
     }
 
-    suspend fun verifySecurityAnswersOffMain(
-        a1: String,
-        a2: String,
-        target: LockTarget = LockTarget.VAULT
-    ): Boolean = withContext(Dispatchers.Default) {
-        verifySecurityAnswers(a1, a2, target)
-    }
+    suspend fun verifySecurityAnswersOffMain(a1: String, a2: String, target: LockTarget = LockTarget.VAULT): Boolean =
+        withContext(Dispatchers.Default) {
+            verifySecurityAnswers(a1, a2, target)
+        }
 
     fun clearPin() {
+        if (isStoreCorrupted()) return
+        clearAllVmkMemory()
         prefs.edit()
             .remove(KEY_PIN_SALT)
             .remove(KEY_PIN_HASH)
             .remove(KEY_PIN_LENGTH)
+            .remove(KEY_CREDENTIAL_MODE)
+            .remove(KEY_VMK_PIN_SLOT)
             .remove(KEY_RECOVERY_SALT)
             .remove(KEY_RECOVERY_HASH)
+            .remove(KEY_VMK_RECOVERY_SLOT)
             .remove(KEY_SQ_Q1)
             .remove(KEY_SQ_A1_SALT)
             .remove(KEY_SQ_A1_HASH)
             .remove(KEY_SQ_Q2)
             .remove(KEY_SQ_A2_SALT)
             .remove(KEY_SQ_A2_HASH)
+            .remove(KEY_VMK_SQ_SLOT)
+            .remove(KEY_DECOY_PIN_HASH)
+            .remove(KEY_BIOMETRIC_INVALIDATED)
             .remove(KEY_FAILED_ATTEMPTS)
             .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
             .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
@@ -445,14 +747,149 @@ class AppLockManager @VisibleForTesting internal constructor(
             .remove(KEY_LOCKOUT_BOOT_COUNT)
             .remove(KEY_APP_LOCK_ENABLED)
             .commit()
+        secureStore?.markUnconfigured()
         _lockoutState.value = LockoutState(failedAttempts = 0, remainingLockoutMs = 0L)
+        pinConfiguredState.value = false
+        _biometricInvalidated.value = false
         _isAppUnlocked.value = true
         setVaultLocked()
     }
 
-    fun markUnlockedViaBiometric(target: LockTarget = LockTarget.VAULT) {
+    fun markUnlockedViaBiometric(target: LockTarget = LockTarget.VAULT, unwrappedVmk: ByteArray? = null) {
+        if (isStoreCorrupted()) {
+            unwrappedVmk?.fill(0)
+            return
+        }
+        if (target == LockTarget.VAULT && unwrappedVmk != null && unwrappedVmk.size == VMK_BYTES) {
+            synchronized(vmkLock) {
+                stagedCredentialChangeVmkBytes?.fill(0)
+                stagedCredentialChangeVmkBytes = unwrappedVmk.copyOf()
+            }
+        }
+        unwrappedVmk?.fill(0)
         resetLockoutFailures()
         applyUnlock(target)
+    }
+
+    private fun ensureAndUnwrapVmkForCredential(secretChars: CharArray) {
+        val existingSlot = prefs.getString(KEY_VMK_PIN_SLOT, null)
+        val vmk = if (!existingSlot.isNullOrBlank()) {
+            unwrapVmkWithSecret(existingSlot, secretChars, AAD_VMK_PIN)
+        } else {
+            // Upgrade path for legacy v1.1.1 accounts that verified PIN hash before VMK existed
+            val created = ByteArray(VMK_BYTES).also { SecureRandom().nextBytes(it) }
+            val slot = wrapVmkWithSecret(created, secretChars, AAD_VMK_PIN)
+            prefs.edit().putString(KEY_VMK_PIN_SLOT, slot).commit()
+            created
+        }
+        if (vmk != null) {
+            synchronized(vmkLock) {
+                stagedCredentialChangeVmkBytes?.fill(0)
+                stagedCredentialChangeVmkBytes = vmk
+            }
+        }
+    }
+
+    private fun ensureAndUnwrapVmkForRecovery(recoveryChars: CharArray) {
+        val existingSlot = prefs.getString(KEY_VMK_RECOVERY_SLOT, null)
+        val vmk = if (!existingSlot.isNullOrBlank()) {
+            unwrapVmkWithSecret(existingSlot, recoveryChars, AAD_VMK_RECOVERY)
+        } else if (prefs.getString(KEY_VMK_PIN_SLOT, null).isNullOrBlank()) {
+            val created = ByteArray(VMK_BYTES).also { SecureRandom().nextBytes(it) }
+            val slot = wrapVmkWithSecret(created, recoveryChars, AAD_VMK_RECOVERY)
+            prefs.edit().putString(KEY_VMK_RECOVERY_SLOT, slot).commit()
+            created
+        } else {
+            null
+        }
+        if (vmk != null) {
+            synchronized(vmkLock) {
+                stagedCredentialChangeVmkBytes?.fill(0)
+                stagedCredentialChangeVmkBytes = vmk
+            }
+        }
+    }
+
+    private fun ensureAndUnwrapVmkForSecurityQuestions(combinedChars: CharArray) {
+        val existingSlot = prefs.getString(KEY_VMK_SQ_SLOT, null)
+        val vmk = if (!existingSlot.isNullOrBlank()) {
+            unwrapVmkWithSecret(existingSlot, combinedChars, AAD_VMK_SQ)
+        } else if (prefs.getString(KEY_VMK_PIN_SLOT, null).isNullOrBlank()) {
+            val created = ByteArray(VMK_BYTES).also { SecureRandom().nextBytes(it) }
+            val slot = wrapVmkWithSecret(created, combinedChars, AAD_VMK_SQ)
+            prefs.edit().putString(KEY_VMK_SQ_SLOT, slot).commit()
+            created
+        } else {
+            null
+        }
+        if (vmk != null) {
+            synchronized(vmkLock) {
+                stagedCredentialChangeVmkBytes?.fill(0)
+                stagedCredentialChangeVmkBytes = vmk
+            }
+        }
+    }
+
+    private fun wrapVmkWithSecret(
+        vmkBytes: ByteArray,
+        secretChars: CharArray,
+        aadTag: String,
+        iterations: Int = targetPbkdf2Iterations
+    ): String {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val kek = pbkdf2Hash(secretChars, salt, iterations)
+        return try {
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(kek, "AES"))
+                updateAAD(aadTag.toByteArray(Charsets.UTF_8))
+            }
+            val iv = cipher.iv
+            val ct = cipher.doFinal(vmkBytes)
+            buildString {
+                append(VMK_SLOT_VERSION)
+                append(':')
+                append(iterations)
+                append(':')
+                append(Base64.encodeToString(salt, Base64.NO_WRAP))
+                append(':')
+                append(Base64.encodeToString(iv, Base64.NO_WRAP))
+                append(':')
+                append(Base64.encodeToString(ct, Base64.NO_WRAP))
+            }
+        } finally {
+            kek.fill(0)
+        }
+    }
+
+    private fun unwrapVmkWithSecret(slotRecord: String, secretChars: CharArray, aadTag: String): ByteArray? {
+        if (!slotRecord.startsWith("$VMK_SLOT_VERSION:")) return null
+        val parts = slotRecord.split(':')
+        if (parts.size != 5) return null
+        val iterations = parts[1].toIntOrNull()?.takeIf { it in 10_000..5_000_000 } ?: return null
+        val salt = runCatching { Base64.decode(parts[2], Base64.NO_WRAP) }.getOrNull() ?: return null
+        val iv = runCatching { Base64.decode(parts[3], Base64.NO_WRAP) }.getOrNull() ?: return null
+        val ct = runCatching { Base64.decode(parts[4], Base64.NO_WRAP) }.getOrNull() ?: return null
+        val kek = pbkdf2Hash(secretChars, salt, iterations)
+        return try {
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(128, iv))
+                updateAAD(aadTag.toByteArray(Charsets.UTF_8))
+            }
+            cipher.doFinal(ct)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            kek.fill(0)
+        }
+    }
+
+    private fun clearAllVmkMemory() {
+        synchronized(vmkLock) {
+            activeVaultMasterKeyBytes?.fill(0)
+            activeVaultMasterKeyBytes = null
+            stagedCredentialChangeVmkBytes?.fill(0)
+            stagedCredentialChangeVmkBytes = null
+        }
     }
 
     private fun computeAndSyncLockoutState(): LockoutState {
@@ -472,7 +909,6 @@ class AppLockManager @VisibleForTesting internal constructor(
             currentBoot != NO_BOOT_COUNT &&
             currentBoot != storedBoot
 
-        // On reboot or non-monotonic elapsed clock, re-anchor the lockout window instead of bypassing it
         if (bootChanged || nowElapsed < startedAt || nowElapsed < 0L) {
             val rebasedUntil = nowElapsed + duration
             prefs.edit()
@@ -485,7 +921,6 @@ class AppLockManager @VisibleForTesting internal constructor(
 
         val remaining = (lockedUntil - nowElapsed).coerceAtLeast(0L)
         if (remaining == 0L) {
-            // Clear deadline while keeping failedAttempts so subsequent failures escalate until a success occurs
             prefs.edit()
                 .remove(KEY_LOCKED_UNTIL_ELAPSED_MS)
                 .remove(KEY_LOCKOUT_STARTED_ELAPSED_MS)
@@ -535,9 +970,43 @@ class AppLockManager @VisibleForTesting internal constructor(
 
     private fun applyUnlock(target: LockTarget) {
         when (target) {
-            LockTarget.APP -> _isAppUnlocked.value = true
-            // Unlocking the Private Vault does not force-unlock an independent App lock, and resets Vault timer
+            LockTarget.APP -> {
+                _isAppUnlocked.value = true
+                // Keep Vault Master Key out of active memory when only App Lock is unlocked
+                synchronized(vmkLock) {
+                    if (!_isVaultUnlocked.value) {
+                        stagedCredentialChangeVmkBytes?.fill(0)
+                        stagedCredentialChangeVmkBytes = null
+                    }
+                }
+            }
             LockTarget.VAULT -> {
+                synchronized(vmkLock) {
+                    val staged = stagedCredentialChangeVmkBytes
+                    if (staged != null) {
+                        activeVaultMasterKeyBytes?.fill(0)
+                        activeVaultMasterKeyBytes = staged
+                        stagedCredentialChangeVmkBytes = null
+                    }
+                }
+                _vaultSessionMode.value = VaultSessionMode.REAL
+                _isVaultUnlocked.value = true
+                lastVaultExitTimestamp = UNSET_TIMESTAMP
+                lastBackgroundTimestamp = UNSET_TIMESTAMP
+            }
+        }
+    }
+
+    private fun applyDecoyUnlock(target: LockTarget) {
+        clearAllVmkMemory()
+        when (target) {
+            LockTarget.APP -> {
+                _isAppUnlocked.value = true
+                _vaultSessionMode.value = VaultSessionMode.LOCKED
+                _isVaultUnlocked.value = false
+            }
+            LockTarget.VAULT -> {
+                _vaultSessionMode.value = VaultSessionMode.DECOY
                 _isVaultUnlocked.value = true
                 lastVaultExitTimestamp = UNSET_TIMESTAMP
                 lastBackgroundTimestamp = UNSET_TIMESTAMP
@@ -547,6 +1016,8 @@ class AppLockManager @VisibleForTesting internal constructor(
 
     private fun setVaultLocked() {
         _isVaultUnlocked.value = false
+        _vaultSessionMode.value = VaultSessionMode.LOCKED
+        clearAllVmkMemory()
         lastVaultExitTimestamp = UNSET_TIMESTAMP
         lastBackgroundTimestamp = UNSET_TIMESTAMP
         VaultManager.wipePreviewCaches(context)
@@ -557,13 +1028,12 @@ class AppLockManager @VisibleForTesting internal constructor(
         if (timeoutSeconds == 0) return true
         if (timeoutSeconds < 0) return false
         val deltaMs = elapsedRealtimeProvider() - savedElapsedMs
-        // Monotonic clock went backwards or rolled unpredictably: lock conservatively
         if (deltaMs < 0L) return true
         return deltaMs / 1000L >= timeoutSeconds.toLong()
     }
 
     fun lockApp() {
-        if (hasPinConfigured()) {
+        if (hasPinConfigured() || isStoreCorrupted()) {
             _isAppUnlocked.value = false
         }
         setVaultLocked()
@@ -611,7 +1081,7 @@ class AppLockManager @VisibleForTesting internal constructor(
     }
 
     fun onAppForegrounded(appLockEnabled: Boolean, autoLockSeconds: Int) {
-        if (appLockEnabled && hasPinConfigured()) {
+        if (isStoreCorrupted() || (appLockEnabled && hasPinConfigured())) {
             _isAppUnlocked.value = false
         }
         enforceVaultTimeoutIfExpired(autoLockSeconds)
@@ -625,10 +1095,7 @@ class AppLockManager @VisibleForTesting internal constructor(
 
     private fun normalizeAnswer(answer: String): String = answer.trim().lowercase()
 
-    private fun encodeVersionedHash(
-        chars: CharArray,
-        iterations: Int = targetPbkdf2Iterations
-    ): String {
+    private fun encodeVersionedHash(chars: CharArray, iterations: Int = targetPbkdf2Iterations): String {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val hash = pbkdf2Hash(chars, salt, iterations)
         return buildString {
@@ -642,11 +1109,7 @@ class AppLockManager @VisibleForTesting internal constructor(
         }
     }
 
-    private fun verifyHashRecord(
-        chars: CharArray,
-        storedHashOrRecord: String?,
-        legacySaltB64: String?
-    ): Pair<Boolean, Boolean> {
+    private fun verifyHashRecord(chars: CharArray, storedHashOrRecord: String?, legacySaltB64: String?): Pair<Boolean, Boolean> {
         if (storedHashOrRecord.isNullOrBlank()) return false to false
         if (storedHashOrRecord.startsWith("$HASH_FORMAT_VERSION:")) {
             val parts = storedHashOrRecord.split(':')
@@ -659,10 +1122,11 @@ class AppLockManager @VisibleForTesting internal constructor(
                 ?: return false to false
             val actualHash = pbkdf2Hash(chars, salt, iterations)
             val matches = MessageDigest.isEqual(expectedHash, actualHash)
-            val needsIterationSync = matches && (
-                iterations < targetPbkdf2Iterations ||
-                    (iterations > targetPbkdf2Iterations && targetPbkdf2Iterations == CURRENT_PBKDF2_ITERATIONS)
-                )
+            val needsIterationSync = matches &&
+                (
+                    iterations < targetPbkdf2Iterations ||
+                        (iterations > targetPbkdf2Iterations && targetPbkdf2Iterations == CURRENT_PBKDF2_ITERATIONS)
+                    )
             return matches to needsIterationSync
         }
         if (legacySaltB64.isNullOrBlank()) return false to false
@@ -675,11 +1139,7 @@ class AppLockManager @VisibleForTesting internal constructor(
         return matches to matches
     }
 
-    private fun pbkdf2Hash(
-        chars: CharArray,
-        salt: ByteArray,
-        iterations: Int = targetPbkdf2Iterations
-    ): ByteArray {
+    private fun pbkdf2Hash(chars: CharArray, salt: ByteArray, iterations: Int = targetPbkdf2Iterations): ByteArray {
         pbkdf2InvocationCount += 1
         val spec = PBEKeySpec(chars, salt, iterations, 256)
         return try {
@@ -719,6 +1179,15 @@ class AppLockManager @VisibleForTesting internal constructor(
             targetPbkdf2Iterations = targetPbkdf2Iterations
         )
 
+        const val DEFAULT_PIN_LENGTH = 6
+        const val MIN_PASSPHRASE_LENGTH = 6
+        internal const val VMK_BYTES = 32
+        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val VMK_SLOT_VERSION = "vmk1"
+        private const val AAD_VMK_PIN = "NZL_VMK_PIN_V1"
+        private const val AAD_VMK_RECOVERY = "NZL_VMK_REC_V1"
+        private const val AAD_VMK_SQ = "NZL_VMK_SQ_V1"
+
         internal const val HASH_FORMAT_VERSION = "v2"
         internal const val LEGACY_PBKDF2_ITERATIONS = 65_536
         internal const val CURRENT_PBKDF2_ITERATIONS = 100_000
@@ -730,14 +1199,20 @@ class AppLockManager @VisibleForTesting internal constructor(
         internal const val KEY_PIN_SALT = "pin_salt"
         internal const val KEY_PIN_HASH = "pin_hash"
         internal const val KEY_PIN_LENGTH = "pin_length"
+        internal const val KEY_CREDENTIAL_MODE = "credential_mode"
+        internal const val KEY_VMK_PIN_SLOT = "vmk_pin_slot"
         internal const val KEY_RECOVERY_SALT = "recovery_salt"
         internal const val KEY_RECOVERY_HASH = "recovery_hash"
+        internal const val KEY_VMK_RECOVERY_SLOT = "vmk_recovery_slot"
         internal const val KEY_SQ_Q1 = "sq_q1"
         internal const val KEY_SQ_A1_SALT = "sq_a1_salt"
         internal const val KEY_SQ_A1_HASH = "sq_a1_hash"
         internal const val KEY_SQ_Q2 = "sq_q2"
         internal const val KEY_SQ_A2_SALT = "sq_a2_salt"
         internal const val KEY_SQ_A2_HASH = "sq_a2_hash"
+        internal const val KEY_VMK_SQ_SLOT = "vmk_sq_slot"
+        internal const val KEY_DECOY_PIN_HASH = "decoy_pin_hash"
+        internal const val KEY_BIOMETRIC_INVALIDATED = "biometric_invalidated"
 
         internal const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         internal const val KEY_LOCKED_UNTIL_ELAPSED_MS = "locked_until_elapsed_ms"

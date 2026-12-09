@@ -21,6 +21,10 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.PagingSource
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.AppLogger
 import com.nizhal.gallery.core.common.IoDispatcher
@@ -29,10 +33,11 @@ import com.nizhal.gallery.core.common.ShareFileHelper
 import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.aspectRatioLabel
 import com.nizhal.gallery.core.common.getFileExtension
+import com.nizhal.gallery.core.common.isVideoMediaFile
 import com.nizhal.gallery.core.common.resolveSafeChildFile
+import com.nizhal.gallery.core.common.resolveVideoMimeType
 import com.nizhal.gallery.core.common.sanitizeFileName
 import com.nizhal.gallery.core.common.suspendRunCatching
-import com.nizhal.gallery.core.media.R
 import com.nizhal.gallery.core.database.dao.AlbumDao
 import com.nizhal.gallery.core.database.dao.CustomAlbumMediaDao
 import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
@@ -51,12 +56,25 @@ import com.nizhal.gallery.core.database.entity.HiddenMediaEntity
 import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
+import com.nizhal.gallery.core.media.R
 import com.nizhal.gallery.core.media.model.Album
 import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.File
+import java.lang.ref.WeakReference
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -73,24 +91,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import androidx.paging.Pager
-import androidx.paging.PagingConfig
-import androidx.paging.PagingData
-import androidx.paging.PagingSource
-import java.lang.ref.WeakReference
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.security.MessageDigest
-import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.TimeUnit
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class MediaRepositoryImpl @Inject constructor(
@@ -104,7 +104,7 @@ class MediaRepositoryImpl @Inject constructor(
     private val folderAlbumPrefDao: FolderAlbumPrefDao,
     private val excludedFolderDao: ExcludedFolderDao,
     private val recentlyViewedDao: RecentlyViewedDao,
-    private val recentlyDeletedDao: RecentlyDeletedDao,
+    private val recentlyDeletedDao: RecentlyDeletedDao
 ) : MediaRepository {
 
     private val repoScope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -130,6 +130,9 @@ class MediaRepositoryImpl @Inject constructor(
     @Volatile
     private var pendingRenameRequest: Pair<Uri, String>? = null
 
+    @Volatile
+    private var pendingTrashRollbackIds: List<Long> = emptyList()
+
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             repoScope.launch { refreshMedia() }
@@ -145,6 +148,11 @@ class MediaRepositoryImpl @Inject constructor(
             )
             context.contentResolver.registerContentObserver(
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                true,
+                contentObserver
+            )
+            context.contentResolver.registerContentObserver(
+                MediaStore.Files.getContentUri("external"),
                 true,
                 contentObserver
             )
@@ -195,7 +203,9 @@ class MediaRepositoryImpl @Inject constructor(
             val partial = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
                     PackageManager.PERMISSION_GRANTED
-            } else false
+            } else {
+                false
+            }
             img || vid || partial
         } else {
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
@@ -254,7 +264,9 @@ class MediaRepositoryImpl @Inject constructor(
         val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
         val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-        } else -1
+        } else {
+            -1
+        }
         val mediaTypeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
     }
 
@@ -267,15 +279,33 @@ class MediaRepositoryImpl @Inject constructor(
     ): MediaItem? {
         val id = cursor.getLong(cols.idCol)
         val mediaType = cursor.getInt(cols.mediaTypeCol)
-        val isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
-        val baseUri = if (isVideo) {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        } else {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val name = cursor.getString(cols.nameCol) ?: "media_$id"
+        val rawMime = cursor.getString(cols.mimeCol)?.trim().orEmpty()
+        val path = (if (cols.dataCol >= 0) cursor.getString(cols.dataCol) else null).orEmpty()
+        val relativePath = (if (cols.relPathCol >= 0) cursor.getString(cols.relPathCol) else null).orEmpty()
+        if (isExcludedRecoveryFile(name = name, relativePath = relativePath, path = path)) {
+            return null
+        }
+
+        val isImage = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
+            (mediaType != MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO && rawMime.startsWith("image/", ignoreCase = true))
+        val isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO ||
+            (!isImage && isVideoMediaFile(name = name, path = path, mimeType = rawMime))
+        if (!isImage && !isVideo) {
+            return null
+        }
+
+        val baseUri = when (mediaType) {
+            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Files.getContentUri("external")
         }
         val contentUri = ContentUris.withAppendedId(baseUri, id)
-        val name = cursor.getString(cols.nameCol) ?: "media_$id"
-        val mimeType = cursor.getString(cols.mimeCol) ?: if (isVideo) "video/*" else "image/*"
+        val mimeType = if (isVideo) {
+            resolveVideoMimeType(rawMimeType = rawMime, name = name, path = path)
+        } else {
+            rawMime.ifBlank { "image/*" }
+        }
         val dateAdded = cursor.getLong(cols.addedCol)
         val dateModified = cursor.getLong(cols.modCol)
         val dateTaken = if (cols.takenCol >= 0) cursor.getLong(cols.takenCol) else 0L
@@ -286,11 +316,6 @@ class MediaRepositoryImpl @Inject constructor(
         val bucketId = if (cols.bucketIdCol >= 0) cursor.getLong(cols.bucketIdCol) else 0L
         val bucketName = (if (cols.bucketNameCol >= 0) cursor.getString(cols.bucketNameCol) else null) ?: "Internal"
         val orientation = if (cols.orientCol >= 0) cursor.getInt(cols.orientCol) else 0
-        val path = (if (cols.dataCol >= 0) cursor.getString(cols.dataCol) else null).orEmpty()
-        val relativePath = (if (cols.relPathCol >= 0) cursor.getString(cols.relPathCol) else null).orEmpty()
-        if (isExcludedRecoveryFile(name = name, relativePath = relativePath, path = path)) {
-            return null
-        }
 
         return MediaItem(
             id = id,
@@ -317,6 +342,8 @@ class MediaRepositoryImpl @Inject constructor(
 
     private fun queryMediaStore(): List<MediaItem> {
         val items = mutableListOf<MediaItem>()
+        val seenIds = HashSet<Long>()
+        val seenPaths = HashSet<String>()
         val filesUri = MediaStore.Files.getContentUri("external")
         val spec = buildMediaStoreQuerySpec(
             filter = MediaFilter.ALL,
@@ -325,7 +352,7 @@ class MediaRepositoryImpl @Inject constructor(
             sdkInt = Build.VERSION.SDK_INT
         )
 
-        runCatching {
+        val filesSucceeded = runCatching {
             context.contentResolver.query(
                 filesUri,
                 mediaProjection(),
@@ -335,11 +362,215 @@ class MediaRepositoryImpl @Inject constructor(
             )?.use { cursor ->
                 val cols = MediaCursorIndices(cursor)
                 while (cursor.moveToNext()) {
-                    readMediaItemFromCursor(cursor, cols)?.let(items::add)
+                    val item = readMediaItemFromCursor(cursor, cols) ?: continue
+                    addDeduplicatedItem(item, items, seenIds, seenPaths)
+                }
+            }
+        }.isSuccess
+
+        // Fallback to MediaStore.Video.Media if MediaStore.Files failed or returned zero items
+        if (!filesSucceeded || items.none { it.isVideo }) {
+            queryVideoStoreFallback(items, seenIds, seenPaths)
+        }
+
+        // Scoped-storage compatible fallback for unindexed video files when All Files Access is granted
+        if (hasAllFilesAccess()) {
+            val unindexed = scanUnindexedVideoFiles(seenPaths)
+            if (unindexed.isNotEmpty()) {
+                unindexed.forEach { item ->
+                    addDeduplicatedItem(item, items, seenIds, seenPaths)
                 }
             }
         }
         return items
+    }
+
+    private fun addDeduplicatedItem(
+        item: MediaItem,
+        target: MutableList<MediaItem>,
+        seenIds: MutableSet<Long>,
+        seenPaths: MutableSet<String>
+    ): Boolean {
+        if (!seenIds.add(item.id)) return false
+        val normPath = normalizeMediaPathKey(item.path)
+        if (normPath != null && !seenPaths.add(normPath)) return false
+        target.add(item)
+        return true
+    }
+
+    private fun normalizeMediaPathKey(path: String): String? {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return null
+        return trimmed.lowercase(Locale.ROOT)
+    }
+
+    private fun queryVideoStoreFallback(target: MutableList<MediaItem>, seenIds: MutableSet<Long>, seenPaths: MutableSet<String>) {
+        val videoUri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val clauses = mutableListOf("${MediaStore.MediaColumns.SIZE} > 0")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            clauses.add("${MediaStore.MediaColumns.IS_PENDING} = 0")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            clauses.add("${MediaStore.MediaColumns.IS_TRASHED} = 0")
+        }
+        val videoProjection = buildList {
+            add(MediaStore.Video.Media._ID)
+            add(MediaStore.Video.Media.DISPLAY_NAME)
+            add(MediaStore.Video.Media.MIME_TYPE)
+            add(MediaStore.Video.Media.DATE_ADDED)
+            add(MediaStore.Video.Media.DATE_MODIFIED)
+            add(MediaStore.Video.Media.DATE_TAKEN)
+            add(MediaStore.Video.Media.SIZE)
+            add(MediaStore.Video.Media.WIDTH)
+            add(MediaStore.Video.Media.HEIGHT)
+            add(MediaStore.Video.Media.DURATION)
+            add(MediaStore.Video.Media.BUCKET_ID)
+            add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            add(MediaStore.Video.Media.ORIENTATION)
+            add(MediaStore.Video.Media.DATA)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.Video.Media.RELATIVE_PATH)
+            }
+        }.toTypedArray()
+
+        runCatching {
+            context.contentResolver.query(
+                videoUri,
+                videoProjection,
+                clauses.joinToString(" AND "),
+                null,
+                "${MediaStore.Video.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+                val addedCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val modCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+                val takenCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_TAKEN)
+                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val widthCol = cursor.getColumnIndex(MediaStore.Video.Media.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.Video.Media.HEIGHT)
+                val durCol = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
+                val bucketIdCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
+                val bucketNameCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                val orientCol = cursor.getColumnIndex(MediaStore.Video.Media.ORIENTATION)
+                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                val relCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                } else {
+                    -1
+                }
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol) ?: "video_$id"
+                    val rawMime = cursor.getString(mimeCol)?.trim().orEmpty()
+                    val path = (if (dataCol >= 0) cursor.getString(dataCol) else null).orEmpty()
+                    val relPath = (if (relCol >= 0) cursor.getString(relCol) else null).orEmpty()
+                    if (isExcludedRecoveryFile(name = name, relativePath = relPath, path = path)) continue
+                    val item = MediaItem(
+                        id = id,
+                        uri = ContentUris.withAppendedId(videoUri, id),
+                        name = name,
+                        path = path,
+                        relativePath = relPath,
+                        mimeType = resolveVideoMimeType(rawMime, name, path),
+                        dateAdded = cursor.getLong(addedCol),
+                        dateModified = cursor.getLong(modCol),
+                        dateTaken = if (takenCol >= 0) cursor.getLong(takenCol) else 0L,
+                        size = cursor.getLong(sizeCol),
+                        width = if (widthCol >= 0) cursor.getInt(widthCol) else 0,
+                        height = if (heightCol >= 0) cursor.getInt(heightCol) else 0,
+                        duration = if (durCol >= 0) cursor.getLong(durCol) else 0L,
+                        bucketId = if (bucketIdCol >= 0) cursor.getLong(bucketIdCol) else 0L,
+                        bucketName = (if (bucketNameCol >= 0) cursor.getString(bucketNameCol) else null) ?: "Internal",
+                        orientation = if (orientCol >= 0) cursor.getInt(orientCol) else 0
+                    )
+                    addDeduplicatedItem(item, target, seenIds, seenPaths)
+                }
+            }
+        }
+    }
+
+    private fun scanUnindexedVideoFiles(existingPaths: Set<String>): List<MediaItem> {
+        val roots = buildList {
+            @Suppress("DEPRECATION")
+            val primary = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+            if (primary != null && primary.exists()) {
+                listOf(
+                    Environment.DIRECTORY_MOVIES,
+                    Environment.DIRECTORY_DOWNLOADS,
+                    Environment.DIRECTORY_DCIM,
+                    Environment.DIRECTORY_PICTURES,
+                    "Videos"
+                ).forEach { sub ->
+                    val dir = File(primary, sub)
+                    if (dir.exists() && dir.isDirectory) add(dir)
+                }
+            }
+        }
+        if (roots.isEmpty()) return emptyList()
+
+        val found = mutableListOf<MediaItem>()
+        val toScanPaths = mutableListOf<String>()
+        val maxResults = 500
+        for (root in roots) {
+            if (found.size >= maxResults) break
+            val queue = ArrayDeque<Pair<File, Int>>()
+            queue.add(root to 0)
+            while (queue.isNotEmpty() && found.size < maxResults) {
+                val (dir, depth) = queue.removeFirst()
+                val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+                for (child in children) {
+                    if (found.size >= maxResults) break
+                    val childName = child.name
+                    if (childName.startsWith(".")) continue
+                    if (child.isDirectory) {
+                        val excludedDirNames = setOf("android", "nizhal_vault", "nizhal_trash")
+                        val isScannableDir = depth < 4 && childName.lowercase(Locale.US) !in excludedDirNames
+                        if (isScannableDir) {
+                            queue.add(child to depth + 1)
+                        }
+                        continue
+                    }
+                    if (!child.isFile || child.length() <= 0L) continue
+                    if (!isVideoMediaFile(name = childName, path = child.absolutePath)) continue
+                    val normPath = normalizeMediaPathKey(child.absolutePath)
+                    if (normPath != null && normPath in existingPaths) continue
+                    val parentDir = child.parentFile
+                    val bucketPath = parentDir?.absolutePath.orEmpty()
+                    val bucketId = -(bucketPath.lowercase(Locale.ROOT).hashCode().toLong() and 0x7FFF_FFFFL) - 10_000L
+                    val syntheticId = -(child.absolutePath.lowercase(Locale.ROOT).hashCode().toLong() and 0x7FFF_FFFFL) - 1_000_000L
+                    val modSec = child.lastModified() / 1000L
+                    found.add(
+                        MediaItem(
+                            id = syntheticId,
+                            uri = Uri.fromFile(child),
+                            name = childName,
+                            path = child.absolutePath,
+                            relativePath = parentDir?.name.orEmpty(),
+                            mimeType = resolveVideoMimeType(null, childName, child.absolutePath),
+                            dateAdded = modSec,
+                            dateModified = modSec,
+                            dateTaken = child.lastModified(),
+                            size = child.length(),
+                            width = 0,
+                            height = 0,
+                            duration = 0L,
+                            bucketId = bucketId,
+                            bucketName = parentDir?.name ?: "Videos"
+                        )
+                    )
+                    toScanPaths.add(child.absolutePath)
+                }
+            }
+        }
+        if (toScanPaths.isNotEmpty()) {
+            runCatching {
+                MediaScannerConnection.scanFile(context, toScanPaths.toTypedArray(), null, null)
+            }
+        }
+        return found
     }
 
     private fun enrichedMediaFlow(includeHidden: Boolean): Flow<List<MediaItem>> {
@@ -348,7 +579,7 @@ class MediaRepositoryImpl @Inject constructor(
             favoriteDao.getFavoriteIds(),
             pinnedMediaDao.getPinnedIds(),
             hiddenMediaDao.getHiddenIds(),
-            excludedFolderDao.getExcludedPaths(),
+            excludedFolderDao.getExcludedPaths()
         ) { raw, favIds, pinIds, hiddenIds, excludedPaths ->
             val favSet = favIds.toHashSet()
             val pinSet = pinIds.toHashSet()
@@ -403,11 +634,7 @@ class MediaRepositoryImpl @Inject constructor(
         )
     }
 
-    private fun isItemVisible(
-        item: MediaItem,
-        snapshot: RoomVisibilitySnapshot,
-        includeHidden: Boolean
-    ): Boolean {
+    private fun isItemVisible(item: MediaItem, snapshot: RoomVisibilitySnapshot, includeHidden: Boolean): Boolean {
         if (!includeHidden && item.isHidden) return false
         if (!includeHidden && item.bucketId in snapshot.hiddenBuckets) return false
         val folderPath = item.path.substringBeforeLast('/', "")
@@ -498,9 +725,13 @@ class MediaRepositoryImpl @Inject constructor(
         }
 
         val pageItems = mutableListOf<MediaItem>()
+        val seenIds = HashSet<Long>()
+        val seenPaths = HashSet<String>()
         if (offset == 0 && snapshot.pinSet.isNotEmpty()) {
             val pinned = queryMediaItemsByIdsFromStore(snapshot.pinSet, spec, snapshot, includeHidden)
-            pageItems.addAll(sortMediaList(pinned, sortOrder))
+            sortMediaList(pinned, sortOrder).forEach { pinnedItem ->
+                addDeduplicatedItem(pinnedItem, pageItems, seenIds, seenPaths)
+            }
         }
 
         val filesUri = MediaStore.Files.getContentUri("external")
@@ -554,7 +785,7 @@ class MediaRepositoryImpl @Inject constructor(
                     ) ?: continue
                     if (item.id in snapshot.pinSet) continue
                     if (isItemVisible(item, snapshot, includeHidden)) {
-                        pageItems.add(item)
+                        addDeduplicatedItem(item, pageItems, seenIds, seenPaths)
                     }
                 }
                 if (rowsReadInBatch < windowBatchSize) {
@@ -564,6 +795,21 @@ class MediaRepositoryImpl @Inject constructor(
             cursorOffset += rowsReadInBatch
             if (rowsReadInBatch == 0) {
                 reachedEnd = true
+            }
+        }
+
+        val scanVideos = (filter == MediaFilter.ALL || filter == MediaFilter.VIDEOS) && hasAllFilesAccess()
+        if (offset == 0 && scanVideos) {
+            val cleanQuery = searchQuery.trim().lowercase(Locale.getDefault())
+            val unindexed = scanUnindexedVideoFiles(seenPaths).filter { item ->
+                val matchesSearch = cleanQuery.isEmpty() ||
+                    item.name.lowercase(Locale.getDefault()).contains(cleanQuery) ||
+                    item.bucketName.lowercase(Locale.getDefault()).contains(cleanQuery) ||
+                    item.mimeType.lowercase(Locale.getDefault()).contains(cleanQuery)
+                matchesSearch && isItemVisible(item, snapshot, includeHidden)
+            }
+            unindexed.forEach { item ->
+                addDeduplicatedItem(item, pageItems, seenIds, seenPaths)
             }
         }
 
@@ -634,12 +880,16 @@ class MediaRepositoryImpl @Inject constructor(
         val idProj = arrayOf(
             MediaStore.Files.FileColumns._ID,
             MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
             MediaStore.MediaColumns.BUCKET_ID,
             MediaStore.MediaColumns.DATA,
             MediaStore.MediaColumns.RELATIVE_PATH
         )
         val pinnedFirst = mutableListOf<Long>()
         val unpinnedIds = mutableListOf<Long>()
+        val seenIds = HashSet<Long>()
+        val seenPaths = HashSet<String>()
         runCatching {
             context.contentResolver.query(
                 filesUri,
@@ -650,6 +900,8 @@ class MediaRepositoryImpl @Inject constructor(
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val mediaTypeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
                 val bucketCol = cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
                 val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
                 val relCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
@@ -659,14 +911,37 @@ class MediaRepositoryImpl @Inject constructor(
                     val bucketId = if (bucketCol >= 0) cursor.getLong(bucketCol) else 0L
                     if (!includeHidden && bucketId in snap.hiddenBuckets) continue
                     val name = cursor.getString(nameCol) ?: ""
+                    val rawMime = if (mimeCol >= 0) cursor.getString(mimeCol)?.trim().orEmpty() else ""
+                    val mediaType = if (mediaTypeCol >= 0) cursor.getInt(mediaTypeCol) else MediaStore.Files.FileColumns.MEDIA_TYPE_NONE
                     val path = if (dataCol >= 0) cursor.getString(dataCol).orEmpty() else ""
+                    val isImg = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
+                        (mediaType != MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO && rawMime.startsWith("image/", ignoreCase = true))
+                    val isVid = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO ||
+                        (!isImg && isVideoMediaFile(name = name, path = path, mimeType = rawMime))
+                    if (!isImg && !isVid) continue
                     val relPath = if (relCol >= 0) cursor.getString(relCol).orEmpty() else ""
                     if (isExcludedRecoveryFile(name = name, relativePath = relPath, path = path)) continue
                     val folderPath = path.substringBeforeLast('/', "")
                     if (folderPath in snap.excludedSet || relPath in snap.excludedSet) continue
+                    if (!seenIds.add(id)) continue
+                    val normPath = normalizeMediaPathKey(path)
+                    if (normPath != null && !seenPaths.add(normPath)) continue
                     if (id in snap.pinSet) pinnedFirst.add(id) else unpinnedIds.add(id)
                 }
             }
+        }
+        val emptyIndexed = pinnedFirst.isEmpty() && unpinnedIds.isEmpty()
+        val scanVideos = (filter == MediaFilter.ALL || filter == MediaFilter.VIDEOS) && hasAllFilesAccess()
+        if (emptyIndexed && scanVideos) {
+            val cleanQuery = searchQuery.trim().lowercase(Locale.getDefault())
+            val unindexed = scanUnindexedVideoFiles(seenPaths).filter { item ->
+                val matchesSearch = cleanQuery.isEmpty() ||
+                    item.name.lowercase(Locale.getDefault()).contains(cleanQuery) ||
+                    item.bucketName.lowercase(Locale.getDefault()).contains(cleanQuery) ||
+                    item.mimeType.lowercase(Locale.getDefault()).contains(cleanQuery)
+                matchesSearch && isItemVisible(item, snap, includeHidden)
+            }
+            return@withContext unindexed.map { it.id }
         }
         pinnedFirst + unpinnedIds
     }
@@ -680,14 +955,17 @@ class MediaRepositoryImpl @Inject constructor(
             searchQuery = "",
             sdkInt = Build.VERSION.SDK_INT
         )
-        queryMediaItemsByIdsFromStore(ids, spec, snap, includeHidden = true)
+        val positiveIds = ids.filter { it >= 0L }
+        val results = queryMediaItemsByIdsFromStore(positiveIds, spec, snap, includeHidden = true).toMutableList()
+        val negativeIds = ids.filterTo(HashSet()) { it < 0L }
+        if (negativeIds.isNotEmpty() && hasAllFilesAccess()) {
+            ensureRawMediaLoaded()
+            results.addAll(rawMediaFlow.value.filter { it.id in negativeIds })
+        }
+        results
     }
 
-    override fun getMedia(
-        filter: MediaFilter,
-        sortOrder: MediaSortOrder,
-        includeHidden: Boolean
-    ): Flow<List<MediaItem>> {
+    override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> {
         return combine(
             enrichedMediaFlow(includeHidden),
             recentlyViewedDao.getRecent(100),
@@ -710,9 +988,10 @@ class MediaRepositoryImpl @Inject constructor(
                 MediaFilter.FAVORITES -> visibleItems.filter { it.isFavorite }
                 MediaFilter.PINNED -> visibleItems.filter { it.isPinned }
                 MediaFilter.RECENTLY_ADDED -> visibleItems.filter { it.effectiveTimestampMillis >= recentThresholdMillis }
-                MediaFilter.RECENTLY_VIEWED -> visibleItems
-                    .filter { it.id in recentOrderMap }
-                    .sortedBy { recentOrderMap[it.id] ?: Int.MAX_VALUE }
+                MediaFilter.RECENTLY_VIEWED ->
+                    visibleItems
+                        .filter { it.id in recentOrderMap }
+                        .sortedBy { recentOrderMap[it.id] ?: Int.MAX_VALUE }
             }
 
             if (filter == MediaFilter.RECENTLY_VIEWED) {
@@ -742,11 +1021,7 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun getMediaByAlbum(
-        albumId: String,
-        sortOrder: MediaSortOrder,
-        includeHidden: Boolean
-    ): Flow<List<MediaItem>> {
+    override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> {
         if (albumId == HIDDEN_FILES_ALBUM_ID) {
             return enrichedMediaFlow(includeHidden = true).map { list ->
                 sortMediaList(list.filter { it.isHidden }, sortOrder)
@@ -771,11 +1046,14 @@ class MediaRepositoryImpl @Inject constructor(
     override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> {
         val q = query.trim().lowercase(Locale.getDefault())
         return enrichedMediaFlow(includeHidden).map { list ->
-            if (q.isEmpty()) emptyList()
-            else list.filter {
-                it.name.lowercase(Locale.getDefault()).contains(q) ||
-                    it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
-                    it.mimeType.lowercase(Locale.getDefault()).contains(q)
+            if (q.isEmpty()) {
+                emptyList()
+            } else {
+                list.filter {
+                    it.name.lowercase(Locale.getDefault()).contains(q) ||
+                        it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
+                        it.mimeType.lowercase(Locale.getDefault()).contains(q)
+                }
             }
         }.flowOn(ioDispatcher)
     }
@@ -989,55 +1267,56 @@ class MediaRepositoryImpl @Inject constructor(
         excludedFolderDao.deleteByPath(path)
     }
 
-    override suspend fun copyMediaToFolder(
-        items: List<MediaItem>,
-        targetRelativeFolder: String,
-        stripGps: Boolean
-    ): Result<Int> = withContext(ioDispatcher) {
-        runCatching {
-            val cleanFolder = targetRelativeFolder.trim().trim('/')
-            var copied = 0
-            items.forEach { item ->
-                val baseDir = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-                val relPath = if (cleanFolder.isEmpty()) baseDir else "$baseDir/$cleanFolder"
-                val collection = if (item.isVideo) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                } else {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                }
-
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
-                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val cleanFolder = targetRelativeFolder.trim().trim('/')
+                var copied = 0
+                items.forEach { item ->
+                    val baseDir = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                    val relPath = if (cleanFolder.isEmpty()) baseDir else "$baseDir/$cleanFolder"
+                    val collection = if (item.isVideo) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        } else {
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        }
+                    } else {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        } else {
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                        }
                     }
-                }
-                val outUri = context.contentResolver.insert(collection, values)
-                    ?: error("Could not allocate destination MediaStore entry for ${item.name}")
-                copyUriToDestination(
-                    sourceUri = item.uri,
-                    targetUri = outUri,
-                    stripGps = stripGps && item.isImage,
-                    fileExtension = item.name.getFileExtension()
-                )
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    values.clear()
-                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    context.contentResolver.update(outUri, values, null, null)
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, item.mimeType)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+                        }
+                    }
+                    val outUri = context.contentResolver.insert(collection, values)
+                        ?: error("Could not allocate destination MediaStore entry for ${item.name}")
+                    copyUriToDestination(
+                        sourceUri = item.uri,
+                        targetUri = outUri,
+                        stripGps = stripGps && item.isImage,
+                        fileExtension = item.name.getFileExtension()
+                    )
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        context.contentResolver.update(outUri, values, null, null)
+                    }
+                    copied++
                 }
-                copied++
+                refreshMedia()
+                copied
             }
-            refreshMedia()
-            copied
         }
-    }
 
     private fun hasAllFilesAccess(): Boolean = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
@@ -1056,7 +1335,9 @@ class MediaRepositoryImpl @Inject constructor(
                 val fileRemoved = if (item.path.isNotBlank()) {
                     val f = File(item.path)
                     !f.exists() || f.delete()
-                } else false
+                } else {
+                    false
+                }
                 val resolverRows = try {
                     context.contentResolver.delete(item.uri, null, null)
                 } catch (ce: CancellationException) {
@@ -1079,10 +1360,7 @@ class MediaRepositoryImpl @Inject constructor(
         return deleted to remaining
     }
 
-    private suspend fun processApi29UriDeletes(
-        uris: List<Uri>,
-        initialDeletedCount: Int = 0
-    ): DeleteRequestOutcome {
+    private suspend fun processApi29UriDeletes(uris: List<Uri>, initialDeletedCount: Int = 0): DeleteRequestOutcome {
         var deletedCount = initialDeletedCount
         var lastDeleteError: Throwable? = null
         for (index in uris.indices) {
@@ -1113,16 +1391,16 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun moveMediaToFolder(
-        items: List<MediaItem>,
-        targetRelativeFolder: String
-    ): MoveOutcome = withContext(ioDispatcher) {
+    override suspend fun moveMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String): MoveOutcome = withContext(ioDispatcher) {
         val copyResult = copyMediaToFolder(items, targetRelativeFolder, stripGps = false)
         if (copyResult.isFailure) {
             val detail = copyResult.exceptionOrNull()?.message
             return@withContext MoveOutcome.Failed(
-                if (detail != null) UiText.DynamicString(detail)
-                else UiText.StringResource(R.string.repo_copy_step_failed)
+                if (detail != null) {
+                    UiText.DynamicString(detail)
+                } else {
+                    UiText.StringResource(R.string.repo_copy_step_failed)
+                }
             )
         }
         val copiedCount = copyResult.getOrDefault(0)
@@ -1205,8 +1483,11 @@ class MediaRepositoryImpl @Inject constructor(
             } else {
                 val detail = se.message
                 RenameOutcome.Failed(
-                    if (detail != null) UiText.DynamicString(detail)
-                    else UiText.StringResource(R.string.repo_rename_permission)
+                    if (detail != null) {
+                        UiText.DynamicString(detail)
+                    } else {
+                        UiText.StringResource(R.string.repo_rename_permission)
+                    }
                 )
             }
         } catch (ce: CancellationException) {
@@ -1215,16 +1496,16 @@ class MediaRepositoryImpl @Inject constructor(
             AppLogger.w("MediaRepo", "renameMediaItem failed", e)
             val detail = e.message
             RenameOutcome.Failed(
-                if (detail != null) UiText.DynamicString(detail)
-                else UiText.StringResource(R.string.repo_rename_failed)
+                if (detail != null) {
+                    UiText.DynamicString(detail)
+                } else {
+                    UiText.StringResource(R.string.repo_rename_failed)
+                }
             )
         }
     }
 
-    override suspend fun backupToLocalTrashAndCreateDeleteIntent(
-        items: List<MediaItem>,
-        moveToTrash: Boolean
-    ): DeleteRequestOutcome =
+    override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome =
         withContext(ioDispatcher) {
             if (items.isEmpty()) return@withContext DeleteRequestOutcome.Completed(0)
             var deleteCandidates = items
@@ -1247,12 +1528,14 @@ class MediaRepositoryImpl @Inject constructor(
 
                 // Step 1: Retain encrypted local backup copies safely before removing public MediaStore copies
                 val backedUpItems = mutableListOf<MediaItem>()
+                val insertedTrashIds = mutableListOf<Long>()
                 var lastBackupError: Throwable? = null
                 items.forEach { item ->
-                    val backedUp = suspendRunCatching {
-                        val encName = "${UUID.randomUUID()}.nzlt"
-                        val trashFile = File(trashDir, encName)
-                        val tmpFile = File(trashDir, "$encName.tmp")
+                    val encName = "${UUID.randomUUID()}.nzlt"
+                    val trashFile = File(trashDir, encName)
+                    val tmpFile = File(trashDir, "$encName.tmp")
+                    var committed = false
+                    val backedUpId = try {
                         val plainWritten = context.contentResolver.openInputStream(item.uri)?.use { rawIn ->
                             BufferedInputStream(rawIn, 65_536).use { input ->
                                 TrashCryptoEnvelope.encryptStreamToFile(input, tmpFile)
@@ -1260,10 +1543,10 @@ class MediaRepositoryImpl @Inject constructor(
                         } ?: error("Cannot read source media stream")
                         if (!tmpFile.renameTo(trashFile)) {
                             tmpFile.copyTo(trashFile, overwrite = true)
-                            tmpFile.delete()
+                            TrashCryptoEnvelope.secureDeleteFile(tmpFile)
                         }
                         if (trashFile.exists() && trashFile.length() > 16L) {
-                            recentlyDeletedDao.insert(
+                            val rowId = recentlyDeletedDao.insert(
                                 RecentlyDeletedEntity(
                                     displayName = item.name,
                                     originalPath = item.path,
@@ -1273,18 +1556,26 @@ class MediaRepositoryImpl @Inject constructor(
                                     isVideo = item.isVideo
                                 )
                             )
-                            true
+                            committed = true
+                            rowId
                         } else {
-                            TrashCryptoEnvelope.secureDeleteFile(trashFile)
-                            TrashCryptoEnvelope.secureDeleteFile(tmpFile)
-                            false
+                            null
                         }
-                    }.onFailure { err ->
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
                         lastBackupError = err
                         AppLogger.w("MediaRepo", "Trash encryption backup failed", err)
-                    }.getOrDefault(false)
-                    if (backedUp) {
+                        null
+                    } finally {
+                        if (!committed) {
+                            TrashCryptoEnvelope.secureDeleteFile(tmpFile)
+                            TrashCryptoEnvelope.secureDeleteFile(trashFile)
+                        }
+                    }
+                    if (backedUpId != null) {
                         backedUpItems.add(item)
+                        insertedTrashIds.add(backedUpId)
                     }
                 }
                 if (backedUpItems.isEmpty()) {
@@ -1293,7 +1584,47 @@ class MediaRepositoryImpl @Inject constructor(
                         UiText.StringResource(R.string.repo_trash_encrypt_failed, detail)
                     )
                 }
+                if (backedUpItems.size < items.size) {
+                    // Roll back partial backups if any selected item failed so originals stay consistent
+                    insertedTrashIds.forEach { id ->
+                        runCatching {
+                            recentlyDeletedDao.getById(id)?.let { entity ->
+                                TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
+                            }
+                            recentlyDeletedDao.deleteById(id)
+                        }
+                    }
+                    val detail = lastBackupError?.message?.let { ": $it" }.orEmpty()
+                    return@withContext DeleteRequestOutcome.Failed(
+                        UiText.StringResource(R.string.repo_trash_encrypt_failed, detail)
+                    )
+                }
                 deleteCandidates = backedUpItems
+
+                val (directDeleted, remaining) = deleteDirectOrCollectRemaining(deleteCandidates)
+                if (remaining.isEmpty()) {
+                    pendingTrashRollbackIds = emptyList()
+                    clearPendingSystemConfirmation()
+                    refreshMedia()
+                    return@withContext DeleteRequestOutcome.Completed(directDeleted)
+                }
+
+                return@withContext if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    clearPendingSystemConfirmation()
+                    pendingTrashRollbackIds = insertedTrashIds
+                    val pi = MediaStore.createDeleteRequest(
+                        context.contentResolver,
+                        remaining.map { it.uri }
+                    )
+                    DeleteRequestOutcome.RequiresConfirmation(pi.intentSender)
+                } else {
+                    pendingTrashRollbackIds = insertedTrashIds
+                    val outcome = processApi29UriDeletes(remaining.map { it.uri }, directDeleted)
+                    if (outcome is DeleteRequestOutcome.Completed) {
+                        pendingTrashRollbackIds = emptyList()
+                    }
+                    outcome
+                }
             }
 
             val (directDeleted, remaining) = deleteDirectOrCollectRemaining(deleteCandidates)
@@ -1315,119 +1646,149 @@ class MediaRepositoryImpl @Inject constructor(
             }
         }
 
-    override suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome =
-        withContext(ioDispatcher) {
-            val renameReq = pendingRenameRequest
-            if (renameReq != null) {
-                pendingRenameRequest = null
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, renameReq.second)
+    override suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome = withContext(ioDispatcher) {
+        val renameReq = pendingRenameRequest
+        if (renameReq != null) {
+            pendingRenameRequest = null
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, renameReq.second)
+            }
+            return@withContext try {
+                val updated = context.contentResolver.update(renameReq.first, values, null, null)
+                if (updated > 0) {
+                    refreshMedia()
+                    DeleteRequestOutcome.Completed(updated)
+                } else {
+                    DeleteRequestOutcome.Failed(UiText.StringResource(R.string.repo_rename_rejected))
                 }
-                return@withContext try {
-                    val updated = context.contentResolver.update(renameReq.first, values, null, null)
-                    if (updated > 0) {
-                        refreshMedia()
-                        DeleteRequestOutcome.Completed(updated)
-                    } else {
-                        DeleteRequestOutcome.Failed(UiText.StringResource(R.string.repo_rename_rejected))
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (se: SecurityException) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && se is RecoverableSecurityException) {
-                        pendingRenameRequest = renameReq
-                        DeleteRequestOutcome.RequiresConfirmation(se.userAction.actionIntent.intentSender)
-                    } else {
-                        val detail = se.message
-                        DeleteRequestOutcome.Failed(
-                            if (detail != null) UiText.DynamicString(detail)
-                            else UiText.StringResource(R.string.repo_rename_permission)
-                        )
-                    }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (se: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && se is RecoverableSecurityException) {
+                    pendingRenameRequest = renameReq
+                    DeleteRequestOutcome.RequiresConfirmation(se.userAction.actionIntent.intentSender)
+                } else {
+                    val detail = se.message
+                    DeleteRequestOutcome.Failed(
+                        if (detail != null) {
+                            UiText.DynamicString(detail)
+                        } else {
+                            UiText.StringResource(R.string.repo_rename_permission)
+                        }
+                    )
                 }
             }
-
-            val queuedUris = pendingApi29DeleteUris
-            if (queuedUris.isNotEmpty()) {
-                pendingApi29DeleteUris = emptyList()
-                return@withContext processApi29UriDeletes(queuedUris)
-            }
-
-            refreshMedia()
-            DeleteRequestOutcome.Completed(0)
         }
+
+        val queuedUris = pendingApi29DeleteUris
+        if (queuedUris.isNotEmpty()) {
+            pendingApi29DeleteUris = emptyList()
+            val outcome = processApi29UriDeletes(queuedUris)
+            if (outcome is DeleteRequestOutcome.Completed) {
+                pendingTrashRollbackIds = emptyList()
+            }
+            return@withContext outcome
+        }
+
+        pendingTrashRollbackIds = emptyList()
+        refreshMedia()
+        DeleteRequestOutcome.Completed(0)
+    }
 
     override fun clearPendingSystemConfirmation() {
         pendingApi29DeleteUris = emptyList()
         pendingRenameRequest = null
-    }
-
-    override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> =
-        withContext(ioDispatcher) {
-            suspendRunCatching {
-                val file = File(entity.trashFilePath)
-                require(file.exists()) { "Retained backup file not found" }
-
-                val verifiedPlainTmp = File(trashDir, ".restore_${UUID.randomUUID()}.tmp")
-                var outUri: Uri? = null
-                try {
-                    BufferedOutputStream(FileOutputStream(verifiedPlainTmp), 65_536).use { fos ->
-                        TrashCryptoEnvelope.decryptFileToStream(file, fos)
-                        fos.flush()
-                    }
-                    val collection = if (entity.isVideo) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                        } else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                    } else {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                        } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                    }
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, entity.displayName)
-                        put(MediaStore.MediaColumns.MIME_TYPE, entity.mimeType)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            val base = if (entity.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
-                            put(MediaStore.MediaColumns.RELATIVE_PATH, "$base/NizhalRestored")
-                            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        val toRollback = pendingTrashRollbackIds
+        pendingTrashRollbackIds = emptyList()
+        if (toRollback.isNotEmpty()) {
+            repoScope.launch {
+                toRollback.forEach { id ->
+                    runCatching {
+                        recentlyDeletedDao.getById(id)?.let { entity ->
+                            TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
                         }
+                        recentlyDeletedDao.deleteById(id)
                     }
-                    outUri = context.contentResolver.insert(collection, values)
-                        ?: error("Unable to restore into MediaStore")
-                    context.contentResolver.openOutputStream(outUri)?.use { out ->
-                        BufferedInputStream(FileInputStream(verifiedPlainTmp), 65_536).use { input ->
-                            input.copyTo(out, 65_536)
-                        }
-                    } ?: error("Failed writing restored bytes")
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        values.clear()
-                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                        context.contentResolver.update(outUri, values, null, null)
-                    }
-                    TrashCryptoEnvelope.secureDeleteFile(file)
-                    recentlyDeletedDao.deleteById(entity.id)
-                    refreshMedia()
-                    outUri
-                } catch (t: Throwable) {
-                    outUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
-                    throw t
-                } finally {
-                    TrashCryptoEnvelope.secureDeleteFile(verifiedPlainTmp)
                 }
             }
         }
+    }
+
+    override suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri> = withContext(ioDispatcher) {
+        suspendRunCatching {
+            val file = File(entity.trashFilePath)
+            require(file.exists()) { "Retained backup file not found" }
+
+            val normalizedMime = if (entity.isVideo) {
+                resolveVideoMimeType(entity.mimeType, entity.displayName, entity.originalPath)
+            } else {
+                entity.mimeType.ifBlank { "image/jpeg" }
+            }
+
+            var outUri: Uri? = null
+            try {
+                val collection = if (entity.isVideo) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    }
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    } else {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, entity.displayName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, normalizedMime)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val base = if (entity.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "$base/NizhalRestored")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                }
+                outUri = context.contentResolver.insert(collection, values)
+                    ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        context.contentResolver.insert(
+                            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                            values
+                        )
+                    } else {
+                        null
+                    }
+                    ?: error("Unable to restore into MediaStore")
+
+                context.contentResolver.openOutputStream(outUri)?.use { out ->
+                    BufferedOutputStream(out, 65_536).use { bos ->
+                        TrashCryptoEnvelope.decryptFileToStream(file, bos)
+                        bos.flush()
+                    }
+                } ?: error("Failed writing restored bytes")
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(outUri, values, null, null)
+                }
+                TrashCryptoEnvelope.secureDeleteFile(file)
+                recentlyDeletedDao.deleteById(entity.id)
+                refreshMedia()
+                outUri
+            } catch (t: Throwable) {
+                outUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                throw t
+            }
+        }
+    }
 
     override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) = withContext(ioDispatcher) {
         TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
         recentlyDeletedDao.deleteById(entity.id)
     }
 
-    override suspend fun purgeExpiredTrash(
-        nowMs: Long,
-        maxAgeDays: Int
-    ): Int = withContext(ioDispatcher) {
+    override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = withContext(ioDispatcher) {
         val cutoffMs = nowMs - TimeUnit.DAYS.toMillis(maxAgeDays.coerceAtLeast(0).toLong())
         val allTrashed = recentlyDeletedDao.getAllTrashed().first()
         var purgedCount = 0
@@ -1460,7 +1821,9 @@ class MediaRepositoryImpl @Inject constructor(
             require(item.isImage) { "GPS stripping applies to image files" }
             val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
 
             val cleanName = "Safe_${item.name}"
             val values = ContentValues().apply {
@@ -1504,12 +1867,7 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun copyUriToDestination(
-        sourceUri: Uri,
-        targetUri: Uri,
-        stripGps: Boolean,
-        fileExtension: String
-    ) {
+    private fun copyUriToDestination(sourceUri: Uri, targetUri: Uri, stripGps: Boolean, fileExtension: String) {
         if (!stripGps) {
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
                 context.contentResolver.openOutputStream(targetUri)?.use { output ->
@@ -1595,7 +1953,7 @@ class MediaRepositoryImpl @Inject constructor(
                 }
                 val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 if (!rot.isNullOrBlank()) {
-                    videoRotation = "${rot}°"
+                    videoRotation = "$rot°"
                 }
                 mediaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                     ?.trim()?.takeIf { it.isNotBlank() }
@@ -1681,7 +2039,9 @@ class MediaRepositoryImpl @Inject constructor(
             val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
             if (hasLoc) MediaStore.setRequireOriginal(item.uri) else item.uri
-        } else item.uri
+        } else {
+            item.uri
+        }
 
         runCatching {
             context.contentResolver.openInputStream(readUri)?.use { stream ->
@@ -1695,19 +2055,21 @@ class MediaRepositoryImpl @Inject constructor(
                     ?.let { "ISO $it" }
                 exposure = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
                     ?.toDoubleOrNull()
-                    ?.let { sec -> if (sec < 1.0 && sec > 0.0) "1/${(1.0 / sec).toInt()} s" else "${sec} s" }
+                    ?.let { sec -> if (sec < 1.0 && sec > 0.0) "1/${(1.0 / sec).toInt()} s" else "$sec s" }
                 aperture = exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" }
                 focal = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)
                     ?.let { raw ->
                         val parts = raw.split("/")
                         val mm = if (parts.size == 2 && parts[1].toDoubleOrNull() != 0.0) {
                             (parts[0].toDouble() / parts[1].toDouble())
-                        } else raw.toDoubleOrNull()
+                        } else {
+                            raw.toDoubleOrNull()
+                        }
                         if (mm != null) String.format(Locale.US, "%.1f mm", mm) else raw
                     }
                 focal35 = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM)
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { "${it} mm (35mm eq.)" }
+                    ?.let { "$it mm (35mm eq.)" }
                 val flashInt = exif.getAttributeInt(ExifInterface.TAG_FLASH, -1)
                 if (flashInt >= 0) {
                     flashMode = if ((flashInt and 1) != 0) "Fired" else "Did not fire"
@@ -1819,11 +2181,7 @@ class MediaRepositoryImpl @Inject constructor(
     private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
 
     companion object {
-        internal fun isExcludedRecoveryFile(
-            name: String,
-            relativePath: String,
-            path: String
-        ): Boolean {
+        internal fun isExcludedRecoveryFile(name: String, relativePath: String, path: String): Boolean {
             if (!name.startsWith("nizhal_recovery_", ignoreCase = true)) return false
             val normRel = relativePath.replace('\\', '/')
             val normPath = path.replace('\\', '/')

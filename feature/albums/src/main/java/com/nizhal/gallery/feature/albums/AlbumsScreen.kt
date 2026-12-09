@@ -74,10 +74,7 @@ import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
-fun AlbumsScreen(
-    onOpenAlbum: (String, String) -> Unit,
-    viewModel: AlbumsViewModel = hiltViewModel()
-) {
+fun AlbumsScreen(onOpenAlbum: (String, String) -> Unit, viewModel: AlbumsViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
@@ -130,8 +127,11 @@ fun AlbumsScreen(
                             TextButton(onClick = { selectedParentAlbum = null }) {
                                 Text(
                                     text = stringResource(R.string.none),
-                                    color = if (selectedParentAlbum == null) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (selectedParentAlbum == null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                             customAlbums.take(3).forEach { candidate ->
@@ -388,10 +388,7 @@ fun AlbumsScreen(
 }
 
 @Composable
-private fun HiddenFilesBannerAlbumCard(
-    album: Album,
-    onClick: () -> Unit
-) {
+private fun HiddenFilesBannerAlbumCard(album: Album, onClick: () -> Unit) {
     val extended = LocalNizhalColors.current
     val openAlbumLabel = stringResource(R.string.cd_open_album)
     Card(

@@ -38,6 +38,7 @@ import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.MediaRepositoryImpl
 import com.nizhal.gallery.core.media.repository.MediaWindowPage
 import com.nizhal.gallery.core.media.repository.MediaWindowPagingSource
+import kotlin.system.measureTimeMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -51,14 +52,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.shadows.ShadowContentResolver
-import kotlin.system.measureTimeMillis
 
 @RunWith(RobolectricTestRunner::class)
 class MediaPagingBenchmarkTest {
 
-    private class SyntheticMediaStoreProvider(
-        private val totalCount: Int
-    ) : ContentProvider() {
+    private class SyntheticMediaStoreProvider(private val totalCount: Int) : ContentProvider() {
         var lastRequestedOffset: Int? = null
         var lastRequestedLimit: Int? = null
         var maxRowsReturnedInSingleCursor: Int = 0
@@ -306,7 +304,10 @@ class MediaPagingBenchmarkTest {
 
         println("BENCHMARK_50K baseline_items=$eagerCount baseline_ms=$baselineMs paged_first_window=$pagedWindowItems paged_ms=$pagedMs")
         assertTrue("Paged initial window must be small fraction of 50k library", pagedWindowItems <= 180)
-        assertTrue("Repository ContentObserver refresh invalidates cleanly", !repo.getFilteredMediaIds(MediaFilter.ALL, MediaSortOrder.DATE_DESC).isEmpty())
+        assertTrue(
+            "Repository ContentObserver refresh invalidates cleanly",
+            !repo.getFilteredMediaIds(MediaFilter.ALL, MediaSortOrder.DATE_DESC).isEmpty()
+        )
     }
 
     @Test

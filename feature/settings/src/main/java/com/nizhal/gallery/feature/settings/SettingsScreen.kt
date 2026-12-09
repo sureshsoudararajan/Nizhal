@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,11 +19,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,8 +45,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,15 +67,18 @@ import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.datastore.BottomNavTab
 import com.nizhal.gallery.core.datastore.ColorPreset
 import com.nizhal.gallery.core.datastore.GalleryWidgetSource
+import com.nizhal.gallery.core.datastore.SettingsSectionKey
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.asString
-import kotlinx.coroutines.launch
+import com.nizhal.gallery.core.ui.components.ExpandableSettingsCard
 import com.nizhal.gallery.core.ui.components.NizhalDivider
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SupportDeveloperCard
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import com.nizhal.gallery.feature.privacy.PrivacySecuritySettingsCard
+import com.nizhal.gallery.feature.privacy.SecurityVerificationDialog
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -88,6 +94,7 @@ fun SettingsScreen(
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var pendingSecurityAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
@@ -147,213 +154,211 @@ fun SettingsScreen(
 
             // Browsing, Grid, Sort, Date/Time, Animations
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth()
+                ExpandableSettingsCard(
+                    title = stringResource(R.string.browse_layout),
+                    leadingIcon = Icons.Filled.GridView,
+                    expanded = SettingsSectionKey.BROWSE in prefs.expandedSettingsSections,
+                    onToggleExpanded = { viewModel.toggleSettingsSection(SettingsSectionKey.BROWSE) },
+                    reduceAnimations = prefs.reduceAnimations
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = stringResource(R.string.browse_layout),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    Text("${stringResource(R.string.grid_columns)}: ${prefs.gridColumns}", style = MaterialTheme.typography.bodyMedium)
+                    Slider(
+                        value = prefs.gridColumns.toFloat(),
+                        onValueChange = { viewModel.setGridColumns(it.toInt()) },
+                        valueRange = 2f..6f,
+                        steps = 3
+                    )
 
-                        Text("${stringResource(R.string.grid_columns)}: ${prefs.gridColumns}", style = MaterialTheme.typography.bodyMedium)
-                        Slider(
-                            value = prefs.gridColumns.toFloat(),
-                            onValueChange = { viewModel.setGridColumns(it.toInt()) },
-                            valueRange = 2f..6f,
-                            steps = 3
-                        )
-
-                        Text(stringResource(R.string.thumbnail_size), style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(
-                                ThumbnailSize.SMALL to stringResource(R.string.size_small),
-                                ThumbnailSize.MEDIUM to stringResource(R.string.size_medium),
-                                ThumbnailSize.LARGE to stringResource(R.string.size_large)
-                            ).forEach { (size, label) ->
-                                FilterChip(
-                                    selected = prefs.thumbnailSize == size,
-                                    onClick = { viewModel.setThumbnailSize(size) },
-                                    label = { Text(label) }
-                                )
-                            }
+                    Text(stringResource(R.string.thumbnail_size), style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            ThumbnailSize.SMALL to stringResource(R.string.size_small),
+                            ThumbnailSize.MEDIUM to stringResource(R.string.size_medium),
+                            ThumbnailSize.LARGE to stringResource(R.string.size_large)
+                        ).forEach { (size, label) ->
+                            FilterChip(
+                                selected = prefs.thumbnailSize == size,
+                                onClick = { viewModel.setThumbnailSize(size) },
+                                label = { Text(label) }
+                            )
                         }
-
-                        Text(stringResource(R.string.sort_by), style = MaterialTheme.typography.bodyMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            MediaSortOrder.entries.forEach { order ->
-                                FilterChip(
-                                    selected = prefs.mediaSortOrder == order,
-                                    onClick = { viewModel.setMediaSortOrder(order) },
-                                    label = { Text(stringResource(mediaSortOrderLabelRes(order))) }
-                                )
-                            }
-                        }
-
-                        Text("${stringResource(R.string.albums_title)} ${stringResource(R.string.sort_by)}", style = MaterialTheme.typography.bodyMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AlbumSortOrder.entries.forEach { order ->
-                                FilterChip(
-                                    selected = prefs.albumSortOrder == order,
-                                    onClick = { viewModel.setAlbumSortOrder(order) },
-                                    label = { Text(stringResource(albumSortOrderLabelRes(order))) }
-                                )
-                            }
-                        }
-
-                        Text(stringResource(R.string.date_format), style = MaterialTheme.typography.bodyMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            DateFormatOption.entries.forEach { fmt ->
-                                FilterChip(
-                                    selected = prefs.dateFormat == fmt,
-                                    onClick = { viewModel.setDateFormat(fmt) },
-                                    label = { Text(stringResource(dateFormatOptionLabelRes(fmt))) }
-                                )
-                            }
-                        }
-
-                        Text(stringResource(R.string.time_format), style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TimeFormatOption.entries.forEach { fmt ->
-                                FilterChip(
-                                    selected = prefs.timeFormat == fmt,
-                                    onClick = { viewModel.setTimeFormat(fmt) },
-                                    label = { Text(stringResource(timeFormatOptionLabelRes(fmt))) }
-                                )
-                            }
-                        }
-
-                        SettingSwitchRow(
-                            title = stringResource(R.string.reduce_animations),
-                            checked = prefs.reduceAnimations,
-                            onCheckedChange = viewModel::setReduceAnimations
-                        )
                     }
+
+                    Text(stringResource(R.string.sort_by), style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MediaSortOrder.entries.forEach { order ->
+                            FilterChip(
+                                selected = prefs.mediaSortOrder == order,
+                                onClick = { viewModel.setMediaSortOrder(order) },
+                                label = { Text(stringResource(mediaSortOrderLabelRes(order))) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        "${stringResource(R.string.albums_title)} ${stringResource(R.string.sort_by)}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AlbumSortOrder.entries.forEach { order ->
+                            FilterChip(
+                                selected = prefs.albumSortOrder == order,
+                                onClick = { viewModel.setAlbumSortOrder(order) },
+                                label = { Text(stringResource(albumSortOrderLabelRes(order))) }
+                            )
+                        }
+                    }
+
+                    Text(stringResource(R.string.date_format), style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DateFormatOption.entries.forEach { fmt ->
+                            FilterChip(
+                                selected = prefs.dateFormat == fmt,
+                                onClick = { viewModel.setDateFormat(fmt) },
+                                label = { Text(stringResource(dateFormatOptionLabelRes(fmt))) }
+                            )
+                        }
+                    }
+
+                    Text(stringResource(R.string.time_format), style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TimeFormatOption.entries.forEach { fmt ->
+                            FilterChip(
+                                selected = prefs.timeFormat == fmt,
+                                onClick = { viewModel.setTimeFormat(fmt) },
+                                label = { Text(stringResource(timeFormatOptionLabelRes(fmt))) }
+                            )
+                        }
+                    }
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.reduce_animations),
+                        checked = prefs.reduceAnimations,
+                        onCheckedChange = viewModel::setReduceAnimations
+                    )
                 }
             }
 
             // Gestures, Viewer & Slideshow, Bottom Nav Customization
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth()
+                ExpandableSettingsCard(
+                    title = stringResource(R.string.viewer_preferences),
+                    leadingIcon = Icons.Filled.Tune,
+                    expanded = SettingsSectionKey.VIEWER in prefs.expandedSettingsSections,
+                    onToggleExpanded = { viewModel.toggleSettingsSection(SettingsSectionKey.VIEWER) },
+                    reduceAnimations = prefs.reduceAnimations
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.viewer_preferences),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.double_tap_zoom),
-                            checked = prefs.doubleTapToZoom,
-                            onCheckedChange = viewModel::setDoubleTapZoom
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.swipe_navigate),
-                            checked = prefs.swipeToNavigate,
-                            onCheckedChange = viewModel::setSwipeNavigate
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.show_media_overlay),
-                            checked = prefs.showMediaOverlayInfo,
-                            onCheckedChange = viewModel::setShowMediaOverlayInfo
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.start_video_muted),
-                            checked = prefs.startVideoMuted,
-                            onCheckedChange = {
-                                viewModel.setViewerPrefs(it, prefs.resumeVideoPosition, prefs.immersiveViewerOnTap)
-                            }
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.resume_video_position),
-                            checked = prefs.resumeVideoPosition,
-                            onCheckedChange = {
-                                viewModel.setViewerPrefs(prefs.startVideoMuted, it, prefs.immersiveViewerOnTap)
-                            }
-                        )
-                        Text(
-                            text = stringResource(R.string.subtitle_background),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                        ) {
-                            listOf(
-                                SubtitleBackground.TRANSPARENT to stringResource(R.string.subtitle_bg_transparent),
-                                SubtitleBackground.BLACK to stringResource(R.string.subtitle_bg_black),
-                                SubtitleBackground.WHITE to stringResource(R.string.subtitle_bg_white)
-                            ).forEach { (style, label) ->
-                                FilterChip(
-                                    selected = prefs.subtitleBackground == style,
-                                    onClick = { viewModel.setSubtitleBackground(style) },
-                                    label = { Text(label) }
-                                )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.double_tap_zoom),
+                        checked = prefs.doubleTapToZoom,
+                        onCheckedChange = viewModel::setDoubleTapZoom
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.swipe_navigate),
+                        checked = prefs.swipeToNavigate,
+                        onCheckedChange = viewModel::setSwipeNavigate
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.show_media_overlay),
+                        checked = prefs.showMediaOverlayInfo,
+                        onCheckedChange = viewModel::setShowMediaOverlayInfo
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.start_video_muted),
+                        checked = prefs.startVideoMuted,
+                        onCheckedChange = {
+                            viewModel.setViewerPrefs(it, prefs.resumeVideoPosition, prefs.immersiveViewerOnTap)
+                        }
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.resume_video_position),
+                        checked = prefs.resumeVideoPosition,
+                        onCheckedChange = {
+                            viewModel.setViewerPrefs(prefs.startVideoMuted, it, prefs.immersiveViewerOnTap)
+                        }
+                    )
+                    Text(
+                        text = stringResource(R.string.subtitle_background),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        listOf(
+                            SubtitleBackground.TRANSPARENT to stringResource(R.string.subtitle_bg_transparent),
+                            SubtitleBackground.BLACK to stringResource(R.string.subtitle_bg_black),
+                            SubtitleBackground.WHITE to stringResource(R.string.subtitle_bg_white)
+                        ).forEach { (style, label) ->
+                            FilterChip(
+                                selected = prefs.subtitleBackground == style,
+                                onClick = { viewModel.setSubtitleBackground(style) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${stringResource(R.string.slideshow_interval)}: ${prefs.slideshowIntervalSeconds}s",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = prefs.slideshowIntervalSeconds.toFloat(),
+                        onValueChange = { viewModel.setSlideshowSettings(it.toInt(), prefs.slideshowLoop) },
+                        valueRange = 2f..15f
+                    )
+                    NizhalDivider()
+                    Text(
+                        text = stringResource(R.string.bottom_nav_customization),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.show_bottom_bar),
+                        checked = prefs.showBottomBar,
+                        onCheckedChange = viewModel::setShowBottomBar
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.show_vault_tab),
+                        checked = prefs.showVaultTab,
+                        onCheckedChange = { target ->
+                            if (uiState.hasPinConfigured) {
+                                pendingSecurityAction = { viewModel.setShowVaultTab(target, verified = true) }
+                            } else {
+                                viewModel.setShowVaultTab(target, verified = true)
                             }
                         }
-                        Text(
-                            text = "${stringResource(R.string.slideshow_interval)}: ${prefs.slideshowIntervalSeconds}s",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Slider(
-                            value = prefs.slideshowIntervalSeconds.toFloat(),
-                            onValueChange = { viewModel.setSlideshowSettings(it.toInt(), prefs.slideshowLoop) },
-                            valueRange = 2f..15f
-                        )
-                        NizhalDivider()
-                        Text(
-                            text = stringResource(R.string.bottom_nav_customization),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.show_bottom_bar),
-                            checked = prefs.showBottomBar,
-                            onCheckedChange = viewModel::setShowBottomBar
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.show_vault_tab),
-                            checked = prefs.showVaultTab,
-                            onCheckedChange = viewModel::setShowVaultTab
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.show_manage_tab),
-                            checked = prefs.showManageTab,
-                            onCheckedChange = viewModel::setShowManageTab
-                        )
-                        prefs.bottomNavOrder.forEachIndexed { idx, tab ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    "${idx + 1}. ${stringResource(bottomNavTabLabelRes(tab))}",
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                if (idx > 0) {
-                                    IconButton(onClick = { viewModel.moveNavTabUp(tab) }) {
-                                        Icon(
-                                            Icons.Filled.ArrowUpward,
-                                            contentDescription = stringResource(R.string.cd_move_tab_up),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.show_manage_tab),
+                        checked = prefs.showManageTab,
+                        onCheckedChange = viewModel::setShowManageTab
+                    )
+                    prefs.bottomNavOrder.forEachIndexed { idx, tab ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "${idx + 1}. ${stringResource(bottomNavTabLabelRes(tab))}",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (idx > 0) {
+                                IconButton(onClick = { viewModel.moveNavTabUp(tab) }) {
+                                    Icon(
+                                        Icons.Filled.ArrowUpward,
+                                        contentDescription = stringResource(R.string.cd_move_tab_up),
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -363,58 +368,59 @@ fun SettingsScreen(
 
             // Privacy & Security Section
             item {
-                PrivacySecuritySettingsCard(onOpenVault = onNavigateToVault)
+                PrivacySecuritySettingsCard(
+                    onOpenVault = onNavigateToVault,
+                    expanded = SettingsSectionKey.PRIVACY in prefs.expandedSettingsSections,
+                    onToggleExpanded = { viewModel.toggleSettingsSection(SettingsSectionKey.PRIVACY) },
+                    reduceAnimations = prefs.reduceAnimations
+                )
             }
 
             // Language & Cache Management
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth()
+                ExpandableSettingsCard(
+                    title = stringResource(R.string.language_and_cache),
+                    leadingIcon = Icons.Filled.Language,
+                    expanded = SettingsSectionKey.LANGUAGE_CACHE in prefs.expandedSettingsSections,
+                    onToggleExpanded = { viewModel.toggleSettingsSection(SettingsSectionKey.LANGUAGE_CACHE) },
+                    reduceAnimations = prefs.reduceAnimations
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Language, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.language),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
+                    Text(
+                        text = stringResource(R.string.language),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "system" to stringResource(R.string.language_system),
+                            "en" to stringResource(R.string.language_english),
+                            "ta" to stringResource(R.string.language_tamil)
+                        ).forEach { (code, label) ->
+                            FilterChip(
+                                selected = prefs.appLanguage == code,
+                                onClick = { viewModel.setLanguage(code) },
+                                label = { Text(label) }
                             )
                         }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                "system" to stringResource(R.string.language_system),
-                                "en" to stringResource(R.string.language_english),
-                                "ta" to stringResource(R.string.language_tamil)
-                            ).forEach { (code, label) ->
-                                FilterChip(
-                                    selected = prefs.appLanguage == code,
-                                    onClick = { viewModel.setLanguage(code) },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
+                    }
 
-                        NizhalDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Filled.CleaningServices, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(stringResource(R.string.cache_management), style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    uiState.cacheSizeBytes.formatFileSize(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = viewModel::clearCache) {
-                                Text(stringResource(R.string.clear_cache))
-                            }
+                    NizhalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.CleaningServices, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.cache_management), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                uiState.cacheSizeBytes.formatFileSize(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = viewModel::clearCache) {
+                            Text(stringResource(R.string.clear_cache))
                         }
                     }
                 }
@@ -422,91 +428,88 @@ fun SettingsScreen(
 
             // Home Screen Widget Options
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
-                    modifier = Modifier.fillMaxWidth()
+                ExpandableSettingsCard(
+                    title = stringResource(R.string.widget_options_title),
+                    leadingIcon = Icons.Filled.Widgets,
+                    expanded = SettingsSectionKey.WIDGET in prefs.expandedSettingsSections,
+                    onToggleExpanded = { viewModel.toggleSettingsSection(SettingsSectionKey.WIDGET) },
+                    reduceAnimations = prefs.reduceAnimations
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Widgets, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.widget_options_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
+                    Text(
+                        text = stringResource(R.string.widget_options_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(stringResource(R.string.widget_source_label), style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            GalleryWidgetSource.RECENT to stringResource(R.string.widget_source_recent),
+                            GalleryWidgetSource.FAVORITES to stringResource(R.string.widget_source_favorites),
+                            GalleryWidgetSource.RANDOM to stringResource(R.string.widget_source_random)
+                        ).forEach { (source, label) ->
+                            FilterChip(
+                                selected = prefs.widgetSource == source,
+                                onClick = { viewModel.setWidgetSource(source) },
+                                label = { Text(label) }
                             )
                         }
-                        Text(
-                            text = stringResource(R.string.widget_options_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(stringResource(R.string.widget_source_label), style = MaterialTheme.typography.bodyMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                GalleryWidgetSource.RECENT to stringResource(R.string.widget_source_recent),
-                                GalleryWidgetSource.FAVORITES to stringResource(R.string.widget_source_favorites),
-                                GalleryWidgetSource.RANDOM to stringResource(R.string.widget_source_random)
-                            ).forEach { (source, label) ->
-                                FilterChip(
-                                    selected = prefs.widgetSource == source,
-                                    onClick = { viewModel.setWidgetSource(source) },
-                                    label = { Text(label) }
-                                )
+                    }
+                    Text(stringResource(R.string.widget_refresh_label), style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            0 to stringResource(R.string.widget_refresh_manual),
+                            1 to stringResource(R.string.widget_refresh_1h),
+                            6 to stringResource(R.string.widget_refresh_6h),
+                            24 to stringResource(R.string.widget_refresh_24h)
+                        ).forEach { (hours, label) ->
+                            FilterChip(
+                                selected = prefs.widgetRefreshHours == hours,
+                                onClick = { viewModel.setWidgetRefreshHours(hours) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    SettingSwitchRow(
+                        title = stringResource(R.string.widget_show_caption),
+                        checked = prefs.widgetShowCaption,
+                        onCheckedChange = viewModel::setWidgetShowCaption
+                    )
+                    SettingSwitchRow(
+                        title = stringResource(R.string.widget_respect_lock),
+                        checked = prefs.widgetRespectAppLock,
+                        onCheckedChange = { target ->
+                            if (uiState.hasPinConfigured) {
+                                pendingSecurityAction = { viewModel.setWidgetRespectAppLock(target, verified = true) }
+                            } else {
+                                viewModel.setWidgetRespectAppLock(target, verified = true)
                             }
                         }
-                        Text(stringResource(R.string.widget_refresh_label), style = MaterialTheme.typography.bodyMedium)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf(
-                                0 to stringResource(R.string.widget_refresh_manual),
-                                1 to stringResource(R.string.widget_refresh_1h),
-                                6 to stringResource(R.string.widget_refresh_6h),
-                                24 to stringResource(R.string.widget_refresh_24h)
-                            ).forEach { (hours, label) ->
-                                FilterChip(
-                                    selected = prefs.widgetRefreshHours == hours,
-                                    onClick = { viewModel.setWidgetRefreshHours(hours) },
-                                    label = { Text(label) }
-                                )
-                            }
-                        }
-                        SettingSwitchRow(
-                            title = stringResource(R.string.widget_show_caption),
-                            checked = prefs.widgetShowCaption,
-                            onCheckedChange = viewModel::setWidgetShowCaption
-                        )
-                        SettingSwitchRow(
-                            title = stringResource(R.string.widget_respect_lock),
-                            checked = prefs.widgetRespectAppLock,
-                            onCheckedChange = viewModel::setWidgetRespectAppLock
-                        )
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalButton(
+                            onClick = viewModel::requestPinGalleryWidget,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            FilledTonalButton(
-                                onClick = viewModel::requestPinGalleryWidget,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.widget_add_to_home))
-                            }
-                            OutlinedButton(
-                                onClick = viewModel::refreshGalleryWidgets,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.widget_refresh_now))
-                            }
+                            Icon(Icons.Filled.Widgets, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.widget_add_to_home))
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::refreshGalleryWidgets,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.widget_refresh_now))
                         }
                     }
                 }
@@ -572,15 +575,24 @@ fun SettingsScreen(
                 }
             }
         }
+
+        val pendingAction = pendingSecurityAction
+        if (pendingAction != null) {
+            SecurityVerificationDialog(
+                title = stringResource(R.string.privacy_and_security),
+                promptMessage = stringResource(R.string.verify_pin_to_change_security),
+                onVerified = {
+                    pendingSecurityAction = null
+                    pendingAction()
+                },
+                onDismiss = { pendingSecurityAction = null }
+            )
+        }
     }
 }
 
 @Composable
-private fun SettingSwitchRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
+private fun SettingSwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()

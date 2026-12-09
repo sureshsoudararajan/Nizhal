@@ -29,13 +29,13 @@ import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaStatisticsSummary
 import com.nizhal.gallery.core.media.model.StorageStats
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 @Singleton
 class MediaUtilitiesManager @Inject constructor(
@@ -43,7 +43,7 @@ class MediaUtilitiesManager @Inject constructor(
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     private val mediaRepository: MediaRepository,
     private val favoriteDao: FavoriteDao,
-    private val hiddenMediaDao: HiddenMediaDao,
+    private val hiddenMediaDao: HiddenMediaDao
 ) {
     /**
      * Finds exact duplicate files using streaming SHA-256 hashes, pre-filtered by identical size.
@@ -74,43 +74,42 @@ class MediaUtilitiesManager @Inject constructor(
     /**
      * Non-AI perceptual similarity detection using 9x8 difference hash (dHash) Hamming distance.
      */
-    suspend fun findSimilarImages(items: List<MediaItem>, maxHammingDistance: Int = 6): List<DuplicateGroup> =
-        withContext(ioDispatcher) {
-            val images = items.filter { it.isImage }.take(1500)
-            val hashes = images.mapNotNull { item ->
-                computeDHash(item.uri)?.let { hash -> item to hash }
-            }
-            val visited = HashSet<Long>()
-            val groups = mutableListOf<DuplicateGroup>()
-
-            for (i in hashes.indices) {
-                val (baseItem, baseHash) = hashes[i]
-                if (baseItem.id in visited) continue
-                val cluster = mutableListOf(baseItem)
-                for (j in i + 1 until hashes.size) {
-                    val (otherItem, otherHash) = hashes[j]
-                    if (otherItem.id in visited) continue
-                    val dist = java.lang.Long.bitCount(baseHash xor otherHash)
-                    if (dist <= maxHammingDistance) {
-                        cluster.add(otherItem)
-                        visited.add(otherItem.id)
-                    }
-                }
-                if (cluster.size > 1) {
-                    visited.add(baseItem.id)
-                    groups.add(
-                        DuplicateGroup(
-                            key = "dhash_${baseItem.id}",
-                            items = cluster,
-                            wastedBytes = cluster.drop(1).sumOf { it.size },
-                            matchReason = "Visually similar (dHash)",
-                            matchKind = DuplicateMatchKind.SIMILAR_DHASH
-                        )
-                    )
-                }
-            }
-            groups.sortedByDescending { it.wastedBytes }
+    suspend fun findSimilarImages(items: List<MediaItem>, maxHammingDistance: Int = 6): List<DuplicateGroup> = withContext(ioDispatcher) {
+        val images = items.filter { it.isImage }.take(1500)
+        val hashes = images.mapNotNull { item ->
+            computeDHash(item.uri)?.let { hash -> item to hash }
         }
+        val visited = HashSet<Long>()
+        val groups = mutableListOf<DuplicateGroup>()
+
+        for (i in hashes.indices) {
+            val (baseItem, baseHash) = hashes[i]
+            if (baseItem.id in visited) continue
+            val cluster = mutableListOf(baseItem)
+            for (j in i + 1 until hashes.size) {
+                val (otherItem, otherHash) = hashes[j]
+                if (otherItem.id in visited) continue
+                val dist = java.lang.Long.bitCount(baseHash xor otherHash)
+                if (dist <= maxHammingDistance) {
+                    cluster.add(otherItem)
+                    visited.add(otherItem.id)
+                }
+            }
+            if (cluster.size > 1) {
+                visited.add(baseItem.id)
+                groups.add(
+                    DuplicateGroup(
+                        key = "dhash_${baseItem.id}",
+                        items = cluster,
+                        wastedBytes = cluster.drop(1).sumOf { it.size },
+                        matchReason = "Visually similar (dHash)",
+                        matchKind = DuplicateMatchKind.SIMILAR_DHASH
+                    )
+                )
+            }
+        }
+        groups.sortedByDescending { it.wastedBytes }
+    }
 
     fun findLargeFiles(items: List<MediaItem>, minBytes: Long = 20L * 1024L * 1024L): List<MediaItem> {
         return items.filter { it.size >= minBytes }.sortedByDescending { it.size }
@@ -205,46 +204,45 @@ class MediaUtilitiesManager @Inject constructor(
         count
     }
 
-    suspend fun createPhotoCollage(items: List<MediaItem>, targetColumns: Int = 0): Result<Uri> =
-        withContext(ioDispatcher) {
-            suspendRunCatching {
-                val images = items.filter { it.isImage }.take(9)
-                require(images.size >= 2) { "Select 2 to 9 images for collage" }
-                val cols = if (targetColumns > 0) {
-                    targetColumns.coerceIn(1, images.size)
-                } else if (images.size <= 4) {
-                    2
-                } else {
-                    3
-                }
-                val rows = (images.size + cols - 1) / cols
-                val cellSize = 600
-                val gap = 16
-                val canvasW = cols * cellSize + (cols + 1) * gap
-                val canvasH = rows * cellSize + (rows + 1) * gap
-                val outBmp = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(outBmp)
-                canvas.drawColor(Color.BLACK)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-                images.forEachIndexed { idx, item ->
-                    val bmp = decodeSampledBitmap(item.uri, maxDim = cellSize) ?: return@forEachIndexed
-                    val r = idx / cols
-                    val c = idx % cols
-                    val left = gap + c * (cellSize + gap)
-                    val top = gap + r * (cellSize + gap)
-                    val srcRect = centerSquareRect(bmp.width, bmp.height)
-                    val dstRect = Rect(left, top, left + cellSize, top + cellSize)
-                    canvas.drawBitmap(bmp, srcRect, dstRect, paint)
-                    bmp.recycle()
-                }
-                val fileName = "Nizhal_Collage_${System.currentTimeMillis()}.jpg"
-                val outUri = saveBitmapToPictures(outBmp, fileName, ExportImageFormat.JPEG, 92)
-                outBmp.recycle()
-                mediaRepository.refreshMedia()
-                outUri
+    suspend fun createPhotoCollage(items: List<MediaItem>, targetColumns: Int = 0): Result<Uri> = withContext(ioDispatcher) {
+        suspendRunCatching {
+            val images = items.filter { it.isImage }.take(9)
+            require(images.size >= 2) { "Select 2 to 9 images for collage" }
+            val cols = if (targetColumns > 0) {
+                targetColumns.coerceIn(1, images.size)
+            } else if (images.size <= 4) {
+                2
+            } else {
+                3
             }
+            val rows = (images.size + cols - 1) / cols
+            val cellSize = 600
+            val gap = 16
+            val canvasW = cols * cellSize + (cols + 1) * gap
+            val canvasH = rows * cellSize + (rows + 1) * gap
+            val outBmp = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(outBmp)
+            canvas.drawColor(Color.BLACK)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+            images.forEachIndexed { idx, item ->
+                val bmp = decodeSampledBitmap(item.uri, maxDim = cellSize) ?: return@forEachIndexed
+                val r = idx / cols
+                val c = idx % cols
+                val left = gap + c * (cellSize + gap)
+                val top = gap + r * (cellSize + gap)
+                val srcRect = centerSquareRect(bmp.width, bmp.height)
+                val dstRect = Rect(left, top, left + cellSize, top + cellSize)
+                canvas.drawBitmap(bmp, srcRect, dstRect, paint)
+                bmp.recycle()
+            }
+            val fileName = "Nizhal_Collage_${System.currentTimeMillis()}.jpg"
+            val outUri = saveBitmapToPictures(outBmp, fileName, ExportImageFormat.JPEG, 92)
+            outBmp.recycle()
+            mediaRepository.refreshMedia()
+            outUri
         }
+    }
 
     private fun centerSquareRect(width: Int, height: Int): Rect {
         val side = minOf(width, height).coerceAtLeast(1)
@@ -272,21 +270,20 @@ class MediaUtilitiesManager @Inject constructor(
         )
     }
 
-    suspend fun computeStatisticsSummary(items: List<MediaItem>, albums: List<Album>): MediaStatisticsSummary =
-        withContext(ioDispatcher) {
-            val favCount = favoriteDao.getCount().first()
-            val hiddenCount = hiddenMediaDao.getHiddenIds().first().size
-            MediaStatisticsSummary(
-                totalItems = items.size,
-                totalPhotos = items.count { it.isImage },
-                totalVideos = items.count { it.isVideo },
-                totalSizeBytes = items.sumOf { it.size },
-                favoriteCount = favCount,
-                hiddenCount = hiddenCount,
-                albumCount = albums.size,
-                largestItem = items.maxByOrNull { it.size }
-            )
-        }
+    suspend fun computeStatisticsSummary(items: List<MediaItem>, albums: List<Album>): MediaStatisticsSummary = withContext(ioDispatcher) {
+        val favCount = favoriteDao.getCount().first()
+        val hiddenCount = hiddenMediaDao.getHiddenIds().first().size
+        MediaStatisticsSummary(
+            totalItems = items.size,
+            totalPhotos = items.count { it.isImage },
+            totalVideos = items.count { it.isVideo },
+            totalSizeBytes = items.sumOf { it.size },
+            favoriteCount = favCount,
+            hiddenCount = hiddenCount,
+            albumCount = albums.size,
+            largestItem = items.maxByOrNull { it.size }
+        )
+    }
 
     suspend fun compressOrConvertImage(
         item: MediaItem,
@@ -316,76 +313,74 @@ class MediaUtilitiesManager @Inject constructor(
         }
     }
 
-    suspend fun extractVideoThumbnail(item: MediaItem, timeUs: Long = 1_000_000L): Result<Uri> =
-        withContext(ioDispatcher) {
-            suspendRunCatching {
-                require(item.isVideo) { "Selected item is not a video" }
-                val retriever = MediaMetadataRetriever()
-                val frame: Bitmap = try {
-                    retriever.setDataSource(context, item.uri)
-                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        ?: retriever.frameAtTime
-                        ?: error("Could not extract video frame")
-                } finally {
-                    runCatching { retriever.release() }
-                }
-                val baseName = item.name.substringBeforeLast('.')
-                val outName = "${baseName}_frame_${System.currentTimeMillis()}.jpg"
-                val outUri = saveBitmapToPictures(frame, outName, ExportImageFormat.JPEG, 92)
-                frame.recycle()
-                mediaRepository.refreshMedia()
-                outUri
+    suspend fun extractVideoThumbnail(item: MediaItem, timeUs: Long = 1_000_000L): Result<Uri> = withContext(ioDispatcher) {
+        suspendRunCatching {
+            require(item.isVideo) { "Selected item is not a video" }
+            val retriever = MediaMetadataRetriever()
+            val frame: Bitmap = try {
+                retriever.setDataSource(context, item.uri)
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+                    ?: error("Could not extract video frame")
+            } finally {
+                runCatching { retriever.release() }
             }
+            val baseName = item.name.substringBeforeLast('.')
+            val outName = "${baseName}_frame_${System.currentTimeMillis()}.jpg"
+            val outUri = saveBitmapToPictures(frame, outName, ExportImageFormat.JPEG, 92)
+            frame.recycle()
+            mediaRepository.refreshMedia()
+            outUri
         }
+    }
 
-    suspend fun exportImagesToPdf(items: List<MediaItem>, pdfFileName: String): Result<Uri> =
-        withContext(ioDispatcher) {
-            suspendRunCatching {
-                val images = items.filter { it.isImage }
-                require(images.isNotEmpty()) { "Select at least one image" }
-                val pdfDoc = PdfDocument()
-                try {
-                    images.forEachIndexed { index, item ->
-                        val bmp = decodeSampledBitmap(item.uri, maxDim = 2000) ?: return@forEachIndexed
-                        val pageInfo = PdfDocument.PageInfo.Builder(bmp.width, bmp.height, index + 1).create()
-                        val page = pdfDoc.startPage(pageInfo)
-                        page.canvas.drawBitmap(bmp, 0f, 0f, null)
-                        pdfDoc.finishPage(page)
-                        bmp.recycle()
-                    }
-                    val cleanName = pdfFileName.trim().ifBlank { "Nizhal_Export_${System.currentTimeMillis()}" }
-                        .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
+    suspend fun exportImagesToPdf(items: List<MediaItem>, pdfFileName: String): Result<Uri> = withContext(ioDispatcher) {
+        suspendRunCatching {
+            val images = items.filter { it.isImage }
+            require(images.isNotEmpty()) { "Select at least one image" }
+            val pdfDoc = PdfDocument()
+            try {
+                images.forEachIndexed { index, item ->
+                    val bmp = decodeSampledBitmap(item.uri, maxDim = 2000) ?: return@forEachIndexed
+                    val pageInfo = PdfDocument.PageInfo.Builder(bmp.width, bmp.height, index + 1).create()
+                    val page = pdfDoc.startPage(pageInfo)
+                    page.canvas.drawBitmap(bmp, 0f, 0f, null)
+                    pdfDoc.finishPage(page)
+                    bmp.recycle()
+                }
+                val cleanName = pdfFileName.trim().ifBlank { "Nizhal_Export_${System.currentTimeMillis()}" }
+                    .let { if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf" }
 
-                    val values = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
-                        put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/Nizhal")
-                            put(MediaStore.MediaColumns.IS_PENDING, 1)
-                        }
-                    }
-                    val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    } else {
-                        MediaStore.Files.getContentUri("external")
-                    }
-                    val outUri = context.contentResolver.insert(collection, values)
-                        ?: error("Failed creating PDF document in Documents/Nizhal")
-                    context.contentResolver.openOutputStream(outUri)?.use { out ->
-                        pdfDoc.writeTo(out)
-                    } ?: error("Failed writing PDF")
-
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        values.clear()
-                        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                        context.contentResolver.update(outUri, values, null, null)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/Nizhal")
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
-                    outUri
-                } finally {
-                    pdfDoc.close()
                 }
+                val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Files.getContentUri("external")
+                }
+                val outUri = context.contentResolver.insert(collection, values)
+                    ?: error("Failed creating PDF document in Documents/Nizhal")
+                context.contentResolver.openOutputStream(outUri)?.use { out ->
+                    pdfDoc.writeTo(out)
+                } ?: error("Failed writing PDF")
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    context.contentResolver.update(outUri, values, null, null)
+                }
+                outUri
+            } finally {
+                pdfDoc.close()
             }
         }
+    }
 
     fun clearAppCache(): Long {
         val before = calculateDirSize(context.cacheDir)
@@ -395,12 +390,7 @@ class MediaUtilitiesManager @Inject constructor(
 
     fun getAppCacheSizeBytes(): Long = calculateDirSize(context.cacheDir)
 
-    private fun saveBitmapToPictures(
-        bitmap: Bitmap,
-        fileName: String,
-        format: ExportImageFormat,
-        quality: Int
-    ): Uri {
+    private fun saveBitmapToPictures(bitmap: Bitmap, fileName: String, format: ExportImageFormat, quality: Int): Uri {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {

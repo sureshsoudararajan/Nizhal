@@ -23,6 +23,7 @@ import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -199,5 +200,56 @@ class FileManagerViewModelTest {
         assertFalse(vm.uiState.value.isGridView)
         vm.toggleViewMode()
         assertTrue(vm.uiState.first { it.isGridView }.isGridView)
+    }
+
+    @Test
+    fun `inferSafMimeType resolves media extensions when usb drive reports octet stream`() {
+        assertEquals("video/x-matroska", inferSafMimeType("movie.mkv", "application/octet-stream"))
+        assertEquals("image/jpeg", inferSafMimeType("IMG_001.JPG", null))
+        assertEquals("image/heic", inferSafMimeType("shot.heic", "*/*"))
+        assertEquals("video/mp4", inferSafMimeType("clip.MP4", ""))
+        assertEquals("image/png", inferSafMimeType("unknown", "IMAGE/PNG"))
+        assertTrue(isSupportedSafMediaMime(inferSafMimeType("movie.mkv", "application/octet-stream")))
+        assertFalse(isSupportedSafMediaMime(inferSafMimeType("readme.txt", "text/plain")))
+    }
+
+    @Test
+    fun `openSafEntry emits OpenExternalUri for files and search filters saf entries`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = fakeMediaRepo(sampleMedia(), emptyList())
+        val favDao = object : FavoriteDao {
+            override fun getAllFavorites() = flowOf(emptyList<FavoriteEntity>())
+            override fun getFavoriteIds() = flowOf(emptyList<Long>())
+            override fun isFavorite(mediaId: Long) = flowOf(false)
+            override suspend fun insert(favorite: FavoriteEntity) { /* no-op */ }
+            override suspend fun deleteById(mediaId: Long) { /* no-op */ }
+            override fun getCount() = flowOf(0)
+        }
+        val hiddenDao = object : HiddenMediaDao {
+            override fun getAllHidden() = flowOf(emptyList<HiddenMediaEntity>())
+            override fun getHiddenIds() = flowOf(emptyList<Long>())
+            override suspend fun insert(hidden: HiddenMediaEntity) { /* no-op */ }
+            override suspend fun deleteById(mediaId: Long) { /* no-op */ }
+        }
+        val utilities = MediaUtilitiesManager(app, testDispatcher, repo, favDao, hiddenDao)
+        val vm = FileManagerViewModel(app, testDispatcher, repo, utilities)
+
+        val uri = Uri.parse("content://external.usb/tree/1234/document/clip.mkv")
+        val entry = SafEntry(
+            uri = uri,
+            name = "clip.mkv",
+            isDirectory = false,
+            sizeBytes = 1024L,
+            mimeType = "video/x-matroska",
+            lastModified = 10_000L,
+            isMedia = true
+        )
+        val nextEvent = async(testDispatcher) { vm.events.first() }
+        vm.openSafEntry(entry)
+        val event = nextEvent.await()
+        assertTrue(event is ManagerEvent.OpenExternalUri)
+        val openEvent = event as ManagerEvent.OpenExternalUri
+        assertEquals(uri, openEvent.uri)
+        assertEquals("video/x-matroska", openEvent.mimeType)
     }
 }

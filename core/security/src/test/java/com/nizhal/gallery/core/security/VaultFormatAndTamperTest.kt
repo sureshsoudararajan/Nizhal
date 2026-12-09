@@ -4,15 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -20,6 +11,14 @@ import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class VaultFormatAndTamperTest {
@@ -44,27 +43,24 @@ class VaultFormatAndTamperTest {
         }
     }
 
-    private fun testKey(seed: Int = 7): SecretKey =
-        SecretKeySpec(ByteArray(32) { (it * 11 + seed).toByte() }, "AES")
+    private fun testKey(seed: Int = 7): SecretKey = SecretKeySpec(ByteArray(32) { (it * 11 + seed).toByte() }, "AES")
 
-    private fun cleanVaultDir(context: Context): File =
-        File(context.filesDir, "nizhal_vault").apply {
-            mkdirs()
-            listFiles()?.forEach { it.delete() }
-        }
+    private fun cleanVaultDir(context: Context): File = File(context.filesDir, "nizhal_vault").apply {
+        mkdirs()
+        listFiles()?.forEach { it.delete() }
+    }
 
-    private fun buildEntity(name: String, plainSize: Long, isVideo: Boolean, id: Long): VaultMediaEntity =
-        VaultMediaEntity(
-            id = id,
-            originalMediaId = id,
-            originalPath = "/sdcard/Media/$name",
-            encryptedFileName = name,
-            displayName = name,
-            mimeType = if (isVideo) "video/mp4" else "image/jpeg",
-            sizeBytes = plainSize,
-            isVideo = isVideo,
-            dateAdded = 1_700_000_000L
-        )
+    private fun buildEntity(name: String, plainSize: Long, isVideo: Boolean, id: Long): VaultMediaEntity = VaultMediaEntity(
+        id = id,
+        originalMediaId = id,
+        originalPath = "/sdcard/Media/$name",
+        encryptedFileName = name,
+        displayName = name,
+        mimeType = if (isVideo) "video/mp4" else "image/jpeg",
+        sizeBytes = plainSize,
+        isVideo = isVideo,
+        dateAdded = 1_700_000_000L
+    )
 
     @Test
     fun `nzl2 rejects every header byte flip ciphertext bit flip and truncation`(): Unit = runBlocking {
