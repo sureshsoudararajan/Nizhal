@@ -18,6 +18,7 @@ import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.TimelineGrouping
+import com.nizhal.gallery.core.common.update.GitHubReleaseInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -130,7 +131,11 @@ data class UserPreferences(
     val widgetRefreshHours: Int = 6,
     val widgetShowCaption: Boolean = true,
     val widgetRespectAppLock: Boolean = true,
-    val expandedSettingsSections: Set<String> = DEFAULT_EXPANDED_SETTINGS_SECTIONS
+    val expandedSettingsSections: Set<String> = DEFAULT_EXPANDED_SETTINGS_SECTIONS,
+    val autoUpdateCheckEnabled: Boolean = false,
+    val hasPromptedAutoUpdateCheck: Boolean = false,
+    val lastUpdateCheckTimestampMs: Long = 0L,
+    val pendingUpdateRelease: GitHubReleaseInfo? = null
 )
 
 object SettingsSectionKey {
@@ -139,6 +144,7 @@ object SettingsSectionKey {
     const val PRIVACY = "privacy"
     const val LANGUAGE_CACHE = "language_cache"
     const val WIDGET = "widget"
+    const val UPDATES = "updates"
 }
 
 val DEFAULT_EXPANDED_SETTINGS_SECTIONS: Set<String> = emptySet()
@@ -189,9 +195,28 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val WIDGET_SHOW_CAPTION = booleanPreferencesKey("widget_show_caption")
         val WIDGET_RESPECT_APP_LOCK = booleanPreferencesKey("widget_respect_app_lock")
         val EXPANDED_SETTINGS_SECTIONS = stringSetPreferencesKey("expanded_settings_sections")
+        val AUTO_UPDATE_CHECK_ENABLED = booleanPreferencesKey("auto_update_check_enabled")
+        val HAS_PROMPTED_AUTO_UPDATE_CHECK = booleanPreferencesKey("has_prompted_auto_update_check")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val PENDING_UPDATE_TAG = stringPreferencesKey("pending_update_tag")
+        val PENDING_UPDATE_NAME = stringPreferencesKey("pending_update_name")
+        val PENDING_UPDATE_NOTES = stringPreferencesKey("pending_update_notes")
+        val PENDING_UPDATE_URL = stringPreferencesKey("pending_update_url")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { prefs ->
+        val pendingTag = prefs[Keys.PENDING_UPDATE_TAG]
+        val pendingUrl = prefs[Keys.PENDING_UPDATE_URL]
+        val pendingRelease = if (!pendingTag.isNullOrBlank() && !pendingUrl.isNullOrBlank()) {
+            GitHubReleaseInfo(
+                tagName = pendingTag,
+                releaseName = prefs[Keys.PENDING_UPDATE_NAME].orEmpty().ifBlank { pendingTag },
+                releaseNotes = prefs[Keys.PENDING_UPDATE_NOTES].orEmpty(),
+                htmlUrl = pendingUrl
+            )
+        } else {
+            null
+        }
         UserPreferences(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
@@ -245,7 +270,11 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             widgetShowCaption = prefs[Keys.WIDGET_SHOW_CAPTION] ?: true,
             widgetRespectAppLock = prefs[Keys.WIDGET_RESPECT_APP_LOCK] ?: true,
             expandedSettingsSections = prefs[Keys.EXPANDED_SETTINGS_SECTIONS]
-                ?: DEFAULT_EXPANDED_SETTINGS_SECTIONS
+                ?: DEFAULT_EXPANDED_SETTINGS_SECTIONS,
+            autoUpdateCheckEnabled = prefs[Keys.AUTO_UPDATE_CHECK_ENABLED] ?: false,
+            hasPromptedAutoUpdateCheck = prefs[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] ?: false,
+            lastUpdateCheckTimestampMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            pendingUpdateRelease = pendingRelease
         )
     }
 
@@ -408,6 +437,37 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
                 current - sectionKey
             } else {
                 current + sectionKey
+            }
+        }
+    }
+
+    suspend fun updateAutoUpdateCheckEnabled(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.AUTO_UPDATE_CHECK_ENABLED] = enabled
+            it[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] = true
+        }
+    }
+
+    suspend fun updateHasPromptedAutoUpdateCheck(prompted: Boolean) {
+        dataStore.edit { it[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] = prompted }
+    }
+
+    suspend fun updateLastUpdateCheckTimestampMs(timestampMs: Long) {
+        dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+
+    suspend fun updatePendingUpdateRelease(release: GitHubReleaseInfo?) {
+        dataStore.edit {
+            if (release == null) {
+                it.remove(Keys.PENDING_UPDATE_TAG)
+                it.remove(Keys.PENDING_UPDATE_NAME)
+                it.remove(Keys.PENDING_UPDATE_NOTES)
+                it.remove(Keys.PENDING_UPDATE_URL)
+            } else {
+                it[Keys.PENDING_UPDATE_TAG] = release.tagName
+                it[Keys.PENDING_UPDATE_NAME] = release.releaseName
+                it[Keys.PENDING_UPDATE_NOTES] = release.releaseNotes
+                it[Keys.PENDING_UPDATE_URL] = release.htmlUrl
             }
         }
     }

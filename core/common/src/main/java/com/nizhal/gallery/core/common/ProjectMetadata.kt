@@ -12,6 +12,8 @@ object ProjectMetadata {
     const val SPONSOR_URL = "https://github.com/sponsors/sureshsoudararajan"
     const val REPOSITORY_GIT_URL = "git@github.com:sureshsoudararajan/Nizhal.git"
     const val REPOSITORY_URL = "https://github.com/sureshsoudararajan/Nizhal"
+    const val GITHUB_LATEST_RELEASE_API_URL = "https://api.github.com/repos/sureshsoudararajan/Nizhal/releases/latest"
+    const val GITHUB_RELEASES_URL = "https://github.com/sureshsoudararajan/Nizhal/releases"
     const val BUG_REPORT_URL = "https://github.com/sureshsoudararajan/Nizhal/issues/new?template=bug_report.md"
     const val FEATURE_REQUEST_URL = "https://github.com/sureshsoudararajan/Nizhal/issues/new?template=feature_request.md"
     const val CONTRIBUTE_URL = "https://github.com/sureshsoudararajan/Nizhal/blob/main/CONTRIBUTING.md"

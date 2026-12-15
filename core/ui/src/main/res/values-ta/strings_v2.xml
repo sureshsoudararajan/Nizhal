@@ -559,4 +559,30 @@
     <string name="subtitle_external_label">வெளிப்புறம்: %s</string>
     <string name="subtitle_remove_external">வெளிப்புற துணைத் தலைப்பை நீக்கு</string>
     <string name="subtitle_unsupported_format">ஆதரிக்கப்படாத துணைத் தலைப்புக் கோப்பு. .srt, .vtt, .ass, .ssa அல்லது .ttml தேர்ந்தெடுக்கவும்.</string>
+
+    <!-- App Updates -->
+    <string name="app_updates_title">ஆப் புதுப்பிப்புகள்</string>
+    <string name="app_updates_current_version">தற்போதைய பதிப்பு: %s</string>
+    <string name="check_for_updates">புதுப்பிப்புகளைச் சரிபார்</string>
+    <string name="checking_for_updates">புதுப்பிப்புகள் சரிபார்க்கப்படுகின்றன…</string>
+    <string name="check_automatically">தானாகச் சரிபார்</string>
+    <string name="check_automatically_subtitle">HTTPS வழியே 24 மணி நேரத்திற்கு ஒருமுறை GitHub வெளியீடுகளைச் சரிபார்க்கவும்</string>
+    <string name="update_prompt_title">தானியங்கி புதுப்பிப்புச் சரிபார்ப்பை இயக்கவா?</string>
+    <string name="update_prompt_message">புதிய பதிப்பு வரும்போது உங்களுக்குத் தெரிவிக்க நிழல் 24 மணி நேரத்திற்கு ஒருமுறை HTTPS வழியே GitHub வெளியீடுகளைச் சரிபார்க்க முடியும். தனிப்பட்ட தகவலோ ஊடகங்களோ அனுப்பப்படாது, புதுப்பிப்புகள் தானாக நிறுவப்படாது.</string>
+    <string name="enable">இயக்கு</string>
+    <string name="update_available_title">புதிய பதிப்பு கிடைக்கிறது: %s</string>
+    <string name="update_release_notes_empty">வெளியீட்டுக் குறிப்புகள் இல்லை.</string>
+    <string name="download">பதிவிறக்கு</string>
+    <string name="later">பிறகு</string>
+    <string name="update_up_to_date">நீங்கள் சமீபத்திய பதிப்பில் உள்ளீர்கள் (%s).</string>
+    <string name="update_offline_error">இணைய இணைப்பு இல்லை. புதுப்பிப்புகளைச் சரிபார்க்க இணையத்துடன் இணைக்கவும்.</string>
+    <string name="update_rate_limited_error">GitHub API வரம்பு முடிந்துவிட்டது (HTTP 403). சிறிது நேரம் கழித்து மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="update_malformed_error">GitHub வெளியீட்டுப் பதிலைப் படிக்க முடியவில்லை.</string>
+    <string name="update_network_error">தற்போது புதுப்பிப்புகளைச் சரிபார்க்க முடியவில்லை.</string>
+    <string name="update_browser_error">பதிவிறக்க இணைப்பைத் திறக்க உலாவி எதுவும் இல்லை.</string>
+    <string name="update_last_checked">கடைசியாகச் சரிபார்த்தது: %s</string>
+    <string name="update_notification_channel_name">ஆப் புதுப்பிப்புகள்</string>
+    <string name="update_notification_channel_desc">GitHub இல் புதிய நிழல் பதிப்பு வெளியிடப்படும்போது அறிவிப்புகள்</string>
+    <string name="update_notification_title">நிழல் %s கிடைக்கிறது</string>
+    <string name="update_notification_body_fallback">வெளியீட்டுக் குறிப்புகளைப் பார்க்க அல்லது GitHub இல் பதிவிறக்கத் தட்டவும்.</string>
 </resources>

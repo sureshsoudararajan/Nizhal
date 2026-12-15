@@ -1,5 +1,10 @@
 package com.nizhal.gallery.feature.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,10 +30,12 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -54,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nizhal.gallery.core.common.AlbumSortOrder
@@ -64,6 +72,8 @@ import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.formatFileSize
+import com.nizhal.gallery.core.common.formatTimestamp
+import com.nizhal.gallery.core.common.update.UpdateCheckResult
 import com.nizhal.gallery.core.datastore.BottomNavTab
 import com.nizhal.gallery.core.datastore.ColorPreset
 import com.nizhal.gallery.core.datastore.GalleryWidgetSource
@@ -75,6 +85,8 @@ import com.nizhal.gallery.core.ui.components.ExpandableSettingsCard
 import com.nizhal.gallery.core.ui.components.NizhalDivider
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.SupportDeveloperCard
+import com.nizhal.gallery.core.ui.components.UpdateAvailableDialog
+import com.nizhal.gallery.core.ui.components.openReleaseInBrowser
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import com.nizhal.gallery.feature.privacy.PrivacySecuritySettingsCard
 import com.nizhal.gallery.feature.privacy.SecurityVerificationDialog
@@ -95,6 +107,9 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var pendingSecurityAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
 
     LaunchedEffect(Unit) {
         viewModel.refreshCacheSize()
@@ -515,6 +530,87 @@ fun SettingsScreen(
                 }
             }
 
+            // App Updates
+            item {
+                val updateState = uiState.updateUiState
+                val currentVersionDisplay = updateState.currentVersionName.ifBlank { "—" }
+                ExpandableSettingsCard(
+                    title = stringResource(R.string.app_updates_title),
+                    subtitle = stringResource(R.string.app_updates_current_version, currentVersionDisplay),
+                    leadingIcon = Icons.Filled.SystemUpdate,
+                    expanded = SettingsSectionKey.UPDATES in prefs.expandedSettingsSections,
+                    onToggleExpanded = { viewModel.toggleSettingsSection(SettingsSectionKey.UPDATES) },
+                    reduceAnimations = prefs.reduceAnimations
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_updates_current_version, currentVersionDisplay),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (prefs.lastUpdateCheckTimestampMs > 0L) {
+                        Text(
+                            text = stringResource(
+                                R.string.update_last_checked,
+                                prefs.lastUpdateCheckTimestampMs.formatTimestamp(context)
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    SettingSwitchRow(
+                        title = stringResource(R.string.check_automatically),
+                        checked = prefs.autoUpdateCheckEnabled,
+                        onCheckedChange = { enable ->
+                            viewModel.setAutoUpdateCheckEnabled(enable)
+                            if (enable &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                    )
+                    Text(
+                        text = stringResource(R.string.check_automatically_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = viewModel::checkForUpdates,
+                        enabled = !updateState.isChecking,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (updateState.isChecking) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.checking_for_updates))
+                        } else {
+                            Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.check_for_updates))
+                        }
+                    }
+                    val feedback = uiState.updateFeedbackMessage?.asString(context)
+                    if (!feedback.isNullOrBlank()) {
+                        val isError = updateState.lastResult is UpdateCheckResult.Failure
+                        Text(
+                            text = feedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+                    }
+                }
+            }
+
             // Support the Developer (UPI)
             item {
                 SupportDeveloperCard(
@@ -586,6 +682,22 @@ fun SettingsScreen(
                     pendingAction()
                 },
                 onDismiss = { pendingSecurityAction = null }
+            )
+        }
+
+        val manualRelease = uiState.manualUpdateRelease
+        if (manualRelease != null) {
+            val browserErrorMsg = stringResource(R.string.update_browser_error)
+            UpdateAvailableDialog(
+                release = manualRelease,
+                onDownload = {
+                    val opened = openReleaseInBrowser(context, manualRelease.htmlUrl)
+                    viewModel.dismissManualUpdateDialog()
+                    if (!opened) {
+                        scope.launch { snackbarHostState.showSnackbar(browserErrorMsg) }
+                    }
+                },
+                onDismiss = viewModel::dismissManualUpdateDialog
             )
         }
     }

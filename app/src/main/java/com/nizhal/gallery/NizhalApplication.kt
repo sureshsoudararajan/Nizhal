@@ -12,12 +12,14 @@ import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.VaultManager
+import com.nizhal.gallery.update.AppUpdateScheduler
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -52,6 +54,10 @@ class NizhalApplication :
             VaultManager.wipePreviewCaches(this@NizhalApplication)
             ShareFileHelper.cleanupShareDir(this@NizhalApplication, maxAgeMs = 0L)
             runCatching { TrashPurgeScheduler.enqueuePeriodicPurge(this@NizhalApplication) }
+            runCatching {
+                val autoUpdate = preferencesRepository.userPreferences.first().autoUpdateCheckEnabled
+                AppUpdateScheduler.syncPeriodicSchedule(this@NizhalApplication, autoUpdate)
+            }
         }
         appLockWarmupJob = applicationScope.launch(Dispatchers.IO) {
             appLockManager.warmUp()

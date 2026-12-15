@@ -14,6 +14,10 @@ import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.UiText
+import com.nizhal.gallery.core.common.update.AppUpdateController
+import com.nizhal.gallery.core.common.update.AppUpdateUiState
+import com.nizhal.gallery.core.common.update.GitHubReleaseInfo
+import com.nizhal.gallery.core.common.update.UpdateCheckResult
 import com.nizhal.gallery.core.datastore.BottomNavTab
 import com.nizhal.gallery.core.datastore.ColorPreset
 import com.nizhal.gallery.core.datastore.GalleryWidgetSource
@@ -37,7 +41,10 @@ data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val cacheSizeBytes: Long = 0L,
     val statusMessage: UiText? = null,
-    val hasPinConfigured: Boolean = false
+    val hasPinConfigured: Boolean = false,
+    val updateUiState: AppUpdateUiState = AppUpdateUiState(),
+    val manualUpdateRelease: GitHubReleaseInfo? = null,
+    val updateFeedbackMessage: UiText? = null
 )
 
 @HiltViewModel
@@ -46,28 +53,46 @@ class SettingsViewModel @Inject constructor(
     private val preferencesRepository: UserPreferencesRepository,
     private val utilitiesManager: MediaUtilitiesManager,
     private val widgetController: GalleryWidgetController,
-    private val appLockManager: AppLockManager
+    private val appLockManager: AppLockManager,
+    private val appUpdateController: AppUpdateController
 ) : ViewModel() {
 
     private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
     private val statusMessage = MutableStateFlow<UiText?>(null)
+    private val manualUpdateRelease = MutableStateFlow<GitHubReleaseInfo?>(null)
+    private val updateFeedbackMessage = MutableStateFlow<UiText?>(null)
+
+    private val updateCombinedFlow = combine(
+        appUpdateController.updateUiState,
+        manualUpdateRelease,
+        updateFeedbackMessage
+    ) { updateState, manualRelease, feedback ->
+        Triple(updateState, manualRelease, feedback)
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesRepository.userPreferences,
         cacheSizeBytes,
         statusMessage,
-        appLockManager.hasPinConfiguredFlow
-    ) { prefs, cacheBytes, msg, hasPin ->
+        appLockManager.hasPinConfiguredFlow,
+        updateCombinedFlow
+    ) { prefs, cacheBytes, msg, hasPin, updateTriple ->
         SettingsUiState(
             preferences = prefs,
             cacheSizeBytes = cacheBytes,
             statusMessage = msg,
-            hasPinConfigured = hasPin
+            hasPinConfigured = hasPin,
+            updateUiState = updateTriple.first,
+            manualUpdateRelease = updateTriple.second,
+            updateFeedbackMessage = updateTriple.third
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState(cacheSizeBytes = utilitiesManager.getAppCacheSizeBytes())
+        initialValue = SettingsUiState(
+            cacheSizeBytes = utilitiesManager.getAppCacheSizeBytes(),
+            updateUiState = appUpdateController.updateUiState.value
+        )
     )
 
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch {
@@ -224,5 +249,47 @@ class SettingsViewModel @Inject constructor(
 
     fun clearMessage() {
         statusMessage.value = null
+    }
+
+    fun setAutoUpdateCheckEnabled(enabled: Boolean) = viewModelScope.launch {
+        appUpdateController.setAutomaticChecksEnabled(enabled)
+    }
+
+    fun checkForUpdates() = viewModelScope.launch {
+        updateFeedbackMessage.value = null
+        when (val outcome = appUpdateController.checkForUpdates(isBackground = false)) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                manualUpdateRelease.value = outcome.release
+            }
+            is UpdateCheckResult.UpToDate -> {
+                val msg = UiText.StringResource(UiR.string.update_up_to_date, outcome.currentVersion)
+                updateFeedbackMessage.value = msg
+                statusMessage.value = msg
+            }
+            is UpdateCheckResult.Failure.Offline -> {
+                val msg = UiText.StringResource(UiR.string.update_offline_error)
+                updateFeedbackMessage.value = msg
+                statusMessage.value = msg
+            }
+            is UpdateCheckResult.Failure.RateLimited -> {
+                val msg = UiText.StringResource(UiR.string.update_rate_limited_error)
+                updateFeedbackMessage.value = msg
+                statusMessage.value = msg
+            }
+            is UpdateCheckResult.Failure.MalformedResponse -> {
+                val msg = UiText.StringResource(UiR.string.update_malformed_error)
+                updateFeedbackMessage.value = msg
+                statusMessage.value = msg
+            }
+            is UpdateCheckResult.Failure.NetworkError -> {
+                val msg = UiText.StringResource(UiR.string.update_network_error)
+                updateFeedbackMessage.value = msg
+                statusMessage.value = msg
+            }
+        }
+    }
+
+    fun dismissManualUpdateDialog() {
+        manualUpdateRelease.value = null
     }
 }

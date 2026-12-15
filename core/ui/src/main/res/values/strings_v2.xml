@@ -568,4 +568,30 @@
     <string name="subtitle_external_label">External: %s</string>
     <string name="subtitle_remove_external">Remove external subtitle</string>
     <string name="subtitle_unsupported_format">Unsupported subtitle file. Choose .srt, .vtt, .ass, .ssa, or .ttml.</string>
+
+    <!-- App Updates -->
+    <string name="app_updates_title">App updates</string>
+    <string name="app_updates_current_version">Current version: %s</string>
+    <string name="check_for_updates">Check for updates</string>
+    <string name="checking_for_updates">Checking for updates…</string>
+    <string name="check_automatically">Check automatically</string>
+    <string name="check_automatically_subtitle">Check GitHub Releases once every 24 hours over HTTPS</string>
+    <string name="update_prompt_title">Enable automatic update checks?</string>
+    <string name="update_prompt_message">Nizhal can check GitHub Releases once every 24 hours over HTTPS to notify you when a new version is available. No personal data or media is ever sent, and updates are never installed silently.</string>
+    <string name="enable">Enable</string>
+    <string name="update_available_title">Update available: %s</string>
+    <string name="update_release_notes_empty">No release notes provided.</string>
+    <string name="download">Download</string>
+    <string name="later">Later</string>
+    <string name="update_up_to_date">You are on the latest version (%s).</string>
+    <string name="update_offline_error">Offline. Connect to the internet to check for updates.</string>
+    <string name="update_rate_limited_error">GitHub API rate limit reached (HTTP 403). Please try again later.</string>
+    <string name="update_malformed_error">Could not parse the GitHub release response.</string>
+    <string name="update_network_error">Could not check for updates right now.</string>
+    <string name="update_browser_error">No browser found to open the download link.</string>
+    <string name="update_last_checked">Last checked: %s</string>
+    <string name="update_notification_channel_name">App updates</string>
+    <string name="update_notification_channel_desc">Notifications when a new Nizhal release is available on GitHub</string>
+    <string name="update_notification_title">Nizhal %s is available</string>
+    <string name="update_notification_body_fallback">Tap to view release notes or download from GitHub.</string>
 </resources>
