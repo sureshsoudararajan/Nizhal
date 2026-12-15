@@ -136,7 +136,10 @@ data class UserPreferences(
     val autoUpdateCheckEnabled: Boolean = false,
     val hasPromptedAutoUpdateCheck: Boolean = false,
     val lastUpdateCheckTimestampMs: Long = 0L,
-    val pendingUpdateRelease: GitHubReleaseInfo? = null
+    val pendingUpdateRelease: GitHubReleaseInfo? = null,
+    val selectedOcrLanguages: Set<String> = setOf("eng"),
+    val ocrWifiOnlyDownload: Boolean = false,
+    val hasMigratedOcrLanguages: Boolean = false
 )
 
 object SettingsSectionKey {
@@ -204,6 +207,9 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val PENDING_UPDATE_NAME = stringPreferencesKey("pending_update_name")
         val PENDING_UPDATE_NOTES = stringPreferencesKey("pending_update_notes")
         val PENDING_UPDATE_URL = stringPreferencesKey("pending_update_url")
+        val SELECTED_OCR_LANGUAGES = stringSetPreferencesKey("selected_ocr_languages")
+        val OCR_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("ocr_wifi_only_download")
+        val HAS_MIGRATED_OCR_LANGUAGES = booleanPreferencesKey("has_migrated_ocr_languages")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -277,7 +283,10 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             autoUpdateCheckEnabled = prefs[Keys.AUTO_UPDATE_CHECK_ENABLED] ?: false,
             hasPromptedAutoUpdateCheck = prefs[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] ?: false,
             lastUpdateCheckTimestampMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
-            pendingUpdateRelease = pendingRelease
+            pendingUpdateRelease = pendingRelease,
+            selectedOcrLanguages = prefs[Keys.SELECTED_OCR_LANGUAGES]?.takeIf { it.isNotEmpty() } ?: setOf("eng"),
+            ocrWifiOnlyDownload = prefs[Keys.OCR_WIFI_ONLY_DOWNLOAD] ?: false,
+            hasMigratedOcrLanguages = prefs[Keys.HAS_MIGRATED_OCR_LANGUAGES] ?: false
         )
     }
 
@@ -476,5 +485,18 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
                 it[Keys.PENDING_UPDATE_URL] = release.htmlUrl
             }
         }
+    }
+
+    suspend fun updateSelectedOcrLanguages(languages: Set<String>) {
+        val sanitized = languages.filter { it.isNotBlank() }.toSet().ifEmpty { setOf("eng") }
+        dataStore.edit { it[Keys.SELECTED_OCR_LANGUAGES] = sanitized }
+    }
+
+    suspend fun updateOcrWifiOnlyDownload(wifiOnly: Boolean) {
+        dataStore.edit { it[Keys.OCR_WIFI_ONLY_DOWNLOAD] = wifiOnly }
+    }
+
+    suspend fun updateHasMigratedOcrLanguages(migrated: Boolean) {
+        dataStore.edit { it[Keys.HAS_MIGRATED_OCR_LANGUAGES] = migrated }
     }
 }

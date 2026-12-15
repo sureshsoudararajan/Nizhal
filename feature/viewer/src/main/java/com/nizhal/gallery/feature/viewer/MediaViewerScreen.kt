@@ -121,6 +121,7 @@ fun MediaViewerScreen(
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
     onInfo: (Long) -> Unit,
+    onManageOcrLanguages: () -> Unit = {},
     viewModel: MediaViewerViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -305,21 +306,40 @@ fun MediaViewerScreen(
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
                     ) {
-                        listOf(
-                            OcrLanguageMode.AUTO to R.string.ocr_lang_auto,
-                            OcrLanguageMode.ENGLISH to R.string.ocr_lang_english,
-                            OcrLanguageMode.TAMIL to R.string.ocr_lang_tamil
-                        ).forEach { (mode, labelRes) ->
+                        FilterChip(
+                            selected = uiState.activeOcrLanguageCode == null,
+                            onClick = {
+                                if (uiState.activeOcrLanguageCode != null || ocrDialogState !is OcrDialogState.Processing) {
+                                    viewModel.extractTextWithLanguageCode(currentItem, null)
+                                }
+                            },
+                            label = { Text(stringResource(R.string.ocr_lang_auto_selected)) }
+                        )
+                        uiState.installedOcrLanguages.forEach { pack ->
+                            val isSelected = uiState.activeOcrLanguageCode == pack.code
+                            val chipLabel = if (pack.nativeName == pack.englishName) {
+                                pack.englishName
+                            } else {
+                                "${pack.nativeName} (${pack.englishName})"
+                            }
                             FilterChip(
-                                selected = uiState.ocrLanguageMode == mode,
+                                selected = isSelected,
                                 onClick = {
-                                    if (uiState.ocrLanguageMode != mode || ocrDialogState !is OcrDialogState.Processing) {
-                                        viewModel.extractTextFromImage(currentItem, mode)
+                                    if (!isSelected || ocrDialogState !is OcrDialogState.Processing) {
+                                        viewModel.extractTextWithLanguageCode(currentItem, pack.code)
                                     }
                                 },
-                                label = { Text(stringResource(labelRes)) }
+                                label = { Text(chipLabel) }
                             )
                         }
+                    }
+
+                    if (uiState.pendingTamilOcrDownload) {
+                        Text(
+                            text = stringResource(R.string.ocr_tamil_migration_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
 
                     when (ocrDialogState) {
@@ -412,6 +432,16 @@ fun MediaViewerScreen(
             confirmButton = {
                 TextButton(onClick = viewModel::dismissOcrDialog) {
                     Text(stringResource(R.string.close))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissOcrDialog()
+                        onManageOcrLanguages()
+                    }
+                ) {
+                    Text(stringResource(R.string.ocr_manage_languages))
                 }
             }
         )

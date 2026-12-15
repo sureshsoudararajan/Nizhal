@@ -55,6 +55,7 @@ fun MainScreen(
     onNavigateToMediaViewer: (Long) -> Unit,
     onNavigateToAlbumDetail: (String, String) -> Unit,
     onNavigateToAppearance: () -> Unit,
+    onNavigateToOcrLanguages: () -> Unit,
     onNavigateToAbout: () -> Unit,
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToVault: () -> Unit,
@@ -144,7 +145,8 @@ fun MainScreen(
                             onNavigateToAppearance = onNavigateToAppearance,
                             onNavigateToVault = onNavigateToVault,
                             onNavigateToAbout = onNavigateToAbout,
-                            onNavigateToDeviceInfo = onNavigateToDeviceInfo
+                            onNavigateToDeviceInfo = onNavigateToDeviceInfo,
+                            onNavigateToOcrLanguages = onNavigateToOcrLanguages
                         )
                     }
                 }

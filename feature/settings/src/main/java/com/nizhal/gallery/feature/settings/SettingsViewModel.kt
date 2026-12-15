@@ -24,6 +24,8 @@ import com.nizhal.gallery.core.datastore.GalleryWidgetSource
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.ocr.OcrLanguageCatalog
+import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.ui.R as UiR
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -44,7 +47,17 @@ data class SettingsUiState(
     val hasPinConfigured: Boolean = false,
     val updateUiState: AppUpdateUiState = AppUpdateUiState(),
     val manualUpdateRelease: GitHubReleaseInfo? = null,
-    val updateFeedbackMessage: UiText? = null
+    val updateFeedbackMessage: UiText? = null,
+    val ocrInstalledCount: Int = 1,
+    val ocrActiveSummary: String = "English"
+)
+
+private data class SettingsAuxState(
+    val cacheSizeBytes: Long,
+    val statusMessage: UiText?,
+    val hasPinConfigured: Boolean,
+    val ocrInstalledCount: Int,
+    val ocrActiveSummary: String
 )
 
 @HiltViewModel
@@ -54,7 +67,8 @@ class SettingsViewModel @Inject constructor(
     private val utilitiesManager: MediaUtilitiesManager,
     private val widgetController: GalleryWidgetController,
     private val appLockManager: AppLockManager,
-    private val appUpdateController: AppUpdateController
+    private val appUpdateController: AppUpdateController,
+    ocrLanguageManager: OcrLanguageManager
 ) : ViewModel() {
 
     private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
@@ -70,21 +84,45 @@ class SettingsViewModel @Inject constructor(
         Triple(updateState, manualRelease, feedback)
     }
 
-    val uiState: StateFlow<SettingsUiState> = combine(
-        preferencesRepository.userPreferences,
+    private val ocrSummaryFlow = ocrLanguageManager.observeLanguageItems().map { items ->
+        val installedCount = items.count { it.isInstalled }
+        val activeNames = items.filter { it.isSelected }
+            .joinToString(", ") { it.pack.englishName }
+        installedCount to activeNames.ifBlank {
+            OcrLanguageCatalog.findByCode(OcrLanguageCatalog.BUNDLED_LANGUAGE_CODE)?.englishName ?: "English"
+        }
+    }
+
+    private val auxFlow = combine(
         cacheSizeBytes,
         statusMessage,
         appLockManager.hasPinConfiguredFlow,
-        updateCombinedFlow
-    ) { prefs, cacheBytes, msg, hasPin, updateTriple ->
-        SettingsUiState(
-            preferences = prefs,
+        ocrSummaryFlow
+    ) { cacheBytes, msg, hasPin, ocrSummary ->
+        SettingsAuxState(
             cacheSizeBytes = cacheBytes,
             statusMessage = msg,
             hasPinConfigured = hasPin,
+            ocrInstalledCount = ocrSummary.first,
+            ocrActiveSummary = ocrSummary.second
+        )
+    }
+
+    val uiState: StateFlow<SettingsUiState> = combine(
+        preferencesRepository.userPreferences,
+        auxFlow,
+        updateCombinedFlow
+    ) { prefs, aux, updateTriple ->
+        SettingsUiState(
+            preferences = prefs,
+            cacheSizeBytes = aux.cacheSizeBytes,
+            statusMessage = aux.statusMessage,
+            hasPinConfigured = aux.hasPinConfigured,
             updateUiState = updateTriple.first,
             manualUpdateRelease = updateTriple.second,
-            updateFeedbackMessage = updateTriple.third
+            updateFeedbackMessage = updateTriple.third,
+            ocrInstalledCount = aux.ocrInstalledCount,
+            ocrActiveSummary = aux.ocrActiveSummary
         )
     }.stateIn(
         scope = viewModelScope,

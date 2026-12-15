@@ -596,4 +596,35 @@
     <string name="aspect_mode_4_3">4:3</string>
     <string name="aspect_mode_1_1">1:1</string>
     <string name="aspect_mode_original">அசல்</string>
+
+    <!-- Downloadable OCR Languages -->
+    <string name="ocr_languages_title">OCR மொழிகள்</string>
+    <string name="ocr_languages_summary">%1$d நிறுவப்பட்டன • செயல்: %2$s</string>
+    <string name="ocr_languages_search_hint">125 Tesseract மொழிகளைத் தேடு…</string>
+    <string name="ocr_wifi_only_title">Wi-Fi இல் மட்டும் பதிவிறக்கு</string>
+    <string name="ocr_wifi_only_subtitle">வரம்பற்ற Wi-Fi இணைப்பில் மட்டும் மொழித் தொகுப்புகளைப் பதிவிறக்கவும்</string>
+    <string name="ocr_active_summary">OCR செயலில்: %s</string>
+    <string name="ocr_multi_select_hint">கீழே உள்ள தொகுப்புகளை நிறுவி, ஒரே நேரத்தில் அடையாளம் காண ஒன்று அல்லது அதற்கு மேற்பட்ட மொழிகளைத் தேர்ந்தெடுக்கவும்.</string>
+    <string name="ocr_status_bundled">உள்ளடக்கியது</string>
+    <string name="ocr_status_installed">நிறுவப்பட்டது</string>
+    <string name="ocr_status_not_installed">நிறுவப்படவில்லை</string>
+    <string name="ocr_status_queued">வரிசையில்…</string>
+    <string name="ocr_status_downloading">பதிவிறக்குகிறது %1$s / %2$s (%3$d%%)</string>
+    <string name="ocr_status_paused">நிறுத்தப்பட்டது • %1$s / %2$s</string>
+    <string name="ocr_action_install">நிறுவு</string>
+    <string name="ocr_action_delete">நீக்கு</string>
+    <string name="ocr_action_resume">தொடர்</string>
+    <string name="ocr_action_retry">மீண்டும் முயற்சி</string>
+    <string name="ocr_lang_auto_selected">தானியங்கி (தேர்ந்தெடுத்தவை)</string>
+    <string name="ocr_manage_languages">மொழிகளை நிர்வகி</string>
+    <string name="ocr_tamil_migration_notice">உங்கள் OCR தேர்வில் தமிழ் தக்கவைக்கப்பட்டது. இணையமின்றிப் பயன்படுத்த OCR மொழிகளில் தமிழ் தொகுப்பைப் பதிவிறக்கவும்.</string>
+    <string name="download_error_offline">இணைய இணைப்பு இல்லை — பதிவிறக்க இணையத்துடன் இணைக்கவும்.</string>
+    <string name="download_error_wifi_required">Wi-Fi தேவை — Wi-Fi மட்டும் விருப்பத்தை முடக்கவும் அல்லது Wi-Fi உடன் இணைக்கவும்.</string>
+    <string name="download_error_low_storage">சேமிப்பகம் குறைவு — பதிவிறக்கும் முன் சாதனத்தில் இடத்தைக் காலியாக்கவும்.</string>
+    <string name="download_error_checksum">சரிபார்ப்புத் தொகை (SHA-256) தோல்வியடைந்தது. மீண்டும் பதிவிறக்கவும்.</string>
+    <string name="download_error_network">பதிவிறக்கம் தடைப்பட்டது. தொடர மீண்டும் முயற்சிக்கவும்.</string>
+    <string name="mobile_data_confirm_title">மொபைல் டேட்டாவில் பதிவிறக்கவா?</string>
+    <string name="mobile_data_confirm_message">%1$s (%2$s) மொபைல் டேட்டாவில் பெரிய பதிவிறக்கம் ஆகும். இருப்பினும் பதிவிறக்கவா?</string>
+    <string name="mobile_data_confirm_action">இருப்பினும் பதிவிறக்கு</string>
+    <string name="ocr_no_search_matches">உங்கள் தேடலுக்குப் பொருந்தும் OCR மொழிகள் இல்லை.</string>
 </resources>

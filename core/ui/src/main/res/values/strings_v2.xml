@@ -605,4 +605,35 @@
     <string name="aspect_mode_4_3">4:3</string>
     <string name="aspect_mode_1_1">1:1</string>
     <string name="aspect_mode_original">Original</string>
+
+    <!-- Downloadable OCR Languages -->
+    <string name="ocr_languages_title">OCR languages</string>
+    <string name="ocr_languages_summary">%1$d installed • Active: %2$s</string>
+    <string name="ocr_languages_search_hint">Search 125 Tesseract languages…</string>
+    <string name="ocr_wifi_only_title">Wi-Fi only downloads</string>
+    <string name="ocr_wifi_only_subtitle">Only download language packs on unmetered Wi-Fi connections</string>
+    <string name="ocr_active_summary">Active for OCR: %s</string>
+    <string name="ocr_multi_select_hint">Install packs below and check one or more languages to recognize simultaneously.</string>
+    <string name="ocr_status_bundled">Bundled</string>
+    <string name="ocr_status_installed">Installed</string>
+    <string name="ocr_status_not_installed">Not installed</string>
+    <string name="ocr_status_queued">Queued…</string>
+    <string name="ocr_status_downloading">Downloading %1$s / %2$s (%3$d%%)</string>
+    <string name="ocr_status_paused">Paused • %1$s / %2$s</string>
+    <string name="ocr_action_install">Install</string>
+    <string name="ocr_action_delete">Delete</string>
+    <string name="ocr_action_resume">Resume</string>
+    <string name="ocr_action_retry">Retry</string>
+    <string name="ocr_lang_auto_selected">Auto (Selected)</string>
+    <string name="ocr_manage_languages">Manage languages</string>
+    <string name="ocr_tamil_migration_notice">Tamil was preserved in your OCR selection. Download the Tamil language pack in OCR languages to use it offline.</string>
+    <string name="download_error_offline">Offline — connect to the internet to download.</string>
+    <string name="download_error_wifi_required">Wi-Fi required — disable Wi-Fi only or connect to Wi-Fi.</string>
+    <string name="download_error_low_storage">Low storage — free up space on device before downloading.</string>
+    <string name="download_error_checksum">Checksum verification failed. Tap Retry to re-download.</string>
+    <string name="download_error_network">Download interrupted. Tap Retry to resume.</string>
+    <string name="mobile_data_confirm_title">Download on mobile data?</string>
+    <string name="mobile_data_confirm_message">%1$s (%2$s) is a large download over mobile data. Download anyway?</string>
+    <string name="mobile_data_confirm_action">Download anyway</string>
+    <string name="ocr_no_search_matches">No OCR languages match your search.</string>
 </resources>
