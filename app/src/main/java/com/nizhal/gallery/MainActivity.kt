@@ -59,6 +59,8 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
 import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
 import com.nizhal.gallery.core.ui.LocalRequestPip
+import com.nizhal.gallery.core.ui.LocalShowRemainingVideoTime
+import com.nizhal.gallery.core.ui.LocalShowRemainingVideoTimeSetter
 import com.nizhal.gallery.core.ui.LocalSubtitleBackground
 import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R as UiR
@@ -190,6 +192,10 @@ class MainActivity : AppCompatActivity() {
                 LocalSubtitleBackground provides prefs.subtitleBackground,
                 LocalSubtitleBackgroundSetter provides { style ->
                     lifecycleScope.launch { preferencesRepository.updateSubtitleBackground(style) }
+                },
+                LocalShowRemainingVideoTime provides prefs.showRemainingVideoTime,
+                LocalShowRemainingVideoTimeSetter provides { showRemaining ->
+                    lifecycleScope.launch { preferencesRepository.updateShowRemainingVideoTime(showRemaining) }
                 }
             ) {
                 NizhalTheme(
@@ -464,6 +470,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         isInPipMode = false
         if (latestPrefs.appLockEnabled && appLockManager.hasPinConfigured()) {
             externalViewUri = null
@@ -479,6 +486,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             vaultManager.clearFullPreviewsOnly()
         }
+    }
+
+    override fun onDestroy() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onDestroy()
     }
 
     private fun evaluatePermissions() {

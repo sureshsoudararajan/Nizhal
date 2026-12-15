@@ -594,4 +594,15 @@
     <string name="update_notification_channel_desc">Notifications when a new Nizhal release is available on GitHub</string>
     <string name="update_notification_title">Nizhal %s is available</string>
     <string name="update_notification_body_fallback">Tap to view release notes or download from GitHub.</string>
+
+    <!-- Video Player Duration & Aspect Ratio -->
+    <string name="cd_toggle_remaining_time">Toggle remaining time display</string>
+    <string name="cd_aspect_ratio">Aspect ratio: %s</string>
+    <string name="aspect_mode_fit">Fit</string>
+    <string name="aspect_mode_fill">Fill</string>
+    <string name="aspect_mode_crop">Crop</string>
+    <string name="aspect_mode_16_9">16:9</string>
+    <string name="aspect_mode_4_3">4:3</string>
+    <string name="aspect_mode_1_1">1:1</string>
+    <string name="aspect_mode_original">Original</string>
 </resources>

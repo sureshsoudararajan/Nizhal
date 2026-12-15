@@ -17,3 +17,9 @@ val LocalSubtitleBackground = staticCompositionLocalOf { SubtitleBackground.TRAN
 
 /** Persists a newly chosen subtitle background mode across video playback sessions. */
 val LocalSubtitleBackgroundSetter = staticCompositionLocalOf<(SubtitleBackground) -> Unit> { {} }
+
+/** Whether video player duration shows remaining time (`-mm:ss` / `-h:mm:ss`) instead of total duration. */
+val LocalShowRemainingVideoTime = staticCompositionLocalOf { false }
+
+/** Persists the user's remaining vs total duration display preference. */
+val LocalShowRemainingVideoTimeSetter = staticCompositionLocalOf<(Boolean) -> Unit> { {} }

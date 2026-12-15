@@ -23,6 +23,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -50,6 +51,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrightnessHigh
@@ -99,13 +101,21 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.MimeTypes
@@ -114,6 +124,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -121,13 +132,18 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.nizhal.gallery.core.common.SubtitleBackground
+import com.nizhal.gallery.core.common.VideoAspectMode
 import com.nizhal.gallery.core.common.formatDuration
+import com.nizhal.gallery.core.common.formatRemainingDuration
 import com.nizhal.gallery.core.security.VaultRandomAccessReader
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
 import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
+import com.nizhal.gallery.core.ui.LocalShowRemainingVideoTime
+import com.nizhal.gallery.core.ui.LocalShowRemainingVideoTimeSetter
 import com.nizhal.gallery.core.ui.LocalSubtitleBackground
 import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R
@@ -172,6 +188,8 @@ fun VideoPlayerView(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isInPipMode = LocalIsInPictureInPictureMode.current
@@ -180,6 +198,11 @@ fun VideoPlayerView(
     val setHostSubtitleBackground = LocalSubtitleBackgroundSetter.current
     var activeSubtitleBackground by remember(hostSubtitleBackground) {
         mutableStateOf(hostSubtitleBackground)
+    }
+    val hostShowRemainingTime = LocalShowRemainingVideoTime.current
+    val setHostShowRemainingTime = LocalShowRemainingVideoTimeSetter.current
+    var showRemainingTime by remember(hostShowRemainingTime) {
+        mutableStateOf(hostShowRemainingTime)
     }
     var controlsInteractionVersion by remember { mutableIntStateOf(0) }
 
@@ -198,6 +221,7 @@ fun VideoPlayerView(
     }
 
     var isPlaying by remember { mutableStateOf(false) }
+    var playbackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
@@ -210,6 +234,15 @@ fun VideoPlayerView(
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
     var trackSelectionVersion by remember { mutableIntStateOf(0) }
+    var videoWidthPx by remember { mutableIntStateOf(0) }
+    var videoHeightPx by remember { mutableIntStateOf(0) }
+    var aspectMode by remember(uri) { mutableStateOf(VideoAspectMode.FIT) }
+    var aspectOverlayVisible by remember { mutableStateOf(false) }
+    var aspectOverlayToken by remember { mutableIntStateOf(0) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var isLifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     var externalSubtitle by remember(uri) { mutableStateOf<ExternalSubtitleSelection?>(null) }
     var appliedExternalSubtitle by remember(uri) { mutableStateOf<ExternalSubtitleSelection?>(null) }
     var subtitleStatusMessage by remember(uri) { mutableStateOf<String?>(null) }
@@ -366,6 +399,50 @@ fun VideoPlayerView(
         }
     }
 
+    LaunchedEffect(aspectOverlayToken) {
+        if (aspectOverlayToken > 0) {
+            delay(1300L)
+            aspectOverlayVisible = false
+        }
+    }
+
+    val hasVideoTrack = currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 } ||
+        (videoWidthPx > 0 && videoHeightPx > 0)
+    val shouldKeepScreenOn = shouldKeepPlayerScreenOn(
+        isActivePage = isActivePage,
+        isPlaying = isPlaying,
+        playbackState = playbackState,
+        hasPlaybackError = playbackError != null,
+        isLifecycleStarted = isLifecycleStarted,
+        hasVideoTrack = hasVideoTrack
+    )
+
+    LaunchedEffect(shouldKeepScreenOn, targetWindow, playerViewRef) {
+        syncKeepScreenOnWindowFlag(targetWindow, shouldKeepScreenOn)
+        playerViewRef?.keepScreenOn = shouldKeepScreenOn
+    }
+
+    DisposableEffect(lifecycleOwner, targetWindow) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isLifecycleStarted = true
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY -> {
+                    isLifecycleStarted = false
+                    syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
+                    playerViewRef?.keepScreenOn = false
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
+            playerViewRef?.keepScreenOn = false
+        }
+    }
+
     LaunchedEffect(
         isActivePage,
         isInPipMode,
@@ -404,6 +481,15 @@ fun VideoPlayerView(
                 isPlaying = playing
             }
 
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                videoWidthPx = videoSize.width
+                videoHeightPx = videoSize.height
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 currentTracks = tracks
                 trackSelectionVersion += 1
@@ -419,7 +505,14 @@ fun VideoPlayerView(
             }
         }
         exoPlayer.addListener(listener)
+        isPlaying = exoPlayer.isPlaying
+        playbackState = exoPlayer.playbackState
+        currentTracks = exoPlayer.currentTracks
+        videoWidthPx = exoPlayer.videoSize.width
+        videoHeightPx = exoPlayer.videoSize.height
         onDispose {
+            syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
+            playerViewRef?.keepScreenOn = false
             onSavePosition(exoPlayer.currentPosition)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -438,6 +531,7 @@ fun VideoPlayerView(
     }
 
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -478,6 +572,30 @@ fun VideoPlayerView(
                 }
             }
         } else {
+            val effectiveAspectMode = if (isInPipMode) VideoAspectMode.FIT else aspectMode
+            val targetResizeMode = resolvePlayerResizeMode(effectiveAspectMode)
+            val targetBoxPx = computeAspectContainerSizePx(
+                mode = effectiveAspectMode,
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                videoWidthPx = videoWidthPx,
+                videoHeightPx = videoHeightPx
+            )
+            val hasSizedFrame = minOf(
+                targetBoxPx.first,
+                targetBoxPx.second,
+                containerWidthPx,
+                containerHeightPx
+            ) > 0
+            val playerFrameModifier = if (hasSizedFrame) {
+                Modifier.size(
+                    width = with(density) { targetBoxPx.first.toDp() },
+                    height = with(density) { targetBoxPx.second.toDp() }
+                )
+            } else {
+                Modifier.fillMaxSize()
+            }
+
             AndroidView(
                 factory = { ctx ->
                     (
@@ -491,18 +609,27 @@ fun VideoPlayerView(
                         isClickable = false
                         isFocusable = false
                         player = exoPlayer
+                        resizeMode = targetResizeMode
+                        keepScreenOn = shouldKeepScreenOn
                         applySubtitleStyle(this, activeSubtitleBackground)
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        playerViewRef = this
                     }
                 },
                 update = { playerView ->
+                    playerViewRef = playerView
                     playerView.player = exoPlayer
+                    if (playerView.resizeMode != targetResizeMode) {
+                        playerView.resizeMode = targetResizeMode
+                        playerView.requestLayout()
+                    }
+                    playerView.keepScreenOn = shouldKeepScreenOn
                     applySubtitleStyle(playerView, activeSubtitleBackground)
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = playerFrameModifier
             )
 
             // Gesture surface sits above PlayerView and beneath interactive HUD buttons (disabled in PiP)
@@ -690,6 +817,29 @@ fun VideoPlayerView(
                 }
             }
 
+            // Brief Aspect Ratio Mode Overlay Pill
+            AnimatedVisibility(
+                visible = !isInPipMode && aspectOverlayVisible,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text(
+                        text = stringResource(aspectModeLabelRes(aspectMode)),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
             // Bottom Integrated Player Controls (Seek Bar + Timestamps + Transport + Utility Actions)
             AnimatedVisibility(
                 visible = !isInPipMode && controlsVisible,
@@ -767,10 +917,29 @@ fun VideoPlayerView(
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
+                            val endTimeLabel = if (showRemainingTime) {
+                                formatRemainingDuration(displayPosMs, durationMs)
+                            } else {
+                                durationMs.formatDuration()
+                            }
+                            val toggleRemainingDesc = stringResource(R.string.cd_toggle_remaining_time)
                             Text(
-                                text = durationMs.formatDuration(),
+                                text = endTimeLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.82f)
+                                color = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val next = !showRemainingTime
+                                        showRemainingTime = next
+                                        setHostShowRemainingTime(next)
+                                        controlsInteractionVersion += 1
+                                    }
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = toggleRemainingDesc
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp)
                             )
                         }
 
@@ -1181,6 +1350,27 @@ fun VideoPlayerView(
                                     }
                                 }
 
+                                val currentAspectLabel = stringResource(aspectModeLabelRes(aspectMode))
+                                IconButton(
+                                    onClick = {
+                                        aspectMode = aspectMode.next()
+                                        aspectOverlayVisible = true
+                                        aspectOverlayToken += 1
+                                        controlsInteractionVersion += 1
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AspectRatio,
+                                        contentDescription = stringResource(R.string.cd_aspect_ratio, currentAspectLabel),
+                                        tint = if (aspectMode != VideoAspectMode.FIT) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.White
+                                        }
+                                    )
+                                }
+
                                 if (hostActivity != null) {
                                     IconButton(
                                         onClick = {
@@ -1318,6 +1508,99 @@ internal fun computeSeekTargetMs(currentPosMs: Long, deltaMs: Long, durationMs: 
     } else {
         rawTarget.coerceAtLeast(0L)
     }
+}
+
+internal fun shouldKeepPlayerScreenOn(
+    isActivePage: Boolean,
+    isPlaying: Boolean,
+    playbackState: Int,
+    hasPlaybackError: Boolean,
+    isLifecycleStarted: Boolean,
+    hasVideoTrack: Boolean
+): Boolean {
+    return isActivePage &&
+        isPlaying &&
+        playbackState == Player.STATE_READY &&
+        !hasPlaybackError &&
+        isLifecycleStarted &&
+        hasVideoTrack
+}
+
+internal fun syncKeepScreenOnWindowFlag(window: Window?, keepScreenOn: Boolean) {
+    window ?: return
+    if (keepScreenOn) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal fun resolvePlayerResizeMode(mode: VideoAspectMode): Int {
+    return when (mode) {
+        VideoAspectMode.FIT,
+        VideoAspectMode.ORIGINAL -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        VideoAspectMode.FILL,
+        VideoAspectMode.RATIO_16_9,
+        VideoAspectMode.RATIO_4_3,
+        VideoAspectMode.RATIO_1_1 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        VideoAspectMode.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    }
+}
+
+internal fun computeAspectContainerSizePx(
+    mode: VideoAspectMode,
+    containerWidthPx: Int,
+    containerHeightPx: Int,
+    videoWidthPx: Int,
+    videoHeightPx: Int
+): Pair<Int, Int> {
+    if (containerWidthPx <= 0 || containerHeightPx <= 0) {
+        return containerWidthPx to containerHeightPx
+    }
+    return when (mode) {
+        VideoAspectMode.FIT,
+        VideoAspectMode.FILL,
+        VideoAspectMode.CROP -> containerWidthPx to containerHeightPx
+        VideoAspectMode.RATIO_16_9 -> fitAspectBoxPx(containerWidthPx, containerHeightPx, 16f / 9f)
+        VideoAspectMode.RATIO_4_3 -> fitAspectBoxPx(containerWidthPx, containerHeightPx, 4f / 3f)
+        VideoAspectMode.RATIO_1_1 -> fitAspectBoxPx(containerWidthPx, containerHeightPx, 1f)
+        VideoAspectMode.ORIGINAL -> {
+            if (videoWidthPx > 0 && videoHeightPx > 0) {
+                val scale = minOf(
+                    1f,
+                    containerWidthPx.toFloat() / videoWidthPx.toFloat(),
+                    containerHeightPx.toFloat() / videoHeightPx.toFloat()
+                )
+                val targetW = (videoWidthPx * scale).roundToInt().coerceIn(1, containerWidthPx)
+                val targetH = (videoHeightPx * scale).roundToInt().coerceIn(1, containerHeightPx)
+                targetW to targetH
+            } else {
+                containerWidthPx to containerHeightPx
+            }
+        }
+    }
+}
+
+private fun fitAspectBoxPx(containerWidthPx: Int, containerHeightPx: Int, targetRatio: Float): Pair<Int, Int> {
+    val containerRatio = containerWidthPx.toFloat() / containerHeightPx.toFloat()
+    return if (containerRatio >= targetRatio) {
+        val w = (containerHeightPx * targetRatio).roundToInt().coerceIn(1, containerWidthPx)
+        w to containerHeightPx
+    } else {
+        val h = (containerWidthPx / targetRatio).roundToInt().coerceIn(1, containerHeightPx)
+        containerWidthPx to h
+    }
+}
+
+private fun aspectModeLabelRes(mode: VideoAspectMode): Int = when (mode) {
+    VideoAspectMode.FIT -> R.string.aspect_mode_fit
+    VideoAspectMode.FILL -> R.string.aspect_mode_fill
+    VideoAspectMode.CROP -> R.string.aspect_mode_crop
+    VideoAspectMode.RATIO_16_9 -> R.string.aspect_mode_16_9
+    VideoAspectMode.RATIO_4_3 -> R.string.aspect_mode_4_3
+    VideoAspectMode.RATIO_1_1 -> R.string.aspect_mode_1_1
+    VideoAspectMode.ORIGINAL -> R.string.aspect_mode_original
 }
 
 @OptIn(UnstableApi::class)

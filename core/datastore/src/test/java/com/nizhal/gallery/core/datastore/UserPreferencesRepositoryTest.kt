@@ -125,4 +125,16 @@ class UserPreferencesRepositoryTest {
         repo.updatePendingUpdateRelease(null)
         assertEquals(null, repo.userPreferences.first().pendingUpdateRelease)
     }
+
+    @Test
+    fun `showRemainingVideoTime defaults to false and persists toggle`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+
+        assertFalse(repo.userPreferences.first().showRemainingVideoTime)
+        repo.updateShowRemainingVideoTime(true)
+        assertTrue(repo.userPreferences.first().showRemainingVideoTime)
+        repo.updateShowRemainingVideoTime(false)
+        assertFalse(repo.userPreferences.first().showRemainingVideoTime)
+    }
 }

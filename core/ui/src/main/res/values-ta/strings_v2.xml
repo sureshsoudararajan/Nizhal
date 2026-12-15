@@ -585,4 +585,15 @@
     <string name="update_notification_channel_desc">GitHub இல் புதிய நிழல் பதிப்பு வெளியிடப்படும்போது அறிவிப்புகள்</string>
     <string name="update_notification_title">நிழல் %s கிடைக்கிறது</string>
     <string name="update_notification_body_fallback">வெளியீட்டுக் குறிப்புகளைப் பார்க்க அல்லது GitHub இல் பதிவிறக்கத் தட்டவும்.</string>
+
+    <!-- Video Player Duration & Aspect Ratio -->
+    <string name="cd_toggle_remaining_time">மீதமுள்ள நேரக் காட்சியை மாற்று</string>
+    <string name="cd_aspect_ratio">பக்க விகிதம்: %s</string>
+    <string name="aspect_mode_fit">பொருத்து</string>
+    <string name="aspect_mode_fill">நிரப்பு</string>
+    <string name="aspect_mode_crop">வெட்டு</string>
+    <string name="aspect_mode_16_9">16:9</string>
+    <string name="aspect_mode_4_3">4:3</string>
+    <string name="aspect_mode_1_1">1:1</string>
+    <string name="aspect_mode_original">அசல்</string>
 </resources>
