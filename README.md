@@ -13,13 +13,17 @@
 
 ---
 
-## Privacy & Offline Guarantee
+## Privacy & Network Transparency
 
-- **Zero `android.permission.INTERNET`:** Nizhal does **not** declare or request the Internet permission in [AndroidManifest.xml](app/src/main/AndroidManifest.xml). The app itself is structurally incapable of uploading photos, telemetry, analytics, or crash dumps.
-- **Local Connectivity Readout Only (`ACCESS_NETWORK_STATE`) & External Links:** `ACCESS_NETWORK_STATE` is declared exclusively so the offline Device Inspector displays Wi-Fi/cellular transport state locally via `ConnectivityManager`. Tapping the optional **Sponsor** button in Settings or About simply launches an explicit user-triggered external browser `Intent`.
-- **Zero Cloud Sync & Zero Proprietary AI Blobs:** No remote inference, no Google ML Kit cloud/proprietary dependencies, and no advertisements. Optional photo OCR runs 100% offline using open-source `Tesseract4Android` with bundled English and Tamil traineddata.
+Nizhal was originally built 100% offline with zero network permissions. Starting in **v1.3.0**, [AndroidManifest.xml](app/src/main/AndroidManifest.xml) declares `android.permission.INTERNET`, `android.permission.ACCESS_NETWORK_STATE`, and Android 13+ `android.permission.POST_NOTIFICATIONS` strictly for **three optional HTTPS-only features**, while all media browsing, editing, OCR, face grouping, duplicate detection, and labeling run **100% locally on-device**:
+
+- **Three Optional HTTPS Uses (No Personal Data Sent):**
+  1. **GitHub Release Update Check (`Settings > App updates`):** Queries `https://api.github.com/repos/sureshsoudararajan/Nizhal/releases/latest` manually or once every 24 hours via WorkManager (if enabled). Sends only standard HTTP headers (`Accept`, `User-Agent: Nizhal/<version>`). Opens the release page in your browser (`html_url`) and never installs APKs silently. Disable by choosing **Not now** or turning off **Check automatically**.
+  2. **OCR Language Pack Downloads (`Settings > OCR languages`):** Downloads optional SHA-256-verified Tesseract `tessdata_fast` `.traineddata` packs (`125` languages total; only **English `eng`** ships in the APK). Disable by skipping extra languages or turning on **Wi-Fi only downloads**.
+  3. **On-Device ML Model Downloads (`Settings > ML models`):** Downloads optional SHA-256-verified LiteRT `.tflite` models (`BlazeFace`, `MobileFaceNet`, `MobileNetV3`, `EfficientNet-Lite0`; zero weights bundled in APK). Disable by leaving **Settings > Smart features** off or deleting downloaded models.
+- **Media Never Leaves Device & Cleartext Blocked:** Photos, videos, Vault files, OCR text, and face embeddings never leave the device (`android:usesCleartextTraffic="false"` and `network_security_config.xml`). Full breakdown: [docs/PRIVACY_AND_NETWORK.md](docs/PRIVACY_AND_NETWORK.md).
 - **Backup Disabled (`android:allowBackup="false"`):** Local Room indexes, preferences, and encrypted vault archives are never backed up to external cloud storage.
-- **Hardware-Backed Private Vault:** Encrypted vault files use per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key_v2`, retaining legacy `nizhal_vault_aes256_gcm_key` read compatibility).
+- **Hardware-Backed Private Vault:** Encrypted vault files use per-file 256-bit keys wrapped by an `AndroidKeyStore` AES-256-GCM master key (`nizhal_vault_aes256_gcm_key_v2`, retaining legacy `nizhal_vault_aes256_gcm_key` read compatibility), and Vault photos stay excluded from ML indexing unless explicitly opted in while unlocked in real mode.
 
 ---
 
@@ -35,10 +39,16 @@
 ## Core Features
 
 ### Media Browsing, Viewer & Playback
-- **Adaptive Paging 3 Timeline & MKV/Container Discovery:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with `MediaStore.Files` fallback for MKV, WebM, AVI, MOV, and misclassified video MIME types, day/month/year grouping, customizable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), and TalkBack-accessible multi-selection batch actions (move to Vault, favorite, pin, rename single item, share, move to Trash, delete permanently).
-- **Full-Screen Pager Viewer & Offline EN/TA OCR:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, in-viewer rename, wallpaper setter (Home / Lock / Both), and **Extract Text** offline OCR supporting **Auto (EN+TA)**, **English**, and **தமிழ் (Tamil)** via `Tesseract4Android`.
-- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Right-side vertical swipe for sound and left-side vertical swipe for brightness with live bar HUDs, `-10s` / `+10s` seek buttons and double-tap seek, Portrait/Landscape orientation toggle, automatic clean Picture-in-Picture (PiP) on minimize, responsive inset-aware bottom controls, speed/audio/subtitle track switching, accurate no-subtitle detection with external subtitle loading (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), playback position memory, mute-on-start toggle, and direct `vault://stream/` encrypted streaming.
-- **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, and `.nomedia` toggle support.
+- **Adaptive Paging 3 Timeline & MKV/Container Discovery:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with `MediaStore.Files` fallback for MKV, WebM, AVI, MOV, and misclassified video MIME types, day/month/year grouping, customizable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), TalkBack-accessible multi-selection batch actions (move to Vault, favorite, pin, rename single item, share, move to Trash, delete permanently), and offline search across filenames, folders, person names, and on-device image labels (`beach`, `food`, `document`, etc.).
+- **Full-Screen Pager Viewer & Downloadable Tesseract OCR:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, in-viewer rename, wallpaper setter (Home / Lock / Both), and **Extract Text** offline OCR powered by `Tesseract4Android` (`tessdata_fast`, Apache-2.0) — English (`eng`) is bundled, Tamil (`tam`) and 123 additional languages are downloadable on demand with automatic migration for existing Tamil users and multi-language selection.
+- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Playback-only `FLAG_KEEP_SCREEN_ON` & `keepScreenOn` wake lock cleared on pause, end, stop, `onStop`, `onDestroy`, and audio-only playback across rotation and PiP ([VIDEO_PLAYER_MANUAL_TESTS.md](docs/VIDEO_PLAYER_MANUAL_TESTS.md)); tappable duration toggling live `-mm:ss` / `-h:mm:ss` remaining countdown; 7-mode aspect cycling (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay; swipe brightness/volume/seek gestures, external subtitles (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), playback memory, and `vault://stream/` encrypted streaming.
+- **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, `.nomedia` toggle support, and direct shortcuts to **People**, **Duplicates**, **Docs & Blur**, and **Smart features**.
+
+### Smart Features, ML Models, OCR Packs & Updates (`v1.3.0`)
+- **Settings & Resumable Downloader:** Dedicated **Settings > App updates**, **Settings > OCR languages**, **Settings > Smart features**, and **Settings > ML models** screens powered by a shared HTTPS `ResumableDownloader` (progress, cancel/pause, HTTP `Range` resume, retry, SHA-256 verification, Wi-Fi-only switch, mobile-data confirmation, and low-storage/offline/process-death recovery). Detailed setup and release publishing steps: [docs/RELEASE_AND_FEATURES_GUIDE.md](docs/RELEASE_AND_FEATURES_GUIDE.md).
+- **On-Device People & Faces:** BlazeFace + MobileFaceNet clustering with **Rename**, **Merge**, **Split**, and **Hide**, **AES-256-GCM encrypted face embeddings** in Room v3, and default Vault exclusion unless opted in while the real Vault is unlocked.
+- **Smart Duplicates, Labels, Blur & Document Review:** Combines exact SHA-256, perceptual `dHash`, and MobileNetV3 embeddings on the **Duplicates** screen (**Keep best** / delete selected), EfficientNet-Lite0 offline concept search, blur & document/screenshot detection with non-automatic Vault move suggestions, incremental pausable battery-friendly WorkManager indexing, **Clear ML data**, and `"Install model"` prompts when weights aren't downloaded.
+- **GitHub Release Compatibility:** Publish releases by pushing a `vX.Y.Z` tag (e.g., `v1.3.0`) matching `CHANGELOG.md` and `compute_version_code.sh`; **App updates** compares GitHub's latest `tag_name` cleanly via semantic versioning.
 
 ### Built-In Non-Destructive Media Editor
 - Crop, freeform/aspect ratio transforms, rotate (90°/180°/270°), flip (horizontal/vertical), brightness/contrast/saturation/warmth sliders, color presets, draw/annotate overlays, and clean export without overwriting originals unless requested.
@@ -145,20 +155,20 @@ flowchart LR
 
 ## APK Variants & Installation
 
-Download pre-built binaries from the **[GitHub Releases (`v1.2.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.2.0)** page.
+Download pre-built binaries from the **[GitHub Releases (`v1.3.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.3.0)** page.
 
-### Release Asset Matrix (`v1.2.0`)
+### Release Asset Matrix (`v1.3.0`)
 
 | File Name | ABI / Variant | Recommended For | Signing Status |
 | :--- | :--- | :--- | :--- |
-| `nizhal-v1.2.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
-| `nizhal-v1.2.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
-| `nizhal-v1.2.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
-| `nizhal-v1.2.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
-| `nizhal-v1.2.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
-| `nizhal-v1.2.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
-| `nizhal-v1.2.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
-| `nizhal-v1.2.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
+| `nizhal-v1.3.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.3.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.3.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.3.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.3.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.3.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `nizhal-v1.3.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
+| `nizhal-v1.3.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
 | `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every release artifact | Checksum Manifest |
 
 ### Verify & Install via ADB
@@ -278,21 +288,22 @@ All library coordinates and exact versions below match [gradle/libs.versions.tom
 | **Build & Language** | Kotlin & `org.jetbrains.kotlin.plugin.compose` | `2.4.21` | Kotlin compiler & Compose compiler plugin | Apache-2.0 |
 | **Build & Language** | `com.google.devtools.ksp` (KSP) | `2.3.14` | Symbol processing for Room & Hilt | Apache-2.0 |
 | **Build & Language** | `org.jetbrains.kotlinx:kotlinx-coroutines-android` | `1.11.0` | Asynchronous coroutines & Flow | Apache-2.0 |
-| **UI & Compose** | `androidx.compose:compose-bom` (`ui`, `ui-graphics`, `ui-tooling-preview`, `material3`, `material3-window-size-class`, `material-icons-extended`, `animation`, `foundation`, `runtime`) | `2026.11.01` | Declarative Material 3 UI, Pager & animations | Apache-2.0 |
+| **UI & Compose** | `androidx.compose:compose-bom` (`ui`, `ui-graphics`, `ui-tooling-preview`, `material3`, `material3-window-size-class`, `material-icons-extended`, `animation`, `foundation`, `runtime`) | `2026.12.00` | Declarative Material 3 UI, Pager & animations | Apache-2.0 |
 | **AndroidX Core** | `androidx.core:core-ktx` · `androidx.appcompat:appcompat` | `1.19.1` / `1.8.0` | Compat utilities & in-app per-app locale switching | Apache-2.0 |
 | **AndroidX Core** | `androidx.activity:activity-compose` · `androidx.core:core-splashscreen` | `1.13.0` / `1.2.0` | Edge-to-edge activity & Android 12+ splash screen | Apache-2.0 |
 | **Lifecycle & Nav** | `androidx.lifecycle:lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose` | `2.11.1` | Lifecycle-aware state collection & ViewModels | Apache-2.0 |
 | **Lifecycle & Nav** | `androidx.navigation:navigation-compose` | `2.10.2` | Compose multi-module navigation host | Apache-2.0 |
-| **DI** | `com.google.dagger:hilt-android`, `hilt-compiler` | `2.60.1` | Compile-time dependency injection | Apache-2.0 |
+| **DI** | `com.google.dagger:hilt-android`, `hilt-compiler` | `2.61` | Compile-time dependency injection | Apache-2.0 |
 | **DI** | `androidx.hilt:hilt-navigation-compose` | `1.4.0` | Scoping ViewModels to navigation routes | Apache-2.0 |
-| **Persistence** | `androidx.room:room-runtime`, `room-ktx`, `room-compiler`, `room-testing` | `2.8.5` | Local SQLite DB (Vault, Custom Albums, Trash, Playback) | Apache-2.0 |
-| **Persistence** | `androidx.datastore:datastore-preferences` | `1.3.0` | Typed user preferences & appearance settings | Apache-2.0 |
+| **Persistence** | `androidx.room:room-runtime`, `room-ktx`, `room-compiler`, `room-testing` | `2.8.5` | Local SQLite DB (Vault, Custom Albums, Trash, Playback, encrypted ML index) | Apache-2.0 |
+| **Persistence** | `androidx.datastore:datastore-preferences` | `1.3.0` | Typed user preferences, OCR/ML & appearance settings | Apache-2.0 |
 | **Media & Storage** | `io.coil-kt:coil-compose`, `coil-video` | `2.7.0` | Offline memory/disk image & video thumbnail decoding | Apache-2.0 |
 | **Media & Storage** | `androidx.media3:media3-exoplayer`, `media3-ui`, `media3-session` | `1.11.1` | Local & encrypted stream video playback, external subtitles + PiP | Apache-2.0 |
 | **Media & Storage** | `androidx.exifinterface:exifinterface` · `androidx.documentfile:documentfile` | `1.4.2` / `1.1.0` | EXIF metadata reading & SAF external SD/USB traversal | Apache-2.0 |
-| **Offline OCR** | `cz.adaptech.tesseract4android:tesseract4android-openmp` | `4.9.0` | On-device offline English & Tamil image text recognition | Apache-2.0 |
-| **Background** | `androidx.work:work-runtime-ktx` | `2.12.0` | Background indexing & media maintenance jobs | Apache-2.0 |
-| **Security** | `androidx.biometric:biometric` · `androidx.security:security-crypto` | `1.1.0` | Fingerprint/face prompt & encrypted SharedPreferences | Apache-2.0 |
+| **Offline OCR** | `cz.adaptech.tesseract4android:tesseract4android-openmp` | `4.9.0` | On-device offline OCR (`eng` bundled + 124 downloadable `tessdata_fast` languages) | Apache-2.0 |
+| **On-Device ML** | `com.google.ai.edge.litert:litert` | `1.4.2` | On-device TFLite runtime for unbundled downloadable BlazeFace, MobileFaceNet, MobileNetV3 & EfficientNet-Lite0 models | Apache-2.0 |
+| **Background** | `androidx.work:work-runtime-ktx` | `2.12.0` | Background ML indexing, update checks & trash purge jobs | Apache-2.0 |
+| **Security** | `androidx.biometric:biometric` · `androidx.security:security-crypto` | `1.4.0` / `1.1.0` | Fingerprint/face prompt & encrypted SharedPreferences | Apache-2.0 |
 | **Testing** | `junit:junit` | `4.13.2` | JVM unit test runner | EPL-1.0 |
 | **Testing** | `org.robolectric:robolectric` | `4.18.1` | Android framework & Compose UI Robolectric tests | MIT |
 | **Testing** | `androidx.test:core`, `runner` · `androidx.test.ext:junit` · `androidx.test.espresso:espresso-core` · `kotlinx-coroutines-test` | `1.7.0` / `1.3.0` / `3.6.1` / `1.11.0` | Test harness, Compose test rules & coroutine test dispatchers | Apache-2.0 |

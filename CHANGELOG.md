@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.3.0] - 2026-12-15
+
+### Added
+- **GitHub Release Update Checker (`Settings > App updates`):** Manual "Check for updates", 24h network-constrained WorkManager toggle "Check automatically", one-time fresh-install consent dialog, "App updates" notification channel, semantic version comparison, browser download handoff (never auto-installs), and graceful offline / HTTP 403 rate-limit / malformed JSON handling.
+- **Downloadable OCR Languages (`Settings > OCR languages`):** Kept Apache-2.0 Tesseract4Android (`tessdata_fast`), unbundled `tam.traineddata` so only English (`eng`) ships inside the APK, preserved Tamil selection automatically for migrating v1.2.0/Tamil users, added 125 downloadable SHA-256-verified language packs with search, multi-language selection, Wi-Fi-only toggle, pause/cancel/resume/retry, and mobile-data confirmation.
+- **Reusable Resumable Downloader:** Added shared HTTPS Range downloader in `:core:common` supporting `.part` process-death recovery, SHA-256 verification, low-storage guards, and metered-network prompts (reused for both OCR packs and ML models).
+- **On-Device Smart Features (`Settings > Smart features` & `Settings > ML models`):**
+  - Integrated Apache-2.0 LiteRT (`1.4.2`) with zero bundled `.tflite` weights; added 4 SHA-256-verified downloadable models (BlazeFace, MobileFaceNet, MobileNetV3, EfficientNet-Lite0) and `"Install model"` prompts when missing.
+  - **People & Faces:** On-device face clustering with AES-256-GCM Keystore encrypted embeddings stored in Room v3, plus Rename, Merge, Split, Hide, and strict default Private Vault exclusion (optional opt-in only when real vault is unlocked).
+  - **Duplicates:** Combined exact SHA-256, perceptual dHash, and MobileNetV3 embedding similarity with Best-shot selection and user-confirmed deletion.
+  - **Smart Search & Review:** Offline semantic labeling & search (`beach`, `food`, `document`, person names), blur detection, document/screenshot suggestions to move manually to Vault, incremental pausable WorkManager indexing, and "Clear ML data".
+- **Documentation:** Added `docs/PRIVACY_AND_NETWORK.md` and `docs/RELEASE_AND_FEATURES_GUIDE.md` detailing the three optional HTTPS endpoints, disabling instructions, Vault/embedding safeguards, and GitHub Release publishing steps.
+
+### Fixed
+- **Video Player Screen Timeout:** Synced `FLAG_KEEP_SCREEN_ON` and `keepScreenOn` strictly with active playback across rotation, PiP, and audio-only modes, clearing on pause, completion, stop, `onStop`, and `onDestroy`.
+- **Video Player Duration & Aspect Modes:** Added persisted live remaining-time toggle (`-mm:ss` / `-h:mm:ss`) when tapping duration and cycling aspect ratio modes (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay.
+- **CI Dependencies:** Documented Kotlin `2.4.21` pin due to Hilt metadata and CodeQL CLI 2.27 compatibility, aligned `codeql-action/init` and `analyze` to `v4.39.6`, and merged passing Dependabot bumps.
+
+---
+
 ## [1.2.0] - 2026-12-09
 
 Major security-hardening, media compatibility, offline OCR, widget customization, and Vault backup release for **Nizhal** (`com.nizhal.gallery`).
