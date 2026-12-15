@@ -27,6 +27,8 @@ Zero `.tflite` weights are shipped inside the APK. Open **Settings > ML models**
 - **Keep screen on during playback:** Syncs `FLAG_KEEP_SCREEN_ON` and `keepScreenOn` strictly with active playing state (`isPlaying && isPlaybackActive`) and clears the flag on pause, end, stop, `onStop`, `onDestroy`, and audio-only mode. Preserved safely across screen rotation and Picture-in-Picture transitions. See [VIDEO_PLAYER_MANUAL_TESTS.md](./VIDEO_PLAYER_MANUAL_TESTS.md) for physical-device verification steps.
 - **Duration / Remaining time toggle:** Default displays total duration (`mm:ss` / `h:mm:ss`). Tapping the duration text toggles live remaining countdown (`-mm:ss` / `-h:mm:ss`) and persists across sessions via DataStore.
 - **Aspect Ratio Cycling:** Player aspect button cycles `Fit` (default) -> `Fill` -> `Crop` -> `16:9` -> `4:3` -> `1:1` -> `Original` in portrait, landscape, and fullscreen with a brief confirmation badge on change.
+- **Playback Position Resume:** When **Remember playback position** is enabled, non-Vault video timestamps persist in a capped 200-entry DataStore LRU map across viewer exits, configuration changes, backgrounding, and process death, automatically resetting to `0:00` when playback completes.
+- **Smooth Double-Tap ±10s Seek:** Uses `SeekParameters.CLOSEST_SYNC` during ±10s double-tap bursts (`EXACT` reserved for fine scrubber release) with a transparent `PlayerView` shutter so frames keep updating smoothly underneath a translucent radial glow and animated chevron feedback overlay (`+10s` / `+20s`...).
 
 ---
 

@@ -44,3 +44,17 @@ Set the device **Display > Screen timeout** to **30 seconds** (or 15 seconds) to
    **Fit** (default) -> **Fill** -> **Crop** -> **16:9** -> **4:3** -> **1:1** -> **Original** -> **Fit**.
 2. Confirm a brief centered label pill displays the newly selected mode name for ~1.3 seconds on each tap.
 3. Test all 7 modes in **Portrait**, **Landscape**, and **Fullscreen** (controls hidden), confirming video framing updates immediately without overlapping or clipping player controls.
+
+## 4. Playback Position Memory & Completion Reset
+
+1. Confirm **Settings > Viewer Preferences > Remember playback position** is enabled (default).
+2. Play a non-Vault video past the 5-second mark (e.g., to `0:45`), navigate back to the Gallery, and force-stop/relaunch Nizhal.
+3. Reopen the same video; confirm playback resumes near `0:45` instead of restarting from `0:00`.
+4. Seek to the end and let playback finish (`STATE_ENDED`), then navigate back and reopen the video; confirm playback restarts cleanly from `0:00`.
+5. Play a Private Vault video (`vault://stream/`) past 5 seconds and exit; confirm Vault playback positions are never persisted into unencrypted preferences.
+
+## 5. Double-Tap ±10s Seek Animation & Smooth Background Playback
+
+1. Double-tap the right side of the video during playback; confirm a translucent edge glow wave, animated triple chevrons, and `+10s` label animate without obscuring live playback.
+2. Tap again twice in quick succession while the feedback overlay is visible; confirm the indicator accumulates smoothly (`+20s`, `+30s`) while the background video seeks using `CLOSEST_SYNC` without black shutter flashes or frozen frames.
+3. Double-tap the left side to confirm `-10s` reverse chevrons and continuous playback resume cleanly.

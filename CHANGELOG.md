@@ -22,6 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - **Video Player Screen Timeout:** Synced `FLAG_KEEP_SCREEN_ON` and `keepScreenOn` strictly with active playback across rotation, PiP, and audio-only modes, clearing on pause, completion, stop, `onStop`, and `onDestroy`.
 - **Video Player Duration & Aspect Modes:** Added persisted live remaining-time toggle (`-mm:ss` / `-h:mm:ss`) when tapping duration and cycling aspect ratio modes (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay.
+- **Video Playback Resume Memory:** Persisted non-Vault per-video playback positions across viewer exits, configuration changes, backgrounding, and process death via a 200-entry DataStore LRU map (`video_playback_positions`) and non-cancelable `persistScope`, resetting to start when finished (`STATE_ENDED` / near end) while preventing stale-snapshot fallback before DataStore commits.
+- **Smooth Double-Tap ±10s Seek & Animation:** Switched skip seeks to `SeekParameters.CLOSEST_SYNC` (reserving `SeekParameters.EXACT` for fine scrubber release) alongside a transparent `PlayerView` shutter (`TRANSPARENT`) and `setKeepContentOnPlayerReset(true)` so video playback continues smoothly without frame stalls, and upgraded the double-tap feedback overlay (`DoubleTapSeekAnimationOverlay`) with a radial glow wave, three animated chevrons, and cumulative burst delta (`+10s`/`+20s`...).
+- **Settings Screen Cleanup:** Removed duplicate top `Smart features` and `ML models` navigation cards in `SettingsScreen`, keeping them grouped cleanly below `OCR languages`.
 - **CI Dependencies:** Documented Kotlin `2.4.21` pin due to Hilt metadata and CodeQL CLI 2.27 compatibility, aligned `codeql-action/init` and `analyze` to `v4.39.6`, and merged passing Dependabot bumps.
 
 ---

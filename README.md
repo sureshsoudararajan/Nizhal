@@ -1,15 +1,15 @@
 # Nizhal (நிழல்)
 
-**A completely offline, open-source, Material 3 photo & video gallery for Android — engineered for speed, complete on-device privacy, hardware-backed encryption, and zero network telemetry.**
+**An on-device, privacy-first, open-source, Material 3 photo & video gallery for Android — engineered for speed, hardware-backed encryption, zero telemetry, and strictly local media processing (with three optional HTTPS features).**
 
-> **Version `1.2.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
+> **Version `1.3.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%20(Android%208.0)-3DDC84.svg?logo=android)](app/build.gradle.kts)
 [![Target SDK](https://img.shields.io/badge/Target%20SDK-37-3DDC84.svg?logo=android)](app/build.gradle.kts)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4.21-7F52FF.svg?logo=kotlin)](gradle/libs.versions.toml)
-[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.11.01-4285F4.svg)](gradle/libs.versions.toml)
-[![Offline](https://img.shields.io/badge/Network-100%25%20Offline%20(Zero%20INTERNET%20Perm)-critical.svg)](app/src/main/AndroidManifest.xml)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.12.00-4285F4.svg)](gradle/libs.versions.toml)
+[![Network](https://img.shields.io/badge/Network-HTTPS%20Optional%20(3%20Features)-2E7D32.svg)](docs/PRIVACY_AND_NETWORK.md)
 
 ---
 
@@ -41,7 +41,7 @@ Nizhal was originally built 100% offline with zero network permissions. Starting
 ### Media Browsing, Viewer & Playback
 - **Adaptive Paging 3 Timeline & MKV/Container Discovery:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with `MediaStore.Files` fallback for MKV, WebM, AVI, MOV, and misclassified video MIME types, day/month/year grouping, customizable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), TalkBack-accessible multi-selection batch actions (move to Vault, favorite, pin, rename single item, share, move to Trash, delete permanently), and offline search across filenames, folders, person names, and on-device image labels (`beach`, `food`, `document`, etc.).
 - **Full-Screen Pager Viewer & Downloadable Tesseract OCR:** Pinch-to-zoom (up to 5x), double-tap zoom, orientation rotation preview, configurable slideshow intervals, EXIF inspector, in-viewer rename, wallpaper setter (Home / Lock / Both), and **Extract Text** offline OCR powered by `Tesseract4Android` (`tessdata_fast`, Apache-2.0) — English (`eng`) is bundled, Tamil (`tam`) and 123 additional languages are downloadable on demand with automatic migration for existing Tamil users and multi-language selection.
-- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Playback-only `FLAG_KEEP_SCREEN_ON` & `keepScreenOn` wake lock cleared on pause, end, stop, `onStop`, `onDestroy`, and audio-only playback across rotation and PiP ([VIDEO_PLAYER_MANUAL_TESTS.md](docs/VIDEO_PLAYER_MANUAL_TESTS.md)); tappable duration toggling live `-mm:ss` / `-h:mm:ss` remaining countdown; 7-mode aspect cycling (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay; swipe brightness/volume/seek gestures, external subtitles (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), playback memory, and `vault://stream/` encrypted streaming.
+- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Playback-only `FLAG_KEEP_SCREEN_ON` & `keepScreenOn` wake lock cleared on pause, end, stop, `onStop`, `onDestroy`, and audio-only playback across rotation and PiP ([VIDEO_PLAYER_MANUAL_TESTS.md](docs/VIDEO_PLAYER_MANUAL_TESTS.md)); tappable duration toggling live `-mm:ss` / `-h:mm:ss` remaining countdown; 7-mode aspect cycling (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay; persisted non-Vault per-video playback resume positions across viewer exits and process death (clearing automatically when finished); non-blocking `CLOSEST_SYNC` double-tap ±10s seek with cumulative animated feedback overlay; swipe brightness/volume/seek gestures, external subtitles (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), and `vault://stream/` encrypted streaming.
 - **Albums & Hidden Folders:** System MediaStore folders plus Room-backed custom albums, album cover customization, hidden albums list, `.nomedia` toggle support, and direct shortcuts to **People**, **Duplicates**, **Docs & Blur**, and **Smart features**.
 
 ### Smart Features, ML Models, OCR Packs & Updates (`v1.3.0`)
@@ -143,7 +143,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Tag["Git Push Tag v1.2.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Tag["Git Push Tag v1.3.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
     Secrets --> Tests["./gradlew testDebugUnitTest"]
     Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
     Release --> Debug["./gradlew :app:assembleDebug"]
@@ -178,10 +178,10 @@ Download pre-built binaries from the **[GitHub Releases (`v1.3.0`)](https://gith
 sha256sum -c SHA256SUMS.txt
 
 # Install the arm64-v8a release APK onto a connected device
-adb install -r nizhal-v1.2.0-arm64-v8a.apk
+adb install -r nizhal-v1.3.0-arm64-v8a.apk
 
 # Or install the standalone debug APK side-by-side
-adb install -r nizhal-v1.2.0-debug.apk
+adb install -r nizhal-v1.3.0-debug.apk
 ```
 
 > [!CAUTION]
@@ -318,7 +318,7 @@ Nizhal is built by **[Suresh Soundararajan](https://github.com/sureshsoudararaja
 - **JetBrains & Open-Source Contributors** — Kotlin, Kotlinx Coroutines, and KSP.
 - **Coil Contributors** (`io.coil-kt`) — Fast, lightweight Compose image & video frame loading.
 - **Dagger / Google** — Hilt compile-time dependency injection.
-- **AdapTech / Tesseract4Android & Tesseract OCR** — FOSS offline text recognition (`eng` + `tam` tessdata).
+- **AdapTech / Tesseract4Android & Tesseract OCR** — FOSS offline text recognition (`eng` bundled + 124 downloadable `tessdata_fast` language packs).
 - **JUnit, Robolectric & Espresso Teams** — Offline unit and Android framework verification tooling.
 
 ---
@@ -337,6 +337,6 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
 - **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
-- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.2.0`.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.3.0`.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.
