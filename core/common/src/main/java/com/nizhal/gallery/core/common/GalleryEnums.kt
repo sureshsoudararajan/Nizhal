@@ -62,3 +62,18 @@ enum class SubtitleBackground {
     BLACK,
     WHITE
 }
+
+enum class VideoAspectMode {
+    FIT,
+    FILL,
+    CROP,
+    RATIO_16_9,
+    RATIO_4_3,
+    RATIO_1_1,
+    ORIGINAL;
+
+    fun next(): VideoAspectMode {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+}

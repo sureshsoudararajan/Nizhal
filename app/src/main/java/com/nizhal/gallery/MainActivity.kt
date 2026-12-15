@@ -48,6 +48,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
 import coil.compose.AsyncImage
+import com.nizhal.gallery.core.common.update.AppUpdateController
+import com.nizhal.gallery.core.common.update.GitHubReleaseParser
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.MediaRepository
@@ -58,16 +60,22 @@ import com.nizhal.gallery.core.security.VaultManager
 import com.nizhal.gallery.core.ui.LocalIsInPictureInPictureMode
 import com.nizhal.gallery.core.ui.LocalPipPlaybackActiveSetter
 import com.nizhal.gallery.core.ui.LocalRequestPip
+import com.nizhal.gallery.core.ui.LocalShowRemainingVideoTime
+import com.nizhal.gallery.core.ui.LocalShowRemainingVideoTimeSetter
 import com.nizhal.gallery.core.ui.LocalSubtitleBackground
 import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R as UiR
 import com.nizhal.gallery.core.ui.components.AppLockRecentsGuardEffect
+import com.nizhal.gallery.core.ui.components.AutoUpdateConsentDialog
 import com.nizhal.gallery.core.ui.components.SecureScreenEffect
+import com.nizhal.gallery.core.ui.components.UpdateAvailableDialog
+import com.nizhal.gallery.core.ui.components.openReleaseInBrowser
 import com.nizhal.gallery.core.ui.theme.NizhalTheme
 import com.nizhal.gallery.feature.privacy.AppLockScreen
 import com.nizhal.gallery.feature.privacy.LockStoreRecoveryScreen
 import com.nizhal.gallery.feature.viewer.VideoPlayerView
 import com.nizhal.gallery.navigation.NizhalNavHost
+import com.nizhal.gallery.update.AppUpdateNotifier
 import com.nizhal.gallery.widget.GalleryWidgetProvider
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -89,6 +97,9 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var vaultManager: VaultManager
 
+    @Inject
+    lateinit var appUpdateController: AppUpdateController
+
     private var hasStoragePermission by mutableStateOf(false)
     private var isLimitedMediaAccess by mutableStateOf(false)
     private var hasAllFilesAccess by mutableStateOf(false)
@@ -96,8 +107,12 @@ class MainActivity : AppCompatActivity() {
     private var externalViewUri by mutableStateOf<Uri?>(null)
     private var externalViewMime by mutableStateOf<String?>(null)
     private var pendingWidgetMediaId by mutableStateOf(-1L)
+    private var pendingReleaseDownloadUrl by mutableStateOf<String?>(null)
     private var isInPipMode by mutableStateOf(false)
     private var isAutoPipVideoActive by mutableStateOf(false)
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -179,6 +194,10 @@ class MainActivity : AppCompatActivity() {
                 LocalSubtitleBackground provides prefs.subtitleBackground,
                 LocalSubtitleBackgroundSetter provides { style ->
                     lifecycleScope.launch { preferencesRepository.updateSubtitleBackground(style) }
+                },
+                LocalShowRemainingVideoTime provides prefs.showRemainingVideoTime,
+                LocalShowRemainingVideoTimeSetter provides { showRemaining ->
+                    lifecycleScope.launch { preferencesRepository.updateShowRemainingVideoTime(showRemaining) }
                 }
             ) {
                 NizhalTheme(
@@ -195,13 +214,34 @@ class MainActivity : AppCompatActivity() {
                         color = MaterialTheme.colorScheme.background
                     ) {
                         val pendingExternalUri = externalViewUri
+                        val updateUiState by appUpdateController.updateUiState.collectAsState()
+                        val isBlockedByLock = isLockStoreCorrupted ||
+                            (prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked)
+                        val releaseUrlToOpen = pendingReleaseDownloadUrl
+                        LaunchedEffect(releaseUrlToOpen, isBlockedByLock) {
+                            if (releaseUrlToOpen != null && !isBlockedByLock) {
+                                pendingReleaseDownloadUrl = null
+                                openReleaseInBrowser(this@MainActivity, releaseUrlToOpen)
+                                appUpdateController.dismissBackgroundAvailableUpdate()
+                            }
+                        }
                         val showAllFilesPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                             hasStoragePermission &&
                             !hasAllFilesAccess &&
                             !prefs.hasPromptedAllFilesAccess &&
                             pendingExternalUri == null &&
-                            !isLockStoreCorrupted &&
-                            !(prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked)
+                            !isBlockedByLock
+                        val showAutoUpdatePrompt = hasStoragePermission &&
+                            !showAllFilesPrompt &&
+                            !prefs.hasPromptedAutoUpdateCheck &&
+                            pendingExternalUri == null &&
+                            !isBlockedByLock
+                        val backgroundAvailableUpdate = updateUiState.backgroundAvailableUpdate
+                        val showBackgroundUpdateDialog = !showAllFilesPrompt &&
+                            !showAutoUpdatePrompt &&
+                            backgroundAvailableUpdate != null &&
+                            pendingExternalUri == null &&
+                            !isBlockedByLock
 
                         if (showAllFilesPrompt) {
                             AlertDialog(
@@ -233,6 +273,35 @@ class MainActivity : AppCompatActivity() {
                                         }
                                     ) {
                                         Text(stringResource(UiR.string.not_now))
+                                    }
+                                }
+                            )
+                        } else if (showAutoUpdatePrompt) {
+                            AutoUpdateConsentDialog(
+                                onEnable = {
+                                    lifecycleScope.launch {
+                                        appUpdateController.setAutomaticChecksEnabled(true)
+                                    }
+                                    requestPostNotificationsPermissionIfNeeded()
+                                },
+                                onNotNow = {
+                                    lifecycleScope.launch {
+                                        appUpdateController.setAutomaticChecksEnabled(false)
+                                    }
+                                }
+                            )
+                        } else if (showBackgroundUpdateDialog && backgroundAvailableUpdate != null) {
+                            UpdateAvailableDialog(
+                                release = backgroundAvailableUpdate,
+                                onDownload = {
+                                    openReleaseInBrowser(this@MainActivity, backgroundAvailableUpdate.htmlUrl)
+                                    lifecycleScope.launch {
+                                        appUpdateController.dismissBackgroundAvailableUpdate()
+                                    }
+                                },
+                                onDismiss = {
+                                    lifecycleScope.launch {
+                                        appUpdateController.dismissBackgroundAvailableUpdate()
                                     }
                                 }
                             )
@@ -331,6 +400,13 @@ class MainActivity : AppCompatActivity() {
         if (widgetMediaId > 0L) {
             pendingWidgetMediaId = widgetMediaId
         }
+        val releaseDownloadUrl = intent?.getStringExtra(AppUpdateNotifier.EXTRA_OPEN_RELEASE_URL)
+        if (!releaseDownloadUrl.isNullOrBlank() &&
+            GitHubReleaseParser.isValidHttpsReleaseUrl(releaseDownloadUrl)
+        ) {
+            pendingReleaseDownloadUrl = releaseDownloadUrl
+            intent.removeExtra(AppUpdateNotifier.EXTRA_OPEN_RELEASE_URL)
+        }
         if (intent?.action != Intent.ACTION_VIEW) return
         val validated = ExternalIntentValidator.validate(this, intent)
         if (validated != null) {
@@ -411,6 +487,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         isInPipMode = false
         if (latestPrefs.appLockEnabled && appLockManager.hasPinConfigured()) {
             externalViewUri = null
@@ -426,6 +503,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             vaultManager.clearFullPreviewsOnly()
         }
+    }
+
+    override fun onDestroy() {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onDestroy()
     }
 
     private fun evaluatePermissions() {
@@ -482,6 +564,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         permissionLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun requestPostNotificationsPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !AppUpdateNotifier.hasNotificationPermission(this)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     private fun requestAllFilesAccessSettings() {

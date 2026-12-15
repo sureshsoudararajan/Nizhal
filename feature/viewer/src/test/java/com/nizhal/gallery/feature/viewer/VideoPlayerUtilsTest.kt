@@ -2,15 +2,21 @@ package com.nizhal.gallery.feature.viewer
 
 import android.graphics.Color
 import android.net.Uri
+import android.view.WindowManager
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import com.nizhal.gallery.core.common.SubtitleBackground
+import com.nizhal.gallery.core.common.VideoAspectMode
+import com.nizhal.gallery.core.common.formatRemainingDuration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
@@ -137,5 +143,132 @@ class VideoPlayerUtilsTest {
         assertEquals(subUri, subs.first().uri)
         assertEquals(MimeTypes.APPLICATION_SUBRIP, subs.first().mimeType)
         assertEquals("subs.srt", subs.first().label)
+    }
+
+    @Test
+    fun `shouldKeepPlayerScreenOn is true only during active started video playback`() {
+        assertTrue(
+            shouldKeepPlayerScreenOn(
+                isActivePage = true,
+                isPlaying = true,
+                playbackState = Player.STATE_READY,
+                hasPlaybackError = false,
+                isLifecycleStarted = true,
+                hasVideoTrack = true
+            )
+        )
+        assertFalse(
+            shouldKeepPlayerScreenOn(
+                isActivePage = true,
+                isPlaying = false,
+                playbackState = Player.STATE_READY,
+                hasPlaybackError = false,
+                isLifecycleStarted = true,
+                hasVideoTrack = true
+            )
+        )
+        assertFalse(
+            shouldKeepPlayerScreenOn(
+                isActivePage = true,
+                isPlaying = true,
+                playbackState = Player.STATE_ENDED,
+                hasPlaybackError = false,
+                isLifecycleStarted = true,
+                hasVideoTrack = true
+            )
+        )
+        assertFalse(
+            shouldKeepPlayerScreenOn(
+                isActivePage = true,
+                isPlaying = true,
+                playbackState = Player.STATE_IDLE,
+                hasPlaybackError = false,
+                isLifecycleStarted = true,
+                hasVideoTrack = true
+            )
+        )
+        assertFalse(
+            shouldKeepPlayerScreenOn(
+                isActivePage = true,
+                isPlaying = true,
+                playbackState = Player.STATE_READY,
+                hasPlaybackError = false,
+                isLifecycleStarted = false,
+                hasVideoTrack = true
+            )
+        )
+        assertFalse(
+            shouldKeepPlayerScreenOn(
+                isActivePage = true,
+                isPlaying = true,
+                playbackState = Player.STATE_READY,
+                hasPlaybackError = false,
+                isLifecycleStarted = true,
+                hasVideoTrack = false
+            )
+        )
+        assertFalse(
+            shouldKeepPlayerScreenOn(
+                isActivePage = false,
+                isPlaying = true,
+                playbackState = Player.STATE_READY,
+                hasPlaybackError = false,
+                isLifecycleStarted = true,
+                hasVideoTrack = true
+            )
+        )
+    }
+
+    @Test
+    fun `syncKeepScreenOnWindowFlag sets and clears FLAG_KEEP_SCREEN_ON cleanly`() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).create().get()
+        val window = activity.window
+
+        syncKeepScreenOnWindowFlag(window, keepScreenOn = true)
+        assertTrue((window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0)
+
+        syncKeepScreenOnWindowFlag(window, keepScreenOn = false)
+        assertEquals(0, window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    @Test
+    fun `aspect modes cycle through all 7 modes and compute portrait and landscape boxes`() {
+        val cycled = generateSequence(VideoAspectMode.FIT) { it.next() }.take(8).toList()
+        assertEquals(
+            listOf(
+                VideoAspectMode.FIT,
+                VideoAspectMode.FILL,
+                VideoAspectMode.CROP,
+                VideoAspectMode.RATIO_16_9,
+                VideoAspectMode.RATIO_4_3,
+                VideoAspectMode.RATIO_1_1,
+                VideoAspectMode.ORIGINAL,
+                VideoAspectMode.FIT
+            ),
+            cycled
+        )
+
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, resolvePlayerResizeMode(VideoAspectMode.FIT))
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FILL, resolvePlayerResizeMode(VideoAspectMode.FILL))
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, resolvePlayerResizeMode(VideoAspectMode.CROP))
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FILL, resolvePlayerResizeMode(VideoAspectMode.RATIO_16_9))
+        assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT, resolvePlayerResizeMode(VideoAspectMode.ORIGINAL))
+
+        // Portrait 1080x2400 -> 16:9 fits width 1080, height 608
+        assertEquals(1080 to 608, computeAspectContainerSizePx(VideoAspectMode.RATIO_16_9, 1080, 2400, 1920, 1080))
+        // Landscape 2400x1080 -> 4:3 fits height 1080, width 1440
+        assertEquals(1440 to 1080, computeAspectContainerSizePx(VideoAspectMode.RATIO_4_3, 2400, 1080, 1920, 1080))
+        // Square 1:1
+        assertEquals(1080 to 1080, computeAspectContainerSizePx(VideoAspectMode.RATIO_1_1, 1080, 2400, 1920, 1080))
+        // Original keeps smaller video at native 640x480 and scales oversized 3840x2160 to 1080x608
+        assertEquals(640 to 480, computeAspectContainerSizePx(VideoAspectMode.ORIGINAL, 1080, 2400, 640, 480))
+        assertEquals(1080 to 608, computeAspectContainerSizePx(VideoAspectMode.ORIGINAL, 1080, 2400, 3840, 2160))
+    }
+
+    @Test
+    fun `formatRemainingDuration updates live across seconds and hours`() {
+        assertEquals("-0:00", formatRemainingDuration(0L, 0L))
+        assertEquals("-2:05", formatRemainingDuration(5_000L, 130_000L))
+        assertEquals("-1:00:05", formatRemainingDuration(60_000L, 3_665_000L))
     }
 }

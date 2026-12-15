@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.ThumbnailSize
+import com.nizhal.gallery.core.common.update.GitHubReleaseInfo
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -93,5 +94,47 @@ class UserPreferencesRepositoryTest {
             com.nizhal.gallery.core.common.SubtitleBackground.BLACK,
             repo.userPreferences.first().subtitleBackground
         )
+    }
+
+    @Test
+    fun `persists automatic update check choice and pending update release`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+
+        val initial = repo.userPreferences.first()
+        assertFalse(initial.autoUpdateCheckEnabled)
+        assertFalse(initial.hasPromptedAutoUpdateCheck)
+        assertEquals(null, initial.pendingUpdateRelease)
+
+        repo.updateAutoUpdateCheckEnabled(true)
+        repo.updateLastUpdateCheckTimestampMs(1_765_800_000_000L)
+        val release = GitHubReleaseInfo(
+            tagName = "v1.3.0",
+            releaseName = "Nizhal v1.3.0",
+            releaseNotes = "Update checker",
+            htmlUrl = "https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.3.0"
+        )
+        repo.updatePendingUpdateRelease(release)
+
+        val updated = repo.userPreferences.first()
+        assertTrue(updated.autoUpdateCheckEnabled)
+        assertTrue(updated.hasPromptedAutoUpdateCheck)
+        assertEquals(1_765_800_000_000L, updated.lastUpdateCheckTimestampMs)
+        assertEquals(release, updated.pendingUpdateRelease)
+
+        repo.updatePendingUpdateRelease(null)
+        assertEquals(null, repo.userPreferences.first().pendingUpdateRelease)
+    }
+
+    @Test
+    fun `showRemainingVideoTime defaults to false and persists toggle`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = UserPreferencesRepository(context)
+
+        assertFalse(repo.userPreferences.first().showRemainingVideoTime)
+        repo.updateShowRemainingVideoTime(true)
+        assertTrue(repo.userPreferences.first().showRemainingVideoTime)
+        repo.updateShowRemainingVideoTime(false)
+        assertFalse(repo.userPreferences.first().showRemainingVideoTime)
     }
 }

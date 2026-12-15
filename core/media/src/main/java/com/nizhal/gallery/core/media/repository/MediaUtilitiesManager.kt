@@ -19,6 +19,7 @@ import com.nizhal.gallery.core.common.IoDispatcher
 import com.nizhal.gallery.core.common.suspendRunCatching
 import com.nizhal.gallery.core.database.dao.FavoriteDao
 import com.nizhal.gallery.core.database.dao.HiddenMediaDao
+import com.nizhal.gallery.core.media.ml.MlTfliteInferenceEngine
 import com.nizhal.gallery.core.media.model.Album
 import com.nizhal.gallery.core.media.model.BlurryImageResult
 import com.nizhal.gallery.core.media.model.DuplicateGroup
@@ -457,26 +458,13 @@ class MediaUtilitiesManager @Inject constructor(
         digest.digest().joinToString("") { "%02x".format(it) }
     }.getOrNull()
 
-    private fun computeDHash(uri: Uri): Long? = runCatching {
+    internal fun computeDHash(uri: Uri): Long? = runCatching {
         val sampled = decodeSampledBitmap(uri, maxDim = 64) ?: return null
-        val tiny = Bitmap.createScaledBitmap(sampled, 9, 8, true)
-        if (tiny !== sampled) sampled.recycle()
-        var hash = 0L
-        var bit = 0
-        for (y in 0 until 8) {
-            for (x in 0 until 8) {
-                val p1 = tiny.getPixel(x, y)
-                val p2 = tiny.getPixel(x + 1, y)
-                val lum1 = (Color.red(p1) * 299 + Color.green(p1) * 587 + Color.blue(p1) * 114)
-                val lum2 = (Color.red(p2) * 299 + Color.green(p2) * 587 + Color.blue(p2) * 114)
-                if (lum1 > lum2) {
-                    hash = hash or (1L shl bit)
-                }
-                bit++
-            }
+        try {
+            MlTfliteInferenceEngine.computeDHash64(sampled)
+        } finally {
+            sampled.recycle()
         }
-        tiny.recycle()
-        hash
     }.getOrNull()
 
     private fun calculateDirSize(dir: File): Long {

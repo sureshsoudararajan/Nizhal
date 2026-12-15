@@ -26,6 +26,17 @@ class ExtensionsTest {
     }
 
     @Test
+    fun `formatRemainingDuration formats negative mm ss and h mm ss with clamping`() {
+        assertEquals("-0:00", formatRemainingDuration(positionMs = 0L, durationMs = 0L))
+        assertEquals("-1:30", formatRemainingDuration(positionMs = 0L, durationMs = 90_000L))
+        assertEquals("-0:45", formatRemainingDuration(positionMs = 45_000L, durationMs = 90_000L))
+        assertEquals("-0:00", formatRemainingDuration(positionMs = 90_000L, durationMs = 90_000L))
+        assertEquals("-0:00", formatRemainingDuration(positionMs = 120_000L, durationMs = 90_000L))
+        assertEquals("-1:30", formatRemainingDuration(positionMs = -500L, durationMs = 90_000L))
+        assertEquals("-1:01:05", formatRemainingDuration(positionMs = 10_000L, durationMs = 3_675_000L))
+    }
+
+    @Test
     fun `mime type and extension helpers identify image and video types`() {
         assertTrue("image/jpeg".isImageMimeType())
         assertFalse("image/jpeg".isVideoMimeType())

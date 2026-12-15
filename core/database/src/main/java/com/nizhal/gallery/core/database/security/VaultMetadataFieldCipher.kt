@@ -4,6 +4,8 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.annotation.VisibleForTesting
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
@@ -54,8 +56,10 @@ private object AndroidVaultFieldKeyProvider : VaultFieldKeyProvider {
 internal object VaultMetadataFieldCipher {
     const val AAD_ORIGINAL_PATH = "vault_media.originalPath"
     const val AAD_DISPLAY_NAME = "vault_media.displayName"
+    const val AAD_FACE_EMBEDDING = "ml_faces.embedding"
 
     private const val CIPHER_PREFIX = "NZLENC1:"
+    private val BYTE_CIPHER_MAGIC = "NZLB1".toByteArray(Charsets.US_ASCII)
     private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
     private const val GCM_IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
@@ -93,6 +97,61 @@ internal object VaultMetadataFieldCipher {
     fun isValidCiphertext(stored: String, columnAad: String): Boolean {
         if (!stored.startsWith(CIPHER_PREFIX)) return false
         return decryptOrNull(stored, columnAad) != null
+    }
+
+    fun encryptBytes(plainBytes: ByteArray, columnAad: String): ByteArray {
+        val key = keyProvider.getOrCreateKey()
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+            init(Cipher.ENCRYPT_MODE, key)
+            updateAAD(columnAad.toByteArray(Charsets.UTF_8))
+        }
+        val iv = cipher.iv
+        require(iv.size == GCM_IV_BYTES) { "Unexpected GCM IV length" }
+        val cipherText = cipher.doFinal(plainBytes)
+        val out = ByteArray(BYTE_CIPHER_MAGIC.size + iv.size + cipherText.size)
+        System.arraycopy(BYTE_CIPHER_MAGIC, 0, out, 0, BYTE_CIPHER_MAGIC.size)
+        System.arraycopy(iv, 0, out, BYTE_CIPHER_MAGIC.size, iv.size)
+        System.arraycopy(cipherText, 0, out, BYTE_CIPHER_MAGIC.size + iv.size, cipherText.size)
+        return out
+    }
+
+    fun decryptBytesOrNull(stored: ByteArray, columnAad: String): ByteArray? {
+        if (stored.size <= BYTE_CIPHER_MAGIC.size + GCM_IV_BYTES + 16) return null
+        for (i in BYTE_CIPHER_MAGIC.indices) {
+            if (stored[i] != BYTE_CIPHER_MAGIC[i]) return null
+        }
+        return try {
+            val ivStart = BYTE_CIPHER_MAGIC.size
+            val cipherStart = ivStart + GCM_IV_BYTES
+            val iv = stored.copyOfRange(ivStart, cipherStart)
+            val cipherText = stored.copyOfRange(cipherStart, stored.size)
+            val key = keyProvider.getOrCreateKey()
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                updateAAD(columnAad.toByteArray(Charsets.UTF_8))
+            }
+            cipher.doFinal(cipherText)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun isEncryptedBytePayload(stored: ByteArray): Boolean {
+        if (stored.size <= BYTE_CIPHER_MAGIC.size + GCM_IV_BYTES + 16) return false
+        return BYTE_CIPHER_MAGIC.indices.all { i -> stored[i] == BYTE_CIPHER_MAGIC[i] }
+    }
+
+    fun floatArrayToBytes(values: FloatArray): ByteArray {
+        val buffer = ByteBuffer.allocate(values.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        values.forEach { buffer.putFloat(it) }
+        return buffer.array()
+    }
+
+    fun bytesToFloatArray(bytes: ByteArray): FloatArray {
+        if (bytes.isEmpty() || bytes.size % Float.SIZE_BYTES != 0) return FloatArray(0)
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val count = bytes.size / Float.SIZE_BYTES
+        return FloatArray(count) { buffer.float }
     }
 
     private fun decryptOrNull(stored: String, columnAad: String): String? {

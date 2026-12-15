@@ -16,6 +16,9 @@ import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.media.ocr.OcrLanguageCatalog
+import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
+import com.nizhal.gallery.core.media.ocr.OcrLanguagePack
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.RenameOutcome
@@ -26,7 +29,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +60,10 @@ data class MediaViewerUiState(
     val isSlideshowPlaying: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val ocrLanguageMode: OcrLanguageMode = OcrLanguageMode.AUTO,
-    val ocrState: OcrDialogState = OcrDialogState.Hidden
+    val ocrState: OcrDialogState = OcrDialogState.Hidden,
+    val installedOcrLanguages: List<OcrLanguagePack> = emptyList(),
+    val activeOcrLanguageCode: String? = null,
+    val pendingTamilOcrDownload: Boolean = false
 )
 
 sealed interface ViewerEvent {
@@ -73,29 +81,48 @@ class MediaViewerViewModel @Inject constructor(
     private val mediaRepository: MediaRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val vaultManager: VaultManager,
-    private val ocrManager: OfflineOcrManager
+    private val ocrManager: OfflineOcrManager,
+    private val ocrLanguageManager: OcrLanguageManager
 ) : ViewModel() {
 
     private val targetMediaId = MutableStateFlow(-1L)
     private val currentRotation = MutableStateFlow(0)
     private val isSlideshowPlaying = MutableStateFlow(false)
     private val ocrLanguageMode = MutableStateFlow(OcrLanguageMode.AUTO)
+    private val activeOcrLanguageCode = MutableStateFlow<String?>(null)
     private val ocrState = MutableStateFlow<OcrDialogState>(OcrDialogState.Hidden)
     private var ocrJob: Job? = null
     private val playbackPositions = ConcurrentHashMap<Long, Long>()
+    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var slideshowJob: Job? = null
 
     private val _events = MutableSharedFlow<ViewerEvent>()
     val events = _events.asSharedFlow()
 
-    private val viewerControlsState = combine(
+    private val viewerPrimaryState = combine(
         targetMediaId,
         currentRotation,
         isSlideshowPlaying,
-        ocrLanguageMode,
-        ocrState
-    ) { initialId, rotation, slideshow, langMode, ocr ->
-        Pair(Triple(initialId, rotation, slideshow), langMode to ocr)
+        ocrLanguageMode
+    ) { initialId, rotation, slideshow, langMode ->
+        ViewerPrimaryTuple(initialId, rotation, slideshow, langMode)
+    }
+
+    private val viewerControlsState = combine(
+        viewerPrimaryState,
+        ocrState,
+        activeOcrLanguageCode,
+        ocrLanguageManager.observeLanguageItems()
+    ) { primary, ocr, activeOcrCode, langItems ->
+        ViewerControlsTuple(
+            initialId = primary.initialId,
+            rotation = primary.rotation,
+            slideshow = primary.slideshow,
+            langMode = primary.langMode,
+            ocr = ocr,
+            activeOcrCode = activeOcrCode,
+            installedPacks = langItems.filter { it.isInstalled }.map { it.pack }
+        )
     }
 
     val uiState: StateFlow<MediaViewerUiState> = combine(
@@ -103,24 +130,39 @@ class MediaViewerViewModel @Inject constructor(
         preferencesRepository.userPreferences,
         viewerControlsState
     ) { items, prefs, controls ->
-        val (triple, ocrPair) = controls
-        val (initialId, rotation, slideshow) = triple
-        val (langMode, ocr) = ocrPair
-        val idx = items.indexOfFirst { it.id == initialId }.coerceAtLeast(0)
+        val idx = items.indexOfFirst { it.id == controls.initialId }.coerceAtLeast(0)
+        val installedCodes = controls.installedPacks.map { it.code }.toSet()
+        val needsTamilDownload = OcrLanguageCatalog.TAMIL_LANGUAGE_CODE in prefs.selectedOcrLanguages &&
+            OcrLanguageCatalog.TAMIL_LANGUAGE_CODE !in installedCodes
         MediaViewerUiState(
             isLoading = false,
             items = items,
             initialIndex = idx,
-            currentRotationDegrees = rotation,
-            isSlideshowPlaying = slideshow,
+            currentRotationDegrees = controls.rotation,
+            isSlideshowPlaying = controls.slideshow,
             preferences = prefs,
-            ocrLanguageMode = langMode,
-            ocrState = ocr
+            ocrLanguageMode = controls.langMode,
+            ocrState = controls.ocr,
+            installedOcrLanguages = controls.installedPacks,
+            activeOcrLanguageCode = controls.activeOcrCode,
+            pendingTamilOcrDownload = needsTamilDownload
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MediaViewerUiState()
+    )
+
+    private data class ViewerPrimaryTuple(val initialId: Long, val rotation: Int, val slideshow: Boolean, val langMode: OcrLanguageMode)
+
+    private data class ViewerControlsTuple(
+        val initialId: Long,
+        val rotation: Int,
+        val slideshow: Boolean,
+        val langMode: OcrLanguageMode,
+        val ocr: OcrDialogState,
+        val activeOcrCode: String?,
+        val installedPacks: List<OcrLanguagePack>
     )
 
     fun setInitialMediaId(mediaId: Long) {
@@ -160,8 +202,18 @@ class MediaViewerViewModel @Inject constructor(
     }
 
     fun extractTextFromImage(item: MediaItem, languageMode: OcrLanguageMode = ocrLanguageMode.value) {
-        if (!item.isImage) return
         ocrLanguageMode.value = languageMode
+        val codeFilter = when (languageMode) {
+            OcrLanguageMode.AUTO -> null
+            OcrLanguageMode.ENGLISH -> OcrLanguageCatalog.BUNDLED_LANGUAGE_CODE
+            OcrLanguageMode.TAMIL -> OcrLanguageCatalog.TAMIL_LANGUAGE_CODE
+        }
+        extractTextWithLanguageCode(item, codeFilter)
+    }
+
+    fun extractTextWithLanguageCode(item: MediaItem, languageCodeFilter: String? = activeOcrLanguageCode.value) {
+        if (!item.isImage) return
+        activeOcrLanguageCode.value = languageCodeFilter
         ocrJob?.cancel()
         ocrState.value = OcrDialogState.Processing
         ocrJob = viewModelScope.launch {
@@ -170,7 +222,12 @@ class MediaViewerViewModel @Inject constructor(
                 decoded = withContext(ioDispatcher) {
                     decodeBitmapForOcr(item.uri, currentRotation.value)
                 } ?: error("Unable to decode image for OCR")
-                ocrManager.extractText(decoded, languageMode).getOrThrow()
+                val targetCodes = if (languageCodeFilter != null) {
+                    listOf(languageCodeFilter)
+                } else {
+                    uiState.value.preferences.selectedOcrLanguages
+                }
+                ocrManager.extractText(decoded, targetCodes).getOrThrow()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -381,12 +438,20 @@ class MediaViewerViewModel @Inject constructor(
     }
 
     fun savePlaybackPosition(mediaId: Long, positionMs: Long) {
-        if (positionMs > 0L) {
-            playbackPositions[mediaId] = positionMs
+        if (mediaId <= 0L) return
+        // Keep explicit 0L in memory until DataStore reflects the removal so a stale snapshot cannot resurrect it.
+        playbackPositions[mediaId] = positionMs.coerceAtLeast(0L)
+        persistScope.launch {
+            preferencesRepository.updateVideoPlaybackPosition(mediaId, positionMs)
         }
     }
 
-    fun getPlaybackPosition(mediaId: Long): Long = playbackPositions[mediaId] ?: 0L
+    fun getPlaybackPosition(mediaId: Long): Long {
+        if (mediaId <= 0L) return 0L
+        return playbackPositions[mediaId]
+            ?: uiState.value.preferences.videoPlaybackPositions[mediaId]
+            ?: 0L
+    }
 
     private fun decodeBitmapForOcr(uri: Uri, userRotationDegrees: Int): Bitmap? {
         val exifRotation = runCatching {

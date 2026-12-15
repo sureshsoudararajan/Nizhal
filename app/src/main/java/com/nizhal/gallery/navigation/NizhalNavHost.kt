@@ -21,12 +21,18 @@ import com.nizhal.gallery.MainScreen
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.feature.about.AboutScreen
 import com.nizhal.gallery.feature.albums.AlbumDetailScreen
+import com.nizhal.gallery.feature.albums.smart.DuplicatesScreen
+import com.nizhal.gallery.feature.albums.smart.PeopleScreen
+import com.nizhal.gallery.feature.albums.smart.SmartReviewScreen
 import com.nizhal.gallery.feature.deviceinfo.DeviceInfoScreen
 import com.nizhal.gallery.feature.editor.PhotoEditorScreen
 import com.nizhal.gallery.feature.metadata.MediaInfoScreen
 import com.nizhal.gallery.feature.privacy.AppLockScreen
 import com.nizhal.gallery.feature.privacy.VaultScreen
 import com.nizhal.gallery.feature.settings.AppearanceScreen
+import com.nizhal.gallery.feature.settings.MlModelsScreen
+import com.nizhal.gallery.feature.settings.OcrLanguagesScreen
+import com.nizhal.gallery.feature.settings.SmartFeaturesScreen
 import com.nizhal.gallery.feature.viewer.MediaViewerScreen
 
 @Composable
@@ -120,6 +126,24 @@ fun NizhalNavHost(
                 onNavigateToAppearance = {
                     navController.navigate(Screen.Appearance.route)
                 },
+                onNavigateToOcrLanguages = {
+                    navController.navigate(Screen.OcrLanguages.route)
+                },
+                onNavigateToSmartFeatures = {
+                    navController.navigate(Screen.SmartFeatures.route)
+                },
+                onNavigateToMlModels = {
+                    navController.navigate(Screen.MlModels.route)
+                },
+                onNavigateToPeople = {
+                    navController.navigate(Screen.People.route)
+                },
+                onNavigateToDuplicates = {
+                    navController.navigate(Screen.Duplicates.route)
+                },
+                onNavigateToSmartReview = {
+                    navController.navigate(Screen.SmartReview.route)
+                },
                 onNavigateToAbout = {
                     navController.navigate(Screen.About.route)
                 },
@@ -170,7 +194,8 @@ fun NizhalNavHost(
                 mediaId = mediaId,
                 onBack = { navController.popBackStack() },
                 onEdit = { uri -> navController.navigate(Screen.PhotoEditor.createRoute(uri)) },
-                onInfo = { id -> navController.navigate(Screen.MediaInfo.createRoute(id)) }
+                onInfo = { id -> navController.navigate(Screen.MediaInfo.createRoute(id)) },
+                onManageOcrLanguages = { navController.navigate(Screen.OcrLanguages.route) }
             )
         }
 
@@ -225,6 +250,54 @@ fun NizhalNavHost(
 
         composable(route = Screen.Appearance.route) {
             AppearanceScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable(route = Screen.OcrLanguages.route) {
+            OcrLanguagesScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable(route = Screen.SmartFeatures.route) {
+            SmartFeaturesScreen(
+                onBack = { navController.popBackStack() },
+                onNavigateToMlModels = { navController.navigate(Screen.MlModels.route) },
+                onNavigateToPeople = { navController.navigate(Screen.People.route) },
+                onNavigateToDuplicates = { navController.navigate(Screen.Duplicates.route) },
+                onNavigateToSmartReview = { navController.navigate(Screen.SmartReview.route) }
+            )
+        }
+
+        composable(route = Screen.MlModels.route) {
+            MlModelsScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable(route = Screen.People.route) {
+            PeopleScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMedia = { mediaId ->
+                    navController.navigate(Screen.MediaViewer.createRoute(mediaId))
+                },
+                onManageModels = { navController.navigate(Screen.MlModels.route) }
+            )
+        }
+
+        composable(route = Screen.Duplicates.route) {
+            DuplicatesScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMedia = { mediaId ->
+                    navController.navigate(Screen.MediaViewer.createRoute(mediaId))
+                },
+                onManageModels = { navController.navigate(Screen.MlModels.route) }
+            )
+        }
+
+        composable(route = Screen.SmartReview.route) {
+            SmartReviewScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMedia = { mediaId ->
+                    navController.navigate(Screen.MediaViewer.createRoute(mediaId))
+                },
+                onManageModels = { navController.navigate(Screen.MlModels.route) }
+            )
         }
 
         composable(route = Screen.About.route) {

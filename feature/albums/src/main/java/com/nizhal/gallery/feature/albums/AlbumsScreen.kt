@@ -2,6 +2,7 @@ package com.nizhal.gallery.feature.albums
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,10 +20,15 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -74,7 +81,14 @@ import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
-fun AlbumsScreen(onOpenAlbum: (String, String) -> Unit, viewModel: AlbumsViewModel = hiltViewModel()) {
+fun AlbumsScreen(
+    onOpenAlbum: (String, String) -> Unit,
+    onNavigateToPeople: () -> Unit = {},
+    onNavigateToDuplicates: () -> Unit = {},
+    onNavigateToSmartReview: () -> Unit = {},
+    onNavigateToSmartFeatures: () -> Unit = {},
+    viewModel: AlbumsViewModel = hiltViewModel()
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
@@ -332,6 +346,35 @@ fun AlbumsScreen(onOpenAlbum: (String, String) -> Unit, viewModel: AlbumsViewMod
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                AssistChip(
+                    onClick = onNavigateToPeople,
+                    leadingIcon = { Icon(Icons.Filled.Face, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(stringResource(R.string.smart_people_title)) }
+                )
+                AssistChip(
+                    onClick = onNavigateToDuplicates,
+                    leadingIcon = { Icon(Icons.Filled.AutoAwesomeMotion, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(stringResource(R.string.smart_duplicates_title)) }
+                )
+                AssistChip(
+                    onClick = onNavigateToSmartReview,
+                    leadingIcon = { Icon(Icons.Filled.Description, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(stringResource(R.string.smart_docs_short)) }
+                )
+                AssistChip(
+                    onClick = onNavigateToSmartFeatures,
+                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(stringResource(R.string.smart_features_title)) }
                 )
             }
 

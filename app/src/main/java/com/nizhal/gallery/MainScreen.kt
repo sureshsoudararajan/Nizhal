@@ -55,6 +55,12 @@ fun MainScreen(
     onNavigateToMediaViewer: (Long) -> Unit,
     onNavigateToAlbumDetail: (String, String) -> Unit,
     onNavigateToAppearance: () -> Unit,
+    onNavigateToOcrLanguages: () -> Unit,
+    onNavigateToSmartFeatures: () -> Unit,
+    onNavigateToMlModels: () -> Unit,
+    onNavigateToPeople: () -> Unit,
+    onNavigateToDuplicates: () -> Unit,
+    onNavigateToSmartReview: () -> Unit,
     onNavigateToAbout: () -> Unit,
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToVault: () -> Unit,
@@ -124,11 +130,16 @@ fun MainScreen(
                             hasStoragePermission = hasStoragePermission,
                             isLimitedMediaAccess = isLimitedMediaAccess,
                             onRequestPermission = onRequestPermission,
-                            onOpenMedia = onNavigateToMediaViewer
+                            onOpenMedia = onNavigateToMediaViewer,
+                            onNavigateToMlModels = onNavigateToMlModels
                         )
 
                         Screen.Albums.route -> AlbumsScreen(
-                            onOpenAlbum = onNavigateToAlbumDetail
+                            onOpenAlbum = onNavigateToAlbumDetail,
+                            onNavigateToPeople = onNavigateToPeople,
+                            onNavigateToDuplicates = onNavigateToDuplicates,
+                            onNavigateToSmartReview = onNavigateToSmartReview,
+                            onNavigateToSmartFeatures = onNavigateToSmartFeatures
                         )
 
                         Screen.VaultTab.route -> VaultScreen(
@@ -144,7 +155,10 @@ fun MainScreen(
                             onNavigateToAppearance = onNavigateToAppearance,
                             onNavigateToVault = onNavigateToVault,
                             onNavigateToAbout = onNavigateToAbout,
-                            onNavigateToDeviceInfo = onNavigateToDeviceInfo
+                            onNavigateToDeviceInfo = onNavigateToDeviceInfo,
+                            onNavigateToOcrLanguages = onNavigateToOcrLanguages,
+                            onNavigateToSmartFeatures = onNavigateToSmartFeatures,
+                            onNavigateToMlModels = onNavigateToMlModels
                         )
                     }
                 }

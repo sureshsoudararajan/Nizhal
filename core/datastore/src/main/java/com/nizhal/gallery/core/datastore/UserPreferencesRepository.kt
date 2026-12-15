@@ -18,6 +18,7 @@ import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.TimelineGrouping
+import com.nizhal.gallery.core.common.update.GitHubReleaseInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -114,8 +115,10 @@ data class UserPreferences(
     val slideshowLoop: Boolean = true,
     val startVideoMuted: Boolean = false,
     val resumeVideoPosition: Boolean = true,
+    val videoPlaybackPositions: Map<Long, Long> = emptyMap(),
     val immersiveViewerOnTap: Boolean = true,
     val subtitleBackground: SubtitleBackground = SubtitleBackground.TRANSPARENT,
+    val showRemainingVideoTime: Boolean = false,
     val appLockEnabled: Boolean = false,
     val biometricEnabled: Boolean = false,
     val vaultAutoLockSeconds: Int = 60,
@@ -130,7 +133,21 @@ data class UserPreferences(
     val widgetRefreshHours: Int = 6,
     val widgetShowCaption: Boolean = true,
     val widgetRespectAppLock: Boolean = true,
-    val expandedSettingsSections: Set<String> = DEFAULT_EXPANDED_SETTINGS_SECTIONS
+    val expandedSettingsSections: Set<String> = DEFAULT_EXPANDED_SETTINGS_SECTIONS,
+    val autoUpdateCheckEnabled: Boolean = false,
+    val hasPromptedAutoUpdateCheck: Boolean = false,
+    val lastUpdateCheckTimestampMs: Long = 0L,
+    val pendingUpdateRelease: GitHubReleaseInfo? = null,
+    val selectedOcrLanguages: Set<String> = setOf("eng"),
+    val ocrWifiOnlyDownload: Boolean = false,
+    val hasMigratedOcrLanguages: Boolean = false,
+    val mlPeopleEnabled: Boolean = false,
+    val mlDuplicatesEnabled: Boolean = false,
+    val mlLabelsEnabled: Boolean = false,
+    val mlQualityAndDocumentsEnabled: Boolean = false,
+    val mlIncludeVaultMedia: Boolean = false,
+    val mlWifiOnlyDownload: Boolean = false,
+    val mlIndexingPaused: Boolean = false
 )
 
 object SettingsSectionKey {
@@ -139,6 +156,7 @@ object SettingsSectionKey {
     const val PRIVACY = "privacy"
     const val LANGUAGE_CACHE = "language_cache"
     const val WIDGET = "widget"
+    const val UPDATES = "updates"
 }
 
 val DEFAULT_EXPANDED_SETTINGS_SECTIONS: Set<String> = emptySet()
@@ -172,8 +190,10 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val SLIDESHOW_LOOP = booleanPreferencesKey("slideshow_loop")
         val START_VIDEO_MUTED = booleanPreferencesKey("start_video_muted")
         val RESUME_VIDEO_POS = booleanPreferencesKey("resume_video_pos")
+        val VIDEO_PLAYBACK_POSITIONS = stringPreferencesKey("video_playback_positions")
         val IMMERSIVE_TAP = booleanPreferencesKey("immersive_tap")
         val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
+        val SHOW_REMAINING_VIDEO_TIME = booleanPreferencesKey("show_remaining_video_time")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val VAULT_AUTO_LOCK_SEC = intPreferencesKey("vault_auto_lock_sec")
@@ -189,9 +209,38 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val WIDGET_SHOW_CAPTION = booleanPreferencesKey("widget_show_caption")
         val WIDGET_RESPECT_APP_LOCK = booleanPreferencesKey("widget_respect_app_lock")
         val EXPANDED_SETTINGS_SECTIONS = stringSetPreferencesKey("expanded_settings_sections")
+        val AUTO_UPDATE_CHECK_ENABLED = booleanPreferencesKey("auto_update_check_enabled")
+        val HAS_PROMPTED_AUTO_UPDATE_CHECK = booleanPreferencesKey("has_prompted_auto_update_check")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val PENDING_UPDATE_TAG = stringPreferencesKey("pending_update_tag")
+        val PENDING_UPDATE_NAME = stringPreferencesKey("pending_update_name")
+        val PENDING_UPDATE_NOTES = stringPreferencesKey("pending_update_notes")
+        val PENDING_UPDATE_URL = stringPreferencesKey("pending_update_url")
+        val SELECTED_OCR_LANGUAGES = stringSetPreferencesKey("selected_ocr_languages")
+        val OCR_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("ocr_wifi_only_download")
+        val HAS_MIGRATED_OCR_LANGUAGES = booleanPreferencesKey("has_migrated_ocr_languages")
+        val ML_PEOPLE_ENABLED = booleanPreferencesKey("ml_people_enabled")
+        val ML_DUPLICATES_ENABLED = booleanPreferencesKey("ml_duplicates_enabled")
+        val ML_LABELS_ENABLED = booleanPreferencesKey("ml_labels_enabled")
+        val ML_QUALITY_DOCUMENTS_ENABLED = booleanPreferencesKey("ml_quality_documents_enabled")
+        val ML_INCLUDE_VAULT_MEDIA = booleanPreferencesKey("ml_include_vault_media")
+        val ML_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("ml_wifi_only_download")
+        val ML_INDEXING_PAUSED = booleanPreferencesKey("ml_indexing_paused")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { prefs ->
+        val pendingTag = prefs[Keys.PENDING_UPDATE_TAG]
+        val pendingUrl = prefs[Keys.PENDING_UPDATE_URL]
+        val pendingRelease = if (!pendingTag.isNullOrBlank() && !pendingUrl.isNullOrBlank()) {
+            GitHubReleaseInfo(
+                tagName = pendingTag,
+                releaseName = prefs[Keys.PENDING_UPDATE_NAME].orEmpty().ifBlank { pendingTag },
+                releaseNotes = prefs[Keys.PENDING_UPDATE_NOTES].orEmpty(),
+                htmlUrl = pendingUrl
+            )
+        } else {
+            null
+        }
         UserPreferences(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
@@ -224,10 +273,12 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             slideshowLoop = prefs[Keys.SLIDESHOW_LOOP] ?: true,
             startVideoMuted = prefs[Keys.START_VIDEO_MUTED] ?: false,
             resumeVideoPosition = prefs[Keys.RESUME_VIDEO_POS] ?: true,
+            videoPlaybackPositions = parseVideoPlaybackPositions(prefs[Keys.VIDEO_PLAYBACK_POSITIONS]),
             immersiveViewerOnTap = prefs[Keys.IMMERSIVE_TAP] ?: true,
             subtitleBackground = prefs[Keys.SUBTITLE_BACKGROUND]
                 ?.let { runCatching { SubtitleBackground.valueOf(it) }.getOrNull() }
                 ?: SubtitleBackground.TRANSPARENT,
+            showRemainingVideoTime = prefs[Keys.SHOW_REMAINING_VIDEO_TIME] ?: false,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             vaultAutoLockSeconds = prefs[Keys.VAULT_AUTO_LOCK_SEC] ?: 60,
@@ -245,7 +296,21 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             widgetShowCaption = prefs[Keys.WIDGET_SHOW_CAPTION] ?: true,
             widgetRespectAppLock = prefs[Keys.WIDGET_RESPECT_APP_LOCK] ?: true,
             expandedSettingsSections = prefs[Keys.EXPANDED_SETTINGS_SECTIONS]
-                ?: DEFAULT_EXPANDED_SETTINGS_SECTIONS
+                ?: DEFAULT_EXPANDED_SETTINGS_SECTIONS,
+            autoUpdateCheckEnabled = prefs[Keys.AUTO_UPDATE_CHECK_ENABLED] ?: false,
+            hasPromptedAutoUpdateCheck = prefs[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] ?: false,
+            lastUpdateCheckTimestampMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            pendingUpdateRelease = pendingRelease,
+            selectedOcrLanguages = prefs[Keys.SELECTED_OCR_LANGUAGES]?.takeIf { it.isNotEmpty() } ?: setOf("eng"),
+            ocrWifiOnlyDownload = prefs[Keys.OCR_WIFI_ONLY_DOWNLOAD] ?: false,
+            hasMigratedOcrLanguages = prefs[Keys.HAS_MIGRATED_OCR_LANGUAGES] ?: false,
+            mlPeopleEnabled = prefs[Keys.ML_PEOPLE_ENABLED] ?: false,
+            mlDuplicatesEnabled = prefs[Keys.ML_DUPLICATES_ENABLED] ?: false,
+            mlLabelsEnabled = prefs[Keys.ML_LABELS_ENABLED] ?: false,
+            mlQualityAndDocumentsEnabled = prefs[Keys.ML_QUALITY_DOCUMENTS_ENABLED] ?: false,
+            mlIncludeVaultMedia = prefs[Keys.ML_INCLUDE_VAULT_MEDIA] ?: false,
+            mlWifiOnlyDownload = prefs[Keys.ML_WIFI_ONLY_DOWNLOAD] ?: false,
+            mlIndexingPaused = prefs[Keys.ML_INDEXING_PAUSED] ?: false
         )
     }
 
@@ -354,6 +419,9 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
     suspend fun updateSubtitleBackground(style: SubtitleBackground) {
         dataStore.edit { it[Keys.SUBTITLE_BACKGROUND] = style.name }
     }
+    suspend fun updateShowRemainingVideoTime(showRemaining: Boolean) {
+        dataStore.edit { it[Keys.SHOW_REMAINING_VIDEO_TIME] = showRemaining }
+    }
     suspend fun updateAppLockEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
     }
@@ -409,6 +477,124 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             } else {
                 current + sectionKey
             }
+        }
+    }
+
+    suspend fun updateAutoUpdateCheckEnabled(enabled: Boolean) {
+        dataStore.edit {
+            it[Keys.AUTO_UPDATE_CHECK_ENABLED] = enabled
+            it[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] = true
+        }
+    }
+
+    suspend fun updateHasPromptedAutoUpdateCheck(prompted: Boolean) {
+        dataStore.edit { it[Keys.HAS_PROMPTED_AUTO_UPDATE_CHECK] = prompted }
+    }
+
+    suspend fun updateLastUpdateCheckTimestampMs(timestampMs: Long) {
+        dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+
+    suspend fun updatePendingUpdateRelease(release: GitHubReleaseInfo?) {
+        dataStore.edit {
+            if (release == null) {
+                it.remove(Keys.PENDING_UPDATE_TAG)
+                it.remove(Keys.PENDING_UPDATE_NAME)
+                it.remove(Keys.PENDING_UPDATE_NOTES)
+                it.remove(Keys.PENDING_UPDATE_URL)
+            } else {
+                it[Keys.PENDING_UPDATE_TAG] = release.tagName
+                it[Keys.PENDING_UPDATE_NAME] = release.releaseName
+                it[Keys.PENDING_UPDATE_NOTES] = release.releaseNotes
+                it[Keys.PENDING_UPDATE_URL] = release.htmlUrl
+            }
+        }
+    }
+
+    suspend fun updateSelectedOcrLanguages(languages: Set<String>) {
+        val sanitized = languages.filter { it.isNotBlank() }.toSet().ifEmpty { setOf("eng") }
+        dataStore.edit { it[Keys.SELECTED_OCR_LANGUAGES] = sanitized }
+    }
+
+    suspend fun updateOcrWifiOnlyDownload(wifiOnly: Boolean) {
+        dataStore.edit { it[Keys.OCR_WIFI_ONLY_DOWNLOAD] = wifiOnly }
+    }
+
+    suspend fun updateHasMigratedOcrLanguages(migrated: Boolean) {
+        dataStore.edit { it[Keys.HAS_MIGRATED_OCR_LANGUAGES] = migrated }
+    }
+
+    suspend fun updateMlPeopleEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_PEOPLE_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlDuplicatesEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_DUPLICATES_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlLabelsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_LABELS_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlQualityAndDocumentsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_QUALITY_DOCUMENTS_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlIncludeVaultMedia(includeVault: Boolean) {
+        dataStore.edit { it[Keys.ML_INCLUDE_VAULT_MEDIA] = includeVault }
+    }
+
+    suspend fun updateMlWifiOnlyDownload(wifiOnly: Boolean) {
+        dataStore.edit { it[Keys.ML_WIFI_ONLY_DOWNLOAD] = wifiOnly }
+    }
+
+    suspend fun updateMlIndexingPaused(paused: Boolean) {
+        dataStore.edit { it[Keys.ML_INDEXING_PAUSED] = paused }
+    }
+
+    suspend fun updateVideoPlaybackPosition(mediaId: Long, positionMs: Long) {
+        if (mediaId <= 0L) return
+        dataStore.edit { prefs ->
+            val map = LinkedHashMap<Long, Long>()
+            map.putAll(parseVideoPlaybackPositions(prefs[Keys.VIDEO_PLAYBACK_POSITIONS]))
+            map.remove(mediaId)
+            if (positionMs > 0L) {
+                map[mediaId] = positionMs
+            }
+            while (map.size > MAX_VIDEO_PLAYBACK_POSITIONS) {
+                val eldestKey = map.keys.firstOrNull() ?: break
+                map.remove(eldestKey)
+            }
+            if (map.isEmpty()) {
+                prefs.remove(Keys.VIDEO_PLAYBACK_POSITIONS)
+            } else {
+                prefs[Keys.VIDEO_PLAYBACK_POSITIONS] = encodeVideoPlaybackPositions(map)
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_VIDEO_PLAYBACK_POSITIONS = 200
+
+        fun parseVideoPlaybackPositions(raw: String?): Map<Long, Long> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            val result = LinkedHashMap<Long, Long>()
+            for (token in raw.split(',')) {
+                val sep = token.indexOf(':')
+                if (sep <= 0) continue
+                val id = token.substring(0, sep).trim().toLongOrNull() ?: continue
+                val pos = token.substring(sep + 1).trim().toLongOrNull() ?: continue
+                if (id > 0L && pos > 0L) {
+                    result[id] = pos
+                }
+            }
+            return result
+        }
+
+        fun encodeVideoPlaybackPositions(positions: Map<Long, Long>): String {
+            return positions.entries
+                .filter { (id, pos) -> id > 0L && pos > 0L }
+                .joinToString(",") { (id, pos) -> "$id:$pos" }
         }
     }
 }

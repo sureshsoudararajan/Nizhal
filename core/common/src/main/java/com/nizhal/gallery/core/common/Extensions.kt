@@ -67,6 +67,16 @@ fun Long.formatDuration(): String {
 }
 
 /**
+ * Formats remaining playback duration as "-mm:ss" or "-h:mm:ss".
+ */
+fun formatRemainingDuration(positionMs: Long, durationMs: Long): String {
+    if (durationMs <= 0L) return "-0:00"
+    val clampedPosition = positionMs.coerceIn(0L, durationMs)
+    val remainingMs = (durationMs - clampedPosition).coerceAtLeast(0L)
+    return "-${remainingMs.formatDuration()}"
+}
+
+/**
  * Returns a relative time string like "Just now", "5 min ago", "2 hours ago", "Yesterday".
  */
 fun Long.toRelativeTimeString(): String {

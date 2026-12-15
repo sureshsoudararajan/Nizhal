@@ -1,16 +1,16 @@
 # Security Policy
 
-Nizhal is designed as a strictly offline local media gallery and encrypted vault. Because user photos and videos never leave the device, privacy and cryptographic hygiene are core engineering priorities.
+Nizhal is designed as a privacy-first local media gallery and encrypted vault. Starting in `v1.3.0`, optional HTTPS-only networking is permitted strictly for three user-controlled endpoints (GitHub release checks, SHA-256-verified OCR language packs, and SHA-256-verified unbundled ML models). User photos, videos, Vault contents, OCR text, and face embeddings never leave the device.
 
 ---
 
 ## Cryptographic Design Overview
 
-1. **Network Isolation:**
-   - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) does **not** declare or request `android.permission.INTERNET`, so the app process cannot open network sockets, upload media, or send analytics/telemetry.
-   - `android.permission.ACCESS_NETWORK_STATE` is declared solely so the offline Device Inspector (`DeviceInfoViewModel`) can display current local transport status via `ConnectivityManager`.
-   - External actions intentionally initiated by the user (such as tapping **Sponsor** in Settings/About) hand off an `Intent.ACTION_VIEW` URL to the device's default browser without performing in-app networking.
-   - `android:allowBackup="false"` is enforced on `<application>` (with explicit backup/data-extraction exclusions) to prevent OS/cloud backups of Room databases, preferences, or encrypted files.
+1. **Strict Network Boundary (`INTERNET` Scoped to Three Optional HTTPS Uses):**
+   - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) declares `INTERNET`, `ACCESS_NETWORK_STATE`, and `POST_NOTIFICATIONS` strictly for: (a) GitHub Release update checks (`Settings > App updates`, WorkManager 24h optional toggle, browser handoff only), (b) SHA-256-verified OCR language pack downloads (`Settings > OCR languages`), and (c) SHA-256-verified unbundled LiteRT ML model downloads (`Settings > ML models`).
+   - Cleartext HTTP is disabled app-wide (`android:usesCleartextTraffic="false"` and `network_security_config.xml`), cleartext redirects are rejected in code, and no analytics, tracking SDKs, personal identifiers, or user media ever leave the device. Full endpoint table: [docs/PRIVACY_AND_NETWORK.md](docs/PRIVACY_AND_NETWORK.md).
+   - Face embeddings stored in Room (`ml_faces.encryptedEmbedding`) are encrypted with `AndroidKeyStore` **AES-256-GCM** (`VaultMetadataFieldCipher` with column AAD `"ml_faces.embedding"`), and Private Vault items stay excluded from ML indexing unless explicitly opted in while unlocked in `VaultSessionMode.REAL`.
+   - `android:allowBackup="false"` is enforced on `<application>` (with explicit backup/data-extraction exclusions) to prevent OS/cloud backups of Room databases, preferences, encrypted ML face tables, or vault archives.
 
 2. **Private Vault Storage (`NZL2`, `NZL3` & `NZL4`):**
    - **Master Key:** Hardware-backed AES-256-GCM key stored inside `AndroidKeyStore` under versioned alias `nizhal_vault_aes256_gcm_key_v2` (preserving pre-existing legacy keys under `nizhal_vault_aes256_gcm_key` so older `v1`/`NZL2`/`NZL3` vaults remain decryptable without regeneration).
@@ -60,10 +60,11 @@ Nizhal is designed as a strictly offline local media gallery and encrypted vault
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.2.x` | Yes | Current release (`v1.2.0`) with `VMK` binding, `NZLB` backup, Passphrase & Decoy PIN |
-| `1.1.x` | Security fixes | Upgrade to `v1.2.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
-| `1.0.x` | No | Upgrade to `v1.2.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
-| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.2.0` or newer |
+| `1.3.x` | Yes | Current release (`v1.3.0`) adding optional HTTPS update checks, downloadable OCR packs, encrypted ML People embeddings & Smart features |
+| `1.2.x` | Security fixes | Upgrade to `v1.3.0` for video player screen-on fix, unbundled OCR & on-device ML |
+| `1.1.x` | No | Upgrade to `v1.3.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
+| `1.0.x` | No | Upgrade to `v1.3.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.3.0` or newer |
 
 ---
 

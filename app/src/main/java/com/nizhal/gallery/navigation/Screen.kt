@@ -40,6 +40,12 @@ sealed class Screen(val route: String) {
     }
 
     data object Appearance : Screen("appearance")
+    data object OcrLanguages : Screen("ocr_languages")
+    data object SmartFeatures : Screen("smart_features")
+    data object MlModels : Screen("ml_models")
+    data object People : Screen("smart_people")
+    data object Duplicates : Screen("smart_duplicates")
+    data object SmartReview : Screen("smart_review")
     data object About : Screen("about")
     data object DeviceInfo : Screen("device_info")
     data object AppLock : Screen("app_lock")
