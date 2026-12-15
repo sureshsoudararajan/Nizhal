@@ -3,7 +3,7 @@ agp = "9.5.3"
 # Keep Kotlin at 2.4.21 (Dependabot PR #8 -> 2.5.0 blocked):
 # 1) Hilt 2.60.1/2.61 uses kotlin-metadata-jvm 2.3.21 (max supported metadata 2.4.0).
 # 2) CodeQL CLI 2.27.6/2.27.7 Kotlin extractor only supports Kotlin < 2.4.30 (up to 2.4.20).
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 ksp = "2.3.14"
 compose-bom = "2026.12.00"
 core-ktx = "1.19.1"
