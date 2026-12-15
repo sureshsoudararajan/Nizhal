@@ -20,8 +20,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,6 +62,8 @@ import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Forward10
@@ -91,12 +97,15 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -131,6 +140,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -149,6 +159,7 @@ import com.nizhal.gallery.core.ui.LocalSubtitleBackgroundSetter
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.components.SecureScreenEffect
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -184,7 +195,8 @@ fun VideoPlayerView(
     vaultReaderProvider: (() -> VaultRandomAccessReader?)? = null,
     enableAutoPip: Boolean = false,
     bottomOverlayPadding: Dp = 72.dp,
-    onAutoHideControls: (() -> Unit)? = null
+    onAutoHideControls: (() -> Unit)? = null,
+    reduceAnimations: Boolean = false
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -296,6 +308,7 @@ fun VideoPlayerView(
     var seekFeedbackDeltaMs by remember { mutableLongStateOf(0L) }
     var seekFeedbackVisible by remember { mutableStateOf(false) }
     var seekFeedbackToken by remember { mutableIntStateOf(0) }
+    val latestOnSavePosition by rememberUpdatedState(onSavePosition)
 
     val initialWindowBrightness = remember(targetWindow) {
         targetWindow?.attributes?.screenBrightness
@@ -306,6 +319,7 @@ fun VideoPlayerView(
     }
 
     val exoPlayer = remember(uri, vaultReaderProvider) {
+        val initialStartMs = resumePositionMs.coerceAtLeast(0L)
         val builder = ExoPlayer.Builder(context)
         if (vaultReaderProvider != null) {
             val localFactory = DefaultDataSource.Factory(context)
@@ -322,11 +336,41 @@ fun VideoPlayerView(
             )
         }
         builder.build().apply {
-            setMediaItem(buildPlayerMediaItem(uri))
+            setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            setMediaItem(buildPlayerMediaItem(uri), initialStartMs)
             prepare()
-            if (resumePositionMs > 0L) seekTo(resumePositionMs)
             volume = if (startMuted) 0f else 1f
             playWhenReady = isActivePage
+        }
+    }
+
+    var lastSavedPositionMs by remember(exoPlayer, uri) { mutableLongStateOf(-1L) }
+    var appliedInitialResume by remember(exoPlayer, uri) { mutableStateOf(resumePositionMs > 0L) }
+    var hasUserInteractedWithSeek by remember(exoPlayer, uri) { mutableStateOf(false) }
+
+    fun persistCurrentPlaybackPosition(force: Boolean = false, markEnded: Boolean = false) {
+        val rawDur = exoPlayer.duration
+        val effectiveDur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else durationMs
+        val rawPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val saveValue = computeSaveablePlaybackPosition(
+            positionMs = rawPos,
+            durationMs = effectiveDur,
+            isEnded = markEnded || exoPlayer.playbackState == Player.STATE_ENDED
+        )
+        val shouldPersistClearedEnd = saveValue == 0L && lastSavedPositionMs > 0L
+        val shouldPersistActive = saveValue > 0L && abs(saveValue - lastSavedPositionMs) >= 2_000L
+        if (force || shouldPersistClearedEnd || shouldPersistActive) {
+            lastSavedPositionMs = saveValue
+            latestOnSavePosition(saveValue)
+        }
+    }
+
+    LaunchedEffect(exoPlayer, resumePositionMs) {
+        val canApplyResume = !appliedInitialResume && !hasUserInteractedWithSeek
+        if (canApplyResume && resumePositionMs > 0L && exoPlayer.currentPosition < 1_500L) {
+            exoPlayer.seekTo(resumePositionMs)
+            currentPosMs = resumePositionMs
+            appliedInitialResume = true
         }
     }
 
@@ -349,16 +393,31 @@ fun VideoPlayerView(
     }
 
     fun seekBy(deltaMs: Long) {
+        hasUserInteractedWithSeek = true
         val rawDur = exoPlayer.duration
         val effectiveDur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else durationMs
+        val basePos = if (isSeekBurstActive(seekFeedbackVisible, seekFeedbackDeltaMs, deltaMs)) {
+            currentPosMs
+        } else {
+            exoPlayer.currentPosition.coerceAtLeast(0L)
+        }
         val target = computeSeekTargetMs(
-            currentPosMs = exoPlayer.currentPosition,
+            currentPosMs = basePos,
             deltaMs = deltaMs,
             durationMs = effectiveDur
         )
+        exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         exoPlayer.seekTo(target)
+        if (exoPlayer.playbackState == Player.STATE_ENDED && exoPlayer.playWhenReady) {
+            exoPlayer.prepare()
+        }
         currentPosMs = target
-        seekFeedbackDeltaMs = deltaMs
+        persistCurrentPlaybackPosition(force = true)
+        seekFeedbackDeltaMs = computeNextSeekFeedbackDelta(
+            isFeedbackVisible = seekFeedbackVisible,
+            currentDeltaMs = seekFeedbackDeltaMs,
+            stepDeltaMs = deltaMs
+        )
         seekFeedbackVisible = true
         seekFeedbackToken += 1
         controlsInteractionVersion += 1
@@ -394,8 +453,9 @@ fun VideoPlayerView(
 
     LaunchedEffect(seekFeedbackToken) {
         if (seekFeedbackToken > 0) {
-            delay(750L)
+            delay(900L)
             seekFeedbackVisible = false
+            seekFeedbackDeltaMs = 0L
         }
     }
 
@@ -426,9 +486,11 @@ fun VideoPlayerView(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> isLifecycleStarted = true
+                Lifecycle.Event.ON_PAUSE -> persistCurrentPlaybackPosition(force = true)
                 Lifecycle.Event.ON_STOP,
                 Lifecycle.Event.ON_DESTROY -> {
                     isLifecycleStarted = false
+                    persistCurrentPlaybackPosition(force = true)
                     syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
                     playerViewRef?.keepScreenOn = false
                 }
@@ -479,10 +541,16 @@ fun VideoPlayerView(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (!playing) {
+                    persistCurrentPlaybackPosition(force = true)
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
                 playbackState = state
+                if (state == Player.STATE_ENDED) {
+                    persistCurrentPlaybackPosition(force = true, markEnded = true)
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -513,19 +581,22 @@ fun VideoPlayerView(
         onDispose {
             syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
             playerViewRef?.keepScreenOn = false
-            onSavePosition(exoPlayer.currentPosition)
+            persistCurrentPlaybackPosition(force = true)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
     }
 
-    LaunchedEffect(exoPlayer, isPlaying) {
+    LaunchedEffect(exoPlayer) {
         while (true) {
             if (!isScrubbing) {
                 currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
             val dur = exoPlayer.duration
             durationMs = if (dur != C.TIME_UNSET && dur > 0L) dur else 0L
+            if (exoPlayer.isPlaying) {
+                persistCurrentPlaybackPosition(force = false)
+            }
             delay(250L)
         }
     }
@@ -596,6 +667,10 @@ fun VideoPlayerView(
                 Modifier.fillMaxSize()
             }
 
+            LaunchedEffect(playerViewRef, activeSubtitleBackground) {
+                playerViewRef?.let { applySubtitleStyle(it, activeSubtitleBackground) }
+            }
+
             AndroidView(
                 factory = { ctx ->
                     (
@@ -608,6 +683,8 @@ fun VideoPlayerView(
                         useController = false
                         isClickable = false
                         isFocusable = false
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setKeepContentOnPlayerReset(true)
                         player = exoPlayer
                         resizeMode = targetResizeMode
                         keepScreenOn = shouldKeepScreenOn
@@ -621,13 +698,16 @@ fun VideoPlayerView(
                 },
                 update = { playerView ->
                     playerViewRef = playerView
-                    playerView.player = exoPlayer
+                    if (playerView.player !== exoPlayer) {
+                        playerView.player = exoPlayer
+                    }
                     if (playerView.resizeMode != targetResizeMode) {
                         playerView.resizeMode = targetResizeMode
                         playerView.requestLayout()
                     }
-                    playerView.keepScreenOn = shouldKeepScreenOn
-                    applySubtitleStyle(playerView, activeSubtitleBackground)
+                    if (playerView.keepScreenOn != shouldKeepScreenOn) {
+                        playerView.keepScreenOn = shouldKeepScreenOn
+                    }
                 },
                 modifier = playerFrameModifier
             )
@@ -639,7 +719,20 @@ fun VideoPlayerView(
                         .fillMaxSize()
                         .pointerInput(exoPlayer, isActivePage) {
                             detectTapGestures(
-                                onTap = { onToggleControls() },
+                                onTap = { tapOffset ->
+                                    val width = containerWidthPx.toFloat().coerceAtLeast(1f)
+                                    val tapForwardBurst = seekFeedbackVisible &&
+                                        seekFeedbackDeltaMs > 0L &&
+                                        tapOffset.x > width * 0.6f
+                                    val tapBackwardBurst = seekFeedbackVisible &&
+                                        seekFeedbackDeltaMs < 0L &&
+                                        tapOffset.x < width * 0.4f
+                                    when {
+                                        tapForwardBurst -> seekBy(+SEEK_STEP_MS)
+                                        tapBackwardBurst -> seekBy(-SEEK_STEP_MS)
+                                        else -> onToggleControls()
+                                    }
+                                },
                                 onDoubleTap = { tapOffset ->
                                     val width = containerWidthPx.toFloat().coerceAtLeast(1f)
                                     when {
@@ -777,44 +870,18 @@ fun VideoPlayerView(
                 }
             }
 
-            // Double-Tap / Button Seek Feedback Pill (-10s / +10s)
+            // Double-Tap / Button Seek Overlay (transparent over live playing video, zero background dim/freeze)
             AnimatedVisibility(
                 visible = !isInPipMode && seekFeedbackVisible && seekFeedbackDeltaMs != 0L,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(
-                        if (seekFeedbackDeltaMs < 0L) Alignment.CenterStart else Alignment.CenterEnd
-                    )
-                    .padding(horizontal = 28.dp)
+                enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 220)),
+                modifier = Modifier.fillMaxSize()
             ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(24.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (seekFeedbackDeltaMs < 0L) {
-                                Icons.Filled.Replay10
-                            } else {
-                                Icons.Filled.Forward10
-                            },
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text(
-                            text = if (seekFeedbackDeltaMs < 0L) "-10s" else "+10s",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
-                    }
-                }
+                DoubleTapSeekAnimationOverlay(
+                    deltaMs = seekFeedbackDeltaMs,
+                    pulseToken = seekFeedbackToken,
+                    reduceAnimations = reduceAnimations
+                )
             }
 
             // Brief Aspect Ratio Mode Overlay Pill
@@ -904,8 +971,11 @@ fun VideoPlayerView(
                                 },
                                 onValueChangeFinished = {
                                     if (isScrubbing && durationMs > 0L) {
+                                        hasUserInteractedWithSeek = true
+                                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
                                         exoPlayer.seekTo(scrubPositionMs)
                                         currentPosMs = scrubPositionMs
+                                        persistCurrentPlaybackPosition(force = true)
                                     }
                                     isScrubbing = false
                                     controlsInteractionVersion += 1
@@ -1746,6 +1816,121 @@ internal fun buildPlayerMediaItem(uri: Uri, externalSubtitle: ExternalSubtitleSe
 
 internal fun shouldHighlightSubtitleButton(hasAvailableTracks: Boolean, hasActiveTrack: Boolean): Boolean =
     hasAvailableTracks && hasActiveTrack
+
+@Composable
+private fun DoubleTapSeekAnimationOverlay(deltaMs: Long, pulseToken: Int, reduceAnimations: Boolean) {
+    val isForward = deltaMs >= 0L
+    val pulseProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(pulseToken, reduceAnimations) {
+        if (reduceAnimations) {
+            pulseProgress.snapTo(1f)
+        } else {
+            pulseProgress.snapTo(0f)
+            pulseProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
+    val p = pulseProgress.value
+    val iconScale = if (reduceAnimations) 1f else 0.9f + (0.2f * kotlin.math.sin(p * kotlin.math.PI).toFloat())
+    val rippleAlpha = if (reduceAnimations) 0.16f else (0.28f * (1f - p * 0.55f)).coerceIn(0f, 0.28f)
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.minDimension * (0.42f + 0.34f * p)
+            val centerX = if (isForward) size.width * 0.88f else size.width * 0.12f
+            val center = Offset(centerX, size.height * 0.5f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = rippleAlpha),
+                        Color.White.copy(alpha = rippleAlpha * 0.35f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = radius.coerceAtLeast(1f)
+                ),
+                center = center,
+                radius = radius
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .align(if (isForward) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 36.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((-6).dp),
+                modifier = Modifier.graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
+            ) {
+                val chevronCount = 3
+                val order = if (isForward) (0 until chevronCount) else (chevronCount - 1 downTo 0)
+                order.forEach { step ->
+                    val phase = ((p * 1.4f) - step * 0.22f).coerceIn(0f, 1f)
+                    val chevronAlpha = if (reduceAnimations) {
+                        0.9f
+                    } else {
+                        0.32f + 0.68f * kotlin.math.sin(phase * kotlin.math.PI).toFloat()
+                    }
+                    Icon(
+                        imageVector = if (isForward) Icons.Filled.ChevronRight else Icons.Filled.ChevronLeft,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = chevronAlpha.coerceIn(0.25f, 1f)),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            Surface(
+                color = Color.Black.copy(alpha = 0.58f),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                val secArg = formatSeekSecondsArg(deltaMs)
+                Text(
+                    text = stringResource(
+                        if (isForward) R.string.seek_delta_forward else R.string.seek_delta_backward,
+                        secArg
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+internal fun computeSaveablePlaybackPosition(positionMs: Long, durationMs: Long, isEnded: Boolean): Long {
+    if (isEnded || positionMs < 1_000L) return 0L
+    if (durationMs > 3_000L && positionMs >= durationMs - 1_500L) return 0L
+    return positionMs
+}
+
+internal fun isSeekBurstActive(isFeedbackVisible: Boolean, currentDeltaMs: Long, stepDeltaMs: Long): Boolean {
+    if (!isFeedbackVisible || currentDeltaMs == 0L || stepDeltaMs == 0L) return false
+    return (currentDeltaMs > 0L) == (stepDeltaMs > 0L)
+}
+
+internal fun computeNextSeekFeedbackDelta(isFeedbackVisible: Boolean, currentDeltaMs: Long, stepDeltaMs: Long): Long {
+    return if (isSeekBurstActive(isFeedbackVisible, currentDeltaMs, stepDeltaMs)) {
+        currentDeltaMs + stepDeltaMs
+    } else {
+        stepDeltaMs
+    }
+}
+
+internal fun formatSeekSecondsArg(deltaMs: Long): Int = (abs(deltaMs) / 1000L).toInt().coerceAtLeast(1)
 
 private fun resolveOpenableDisplayName(context: Context, uri: Uri): String? {
     return runCatching {

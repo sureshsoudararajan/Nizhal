@@ -29,7 +29,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +93,7 @@ class MediaViewerViewModel @Inject constructor(
     private val ocrState = MutableStateFlow<OcrDialogState>(OcrDialogState.Hidden)
     private var ocrJob: Job? = null
     private val playbackPositions = ConcurrentHashMap<Long, Long>()
+    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var slideshowJob: Job? = null
 
     private val _events = MutableSharedFlow<ViewerEvent>()
@@ -435,12 +438,20 @@ class MediaViewerViewModel @Inject constructor(
     }
 
     fun savePlaybackPosition(mediaId: Long, positionMs: Long) {
-        if (positionMs > 0L) {
-            playbackPositions[mediaId] = positionMs
+        if (mediaId <= 0L) return
+        // Keep explicit 0L in memory until DataStore reflects the removal so a stale snapshot cannot resurrect it.
+        playbackPositions[mediaId] = positionMs.coerceAtLeast(0L)
+        persistScope.launch {
+            preferencesRepository.updateVideoPlaybackPosition(mediaId, positionMs)
         }
     }
 
-    fun getPlaybackPosition(mediaId: Long): Long = playbackPositions[mediaId] ?: 0L
+    fun getPlaybackPosition(mediaId: Long): Long {
+        if (mediaId <= 0L) return 0L
+        return playbackPositions[mediaId]
+            ?: uiState.value.preferences.videoPlaybackPositions[mediaId]
+            ?: 0L
+    }
 
     private fun decodeBitmapForOcr(uri: Uri, userRotationDegrees: Int): Bitmap? {
         val exifRotation = runCatching {

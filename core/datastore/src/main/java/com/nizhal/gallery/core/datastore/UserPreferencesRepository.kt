@@ -115,6 +115,7 @@ data class UserPreferences(
     val slideshowLoop: Boolean = true,
     val startVideoMuted: Boolean = false,
     val resumeVideoPosition: Boolean = true,
+    val videoPlaybackPositions: Map<Long, Long> = emptyMap(),
     val immersiveViewerOnTap: Boolean = true,
     val subtitleBackground: SubtitleBackground = SubtitleBackground.TRANSPARENT,
     val showRemainingVideoTime: Boolean = false,
@@ -189,6 +190,7 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val SLIDESHOW_LOOP = booleanPreferencesKey("slideshow_loop")
         val START_VIDEO_MUTED = booleanPreferencesKey("start_video_muted")
         val RESUME_VIDEO_POS = booleanPreferencesKey("resume_video_pos")
+        val VIDEO_PLAYBACK_POSITIONS = stringPreferencesKey("video_playback_positions")
         val IMMERSIVE_TAP = booleanPreferencesKey("immersive_tap")
         val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
         val SHOW_REMAINING_VIDEO_TIME = booleanPreferencesKey("show_remaining_video_time")
@@ -271,6 +273,7 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             slideshowLoop = prefs[Keys.SLIDESHOW_LOOP] ?: true,
             startVideoMuted = prefs[Keys.START_VIDEO_MUTED] ?: false,
             resumeVideoPosition = prefs[Keys.RESUME_VIDEO_POS] ?: true,
+            videoPlaybackPositions = parseVideoPlaybackPositions(prefs[Keys.VIDEO_PLAYBACK_POSITIONS]),
             immersiveViewerOnTap = prefs[Keys.IMMERSIVE_TAP] ?: true,
             subtitleBackground = prefs[Keys.SUBTITLE_BACKGROUND]
                 ?.let { runCatching { SubtitleBackground.valueOf(it) }.getOrNull() }
@@ -547,5 +550,51 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
 
     suspend fun updateMlIndexingPaused(paused: Boolean) {
         dataStore.edit { it[Keys.ML_INDEXING_PAUSED] = paused }
+    }
+
+    suspend fun updateVideoPlaybackPosition(mediaId: Long, positionMs: Long) {
+        if (mediaId <= 0L) return
+        dataStore.edit { prefs ->
+            val map = LinkedHashMap<Long, Long>()
+            map.putAll(parseVideoPlaybackPositions(prefs[Keys.VIDEO_PLAYBACK_POSITIONS]))
+            map.remove(mediaId)
+            if (positionMs > 0L) {
+                map[mediaId] = positionMs
+            }
+            while (map.size > MAX_VIDEO_PLAYBACK_POSITIONS) {
+                val eldestKey = map.keys.firstOrNull() ?: break
+                map.remove(eldestKey)
+            }
+            if (map.isEmpty()) {
+                prefs.remove(Keys.VIDEO_PLAYBACK_POSITIONS)
+            } else {
+                prefs[Keys.VIDEO_PLAYBACK_POSITIONS] = encodeVideoPlaybackPositions(map)
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_VIDEO_PLAYBACK_POSITIONS = 200
+
+        fun parseVideoPlaybackPositions(raw: String?): Map<Long, Long> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            val result = LinkedHashMap<Long, Long>()
+            for (token in raw.split(',')) {
+                val sep = token.indexOf(':')
+                if (sep <= 0) continue
+                val id = token.substring(0, sep).trim().toLongOrNull() ?: continue
+                val pos = token.substring(sep + 1).trim().toLongOrNull() ?: continue
+                if (id > 0L && pos > 0L) {
+                    result[id] = pos
+                }
+            }
+            return result
+        }
+
+        fun encodeVideoPlaybackPositions(positions: Map<Long, Long>): String {
+            return positions.entries
+                .filter { (id, pos) -> id > 0L && pos > 0L }
+                .joinToString(",") { (id, pos) -> "$id:$pos" }
+        }
     }
 }

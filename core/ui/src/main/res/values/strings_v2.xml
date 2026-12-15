@@ -715,4 +715,6 @@
     <string name="smart_docs_short">Docs &amp; Blur</string>
     <string name="smart_review_vault_confirm_title">Move to Private Vault?</string>
     <string name="smart_review_vault_confirm_message">Encrypt %d selected item(s) inside Private Vault? Nothing is ever uploaded or moved without your approval.</string>
+    <string name="seek_delta_forward">+%ds</string>
+    <string name="seek_delta_backward">-%ds</string>
 </resources>

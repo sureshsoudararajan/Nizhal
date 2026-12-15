@@ -706,4 +706,6 @@
     <string name="smart_docs_short">ஆவணங்கள்</string>
     <string name="smart_review_vault_confirm_title">தனிப்பட்ட பெட்டகத்திற்கு நகர்த்தவா?</string>
     <string name="smart_review_vault_confirm_message">தேர்ந்தெடுத்த %d உருப்படி(களை) தனிப்பட்ட பெட்டகத்தில் மறைகுறியாக்கி நகர்த்தவா?</string>
+    <string name="seek_delta_forward">+%dவி</string>
+    <string name="seek_delta_backward">-%dவி</string>
 </resources>

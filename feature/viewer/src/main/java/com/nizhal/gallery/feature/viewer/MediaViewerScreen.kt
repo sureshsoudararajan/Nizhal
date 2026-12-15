@@ -476,17 +476,19 @@ fun MediaViewerScreen(
                 val item = uiState.items[page]
                 val isActive = page == pagerState.currentPage
                 if (item.isVideo) {
+                    val persistedPos = viewModel.getPlaybackPosition(item.id)
                     VideoPlayerView(
                         uri = item.uri,
                         mediaId = item.id,
                         isActivePage = isActive,
                         startMuted = uiState.preferences.startVideoMuted,
                         resumePositionMs = if (uiState.preferences.resumeVideoPosition) {
-                            viewModel.getPlaybackPosition(item.id)
+                            persistedPos
                         } else {
                             0L
                         },
                         onSavePosition = { pos -> viewModel.savePlaybackPosition(item.id, pos) },
+                        reduceAnimations = uiState.preferences.reduceAnimations,
                         onOpenExternal = { openWithExternal(item) },
                         controlsVisible = !isInPipMode && chromeVisible,
                         onToggleControls = {
