@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridView
@@ -46,6 +48,9 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -99,6 +104,7 @@ import com.nizhal.gallery.core.ui.asString
 import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.LoadingState
 import com.nizhal.gallery.core.ui.components.MediaThumbnail
+import com.nizhal.gallery.core.ui.components.MobileDataDownloadConfirmDialog
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.PermissionRequestView
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
@@ -111,6 +117,7 @@ fun HomeScreen(
     isLimitedMediaAccess: Boolean,
     onRequestPermission: () -> Unit,
     onOpenMedia: (Long) -> Unit,
+    onNavigateToMlModels: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -193,6 +200,15 @@ fun HomeScreen(
                 viewModel.deleteSelected(moveToTrash = false)
             },
             onDismiss = { showDeleteConfirm = false }
+        )
+    }
+
+    uiState.pendingMobileConfirmSpec?.let { spec ->
+        MobileDataDownloadConfirmDialog(
+            itemName = spec.displayName,
+            sizeBytes = spec.sizeBytes,
+            onConfirm = viewModel::confirmMobileDataClassifierDownload,
+            onDismiss = viewModel::dismissMobileDataConfirm
         )
     }
 
@@ -381,24 +397,110 @@ fun HomeScreen(
             }
 
             AnimatedVisibility(visible = uiState.isSearchActive) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = viewModel::updateSearchQuery,
-                    placeholder = { Text(stringResource(R.string.search_hint)) },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (uiState.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = viewModel::updateSearchQuery,
+                        placeholder = { Text(stringResource(R.string.search_hint)) },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (uiState.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(28.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp)
+                    ) {
+                        val chipTerms = listOf(
+                            stringResource(R.string.smart_search_chip_beach),
+                            stringResource(R.string.smart_search_chip_food),
+                            stringResource(R.string.smart_search_chip_document)
+                        )
+                        chipTerms.forEach { term ->
+                            AssistChip(
+                                onClick = { viewModel.updateSearchQuery(term) },
+                                label = { Text(term) }
+                            )
+                        }
+                    }
+                    if (uiState.isClassifierModelMissing) {
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.smart_search_install_prompt),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { viewModel.installClassifierModel() }) {
+                                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.ml_install_model_action))
+                                }
+                                TextButton(onClick = onNavigateToMlModels) {
+                                    Text(stringResource(R.string.ml_models_title))
+                                }
                             }
                         }
-                    },
-                    shape = RoundedCornerShape(28.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                )
+                    }
+                    if (uiState.smartSearchMatches.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.smart_search_matches_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(uiState.smartSearchMatches, key = { "smart_${it.id}" }) { match ->
+                                    Box(modifier = Modifier.size(88.dp)) {
+                                        MediaThumbnail(
+                                            uri = match.uri,
+                                            contentDescription = match.name,
+                                            isVideo = match.isVideo,
+                                            durationMs = match.duration,
+                                            isFavorite = match.isFavorite,
+                                            isPinned = match.isPinned,
+                                            isSelected = false,
+                                            inSelectionMode = false,
+                                            showOverlayInfo = uiState.preferences.showMediaOverlayInfo,
+                                            decodeSizePx = 256,
+                                            onClick = { onOpenMedia(match.id) },
+                                            onLongClick = { onOpenMedia(match.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Filter Chips Row
@@ -430,7 +532,7 @@ fun HomeScreen(
             val isInitialLoading = pagedItems.loadState.refresh is LoadState.Loading && pagedItems.itemCount == 0
             when {
                 isInitialLoading -> LoadingState()
-                pagedItems.itemCount == 0 -> {
+                pagedItems.itemCount == 0 && uiState.smartSearchMatches.isEmpty() -> {
                     EmptyState(
                         title = if (uiState.searchQuery.isNotBlank()) {
                             stringResource(R.string.no_search_results)

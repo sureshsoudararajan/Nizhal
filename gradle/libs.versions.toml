@@ -27,6 +27,7 @@ espresso = "3.6.1"
 coroutines = "1.11.0"
 exifinterface = "1.4.2"
 tesseract4android = "4.9.0"
+litert = "1.4.2"
 documentfile = "1.1.0"
 appcompat = "1.8.0"
 robolectric = "4.18.1"
@@ -107,8 +108,9 @@ splashscreen = { group = "androidx.core", name = "core-splashscreen", version.re
 # EXIF
 exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 
-# Offline FOSS OCR
+# Offline FOSS OCR & On-device ML Runtime
 tesseract4android = { group = "cz.adaptech.tesseract4android", name = "tesseract4android-openmp", version.ref = "tesseract4android" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 
 # Document File
 documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }

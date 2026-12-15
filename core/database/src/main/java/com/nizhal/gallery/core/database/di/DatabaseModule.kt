@@ -9,6 +9,9 @@ import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
 import com.nizhal.gallery.core.database.dao.FavoriteDao
 import com.nizhal.gallery.core.database.dao.FolderAlbumPrefDao
 import com.nizhal.gallery.core.database.dao.HiddenMediaDao
+import com.nizhal.gallery.core.database.dao.MlFaceDao
+import com.nizhal.gallery.core.database.dao.MlIndexedMediaDao
+import com.nizhal.gallery.core.database.dao.MlPeopleClusterDao
 import com.nizhal.gallery.core.database.dao.PinnedMediaDao
 import com.nizhal.gallery.core.database.dao.RecentlyDeletedDao
 import com.nizhal.gallery.core.database.dao.RecentlyViewedDao
@@ -54,4 +57,10 @@ object DatabaseModule {
     @Provides fun provideExcludedFolderDao(db: NizhalDatabase): ExcludedFolderDao = db.excludedFolderDao()
 
     @Provides fun provideRecentlyDeletedDao(db: NizhalDatabase): RecentlyDeletedDao = db.recentlyDeletedDao()
+
+    @Provides fun provideMlIndexedMediaDao(db: NizhalDatabase): MlIndexedMediaDao = db.mlIndexedMediaDao()
+
+    @Provides fun provideMlPeopleClusterDao(db: NizhalDatabase): MlPeopleClusterDao = db.mlPeopleClusterDao()
+
+    @Provides fun provideMlFaceDao(db: NizhalDatabase): MlFaceDao = db.mlFaceDao()
 }

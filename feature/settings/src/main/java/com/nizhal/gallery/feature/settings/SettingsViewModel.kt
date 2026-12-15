@@ -14,6 +14,7 @@ import com.nizhal.gallery.core.common.SubtitleBackground
 import com.nizhal.gallery.core.common.ThumbnailSize
 import com.nizhal.gallery.core.common.TimeFormatOption
 import com.nizhal.gallery.core.common.UiText
+import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.common.update.AppUpdateController
 import com.nizhal.gallery.core.common.update.AppUpdateUiState
 import com.nizhal.gallery.core.common.update.GitHubReleaseInfo
@@ -24,6 +25,9 @@ import com.nizhal.gallery.core.datastore.GalleryWidgetSource
 import com.nizhal.gallery.core.datastore.ThemeMode
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.ml.MlModelCatalog
+import com.nizhal.gallery.core.media.ml.MlModelManager
+import com.nizhal.gallery.core.media.ml.SmartMediaRepository
 import com.nizhal.gallery.core.media.ocr.OcrLanguageCatalog
 import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
@@ -49,7 +53,11 @@ data class SettingsUiState(
     val manualUpdateRelease: GitHubReleaseInfo? = null,
     val updateFeedbackMessage: UiText? = null,
     val ocrInstalledCount: Int = 1,
-    val ocrActiveSummary: String = "English"
+    val ocrActiveSummary: String = "English",
+    val mlInstalledModelCount: Int = 0,
+    val mlTotalModelCount: Int = MlModelCatalog.models.size,
+    val mlInstalledSizeLabel: String = "0 B",
+    val smartIndexedCount: Int = 0
 )
 
 private data class SettingsAuxState(
@@ -57,7 +65,10 @@ private data class SettingsAuxState(
     val statusMessage: UiText?,
     val hasPinConfigured: Boolean,
     val ocrInstalledCount: Int,
-    val ocrActiveSummary: String
+    val ocrActiveSummary: String,
+    val mlInstalledModelCount: Int,
+    val mlInstalledSizeLabel: String,
+    val smartIndexedCount: Int
 )
 
 @HiltViewModel
@@ -68,7 +79,9 @@ class SettingsViewModel @Inject constructor(
     private val widgetController: GalleryWidgetController,
     private val appLockManager: AppLockManager,
     private val appUpdateController: AppUpdateController,
-    ocrLanguageManager: OcrLanguageManager
+    ocrLanguageManager: OcrLanguageManager,
+    mlModelManager: MlModelManager,
+    smartMediaRepository: SmartMediaRepository
 ) : ViewModel() {
 
     private val cacheSizeBytes = MutableStateFlow(utilitiesManager.getAppCacheSizeBytes())
@@ -93,18 +106,31 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    private val mlSummaryFlow = combine(
+        mlModelManager.observeModels(),
+        smartMediaRepository.observeIndexedCount()
+    ) { models, indexed ->
+        val installed = models.filter { it.isInstalled }
+        val totalBytes = installed.sumOf { it.spec.sizeBytes }
+        Triple(installed.size, totalBytes.formatFileSize(), indexed)
+    }
+
     private val auxFlow = combine(
         cacheSizeBytes,
         statusMessage,
         appLockManager.hasPinConfiguredFlow,
-        ocrSummaryFlow
-    ) { cacheBytes, msg, hasPin, ocrSummary ->
+        ocrSummaryFlow,
+        mlSummaryFlow
+    ) { cacheBytes, msg, hasPin, ocrSummary, mlTriple ->
         SettingsAuxState(
             cacheSizeBytes = cacheBytes,
             statusMessage = msg,
             hasPinConfigured = hasPin,
             ocrInstalledCount = ocrSummary.first,
-            ocrActiveSummary = ocrSummary.second
+            ocrActiveSummary = ocrSummary.second,
+            mlInstalledModelCount = mlTriple.first,
+            mlInstalledSizeLabel = mlTriple.second,
+            smartIndexedCount = mlTriple.third
         )
     }
 
@@ -122,7 +148,10 @@ class SettingsViewModel @Inject constructor(
             manualUpdateRelease = updateTriple.second,
             updateFeedbackMessage = updateTriple.third,
             ocrInstalledCount = aux.ocrInstalledCount,
-            ocrActiveSummary = aux.ocrActiveSummary
+            ocrActiveSummary = aux.ocrActiveSummary,
+            mlInstalledModelCount = aux.mlInstalledModelCount,
+            mlInstalledSizeLabel = aux.mlInstalledSizeLabel,
+            smartIndexedCount = aux.smartIndexedCount
         )
     }.stateIn(
         scope = viewModelScope,

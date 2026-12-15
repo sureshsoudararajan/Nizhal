@@ -10,6 +10,9 @@ import com.nizhal.gallery.core.database.dao.ExcludedFolderDao
 import com.nizhal.gallery.core.database.dao.FavoriteDao
 import com.nizhal.gallery.core.database.dao.FolderAlbumPrefDao
 import com.nizhal.gallery.core.database.dao.HiddenMediaDao
+import com.nizhal.gallery.core.database.dao.MlFaceDao
+import com.nizhal.gallery.core.database.dao.MlIndexedMediaDao
+import com.nizhal.gallery.core.database.dao.MlPeopleClusterDao
 import com.nizhal.gallery.core.database.dao.PinnedMediaDao
 import com.nizhal.gallery.core.database.dao.RecentlyDeletedDao
 import com.nizhal.gallery.core.database.dao.RecentlyViewedDao
@@ -20,6 +23,9 @@ import com.nizhal.gallery.core.database.entity.ExcludedFolderEntity
 import com.nizhal.gallery.core.database.entity.FavoriteEntity
 import com.nizhal.gallery.core.database.entity.FolderAlbumPrefEntity
 import com.nizhal.gallery.core.database.entity.HiddenMediaEntity
+import com.nizhal.gallery.core.database.entity.MlFaceEntity
+import com.nizhal.gallery.core.database.entity.MlIndexedMediaEntity
+import com.nizhal.gallery.core.database.entity.MlPersonClusterEntity
 import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
@@ -38,9 +44,12 @@ import com.nizhal.gallery.core.database.security.VaultMetadataFieldCipher
         RecentlyViewedEntity::class,
         VaultMediaEntity::class,
         ExcludedFolderEntity::class,
-        RecentlyDeletedEntity::class
+        RecentlyDeletedEntity::class,
+        MlIndexedMediaEntity::class,
+        MlPersonClusterEntity::class,
+        MlFaceEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class NizhalDatabase : RoomDatabase() {
@@ -54,6 +63,9 @@ abstract class NizhalDatabase : RoomDatabase() {
     protected abstract fun vaultMediaDaoRaw(): VaultMediaDao
     abstract fun excludedFolderDao(): ExcludedFolderDao
     abstract fun recentlyDeletedDao(): RecentlyDeletedDao
+    abstract fun mlIndexedMediaDao(): MlIndexedMediaDao
+    abstract fun mlPeopleClusterDao(): MlPeopleClusterDao
+    abstract fun mlFaceDao(): MlFaceDao
 
     private val encryptedVaultDao: VaultMediaDao by lazy {
         EncryptedVaultMediaDao(vaultMediaDaoRaw())
@@ -107,6 +119,72 @@ abstract class NizhalDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ml_indexed_media` (
+                        `mediaKey` TEXT NOT NULL,
+                        `mediaId` INTEGER NOT NULL,
+                        `isVaultMedia` INTEGER NOT NULL,
+                        `contentSignature` TEXT NOT NULL,
+                        `dHashHex` TEXT,
+                        `visualEmbedding` BLOB,
+                        `blurScore` REAL,
+                        `isDocumentOrScreenshot` INTEGER NOT NULL,
+                        `suggestionDismissed` INTEGER NOT NULL,
+                        `labelsCsv` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`mediaKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ml_indexed_media_mediaId` ON `ml_indexed_media` (`mediaId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ml_indexed_media_isVaultMedia` ON `ml_indexed_media` (`isVaultMedia`)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ml_indexed_media_isDocumentOrScreenshot` " +
+                        "ON `ml_indexed_media` (`isDocumentOrScreenshot`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ml_people_clusters` (
+                        `clusterId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `isHidden` INTEGER NOT NULL,
+                        `coverFaceId` INTEGER,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ml_people_clusters_isHidden` ON `ml_people_clusters` (`isHidden`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ml_faces` (
+                        `faceId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `mediaKey` TEXT NOT NULL,
+                        `mediaId` INTEGER NOT NULL,
+                        `isVaultMedia` INTEGER NOT NULL,
+                        `clusterId` INTEGER,
+                        `confidence` REAL NOT NULL,
+                        `boxLeft` REAL NOT NULL,
+                        `boxTop` REAL NOT NULL,
+                        `boxRight` REAL NOT NULL,
+                        `boxBottom` REAL NOT NULL,
+                        `encryptedEmbedding` BLOB NOT NULL,
+                        `thumbnailPath` TEXT,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ml_faces_mediaKey` ON `ml_faces` (`mediaKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ml_faces_clusterId` ON `ml_faces` (`clusterId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ml_faces_isVaultMedia` ON `ml_faces` (`isVaultMedia`)")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
     }
 }

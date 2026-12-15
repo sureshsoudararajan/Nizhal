@@ -39,6 +39,7 @@ dependencies {
     implementation(libs.exifinterface)
     implementation(libs.documentfile)
     implementation(libs.work.runtime.ktx)
+    implementation(libs.litert)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     api(libs.paging.runtime)

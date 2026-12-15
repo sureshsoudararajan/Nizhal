@@ -139,7 +139,14 @@ data class UserPreferences(
     val pendingUpdateRelease: GitHubReleaseInfo? = null,
     val selectedOcrLanguages: Set<String> = setOf("eng"),
     val ocrWifiOnlyDownload: Boolean = false,
-    val hasMigratedOcrLanguages: Boolean = false
+    val hasMigratedOcrLanguages: Boolean = false,
+    val mlPeopleEnabled: Boolean = false,
+    val mlDuplicatesEnabled: Boolean = false,
+    val mlLabelsEnabled: Boolean = false,
+    val mlQualityAndDocumentsEnabled: Boolean = false,
+    val mlIncludeVaultMedia: Boolean = false,
+    val mlWifiOnlyDownload: Boolean = false,
+    val mlIndexingPaused: Boolean = false
 )
 
 object SettingsSectionKey {
@@ -210,6 +217,13 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val SELECTED_OCR_LANGUAGES = stringSetPreferencesKey("selected_ocr_languages")
         val OCR_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("ocr_wifi_only_download")
         val HAS_MIGRATED_OCR_LANGUAGES = booleanPreferencesKey("has_migrated_ocr_languages")
+        val ML_PEOPLE_ENABLED = booleanPreferencesKey("ml_people_enabled")
+        val ML_DUPLICATES_ENABLED = booleanPreferencesKey("ml_duplicates_enabled")
+        val ML_LABELS_ENABLED = booleanPreferencesKey("ml_labels_enabled")
+        val ML_QUALITY_DOCUMENTS_ENABLED = booleanPreferencesKey("ml_quality_documents_enabled")
+        val ML_INCLUDE_VAULT_MEDIA = booleanPreferencesKey("ml_include_vault_media")
+        val ML_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("ml_wifi_only_download")
+        val ML_INDEXING_PAUSED = booleanPreferencesKey("ml_indexing_paused")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -286,7 +300,14 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             pendingUpdateRelease = pendingRelease,
             selectedOcrLanguages = prefs[Keys.SELECTED_OCR_LANGUAGES]?.takeIf { it.isNotEmpty() } ?: setOf("eng"),
             ocrWifiOnlyDownload = prefs[Keys.OCR_WIFI_ONLY_DOWNLOAD] ?: false,
-            hasMigratedOcrLanguages = prefs[Keys.HAS_MIGRATED_OCR_LANGUAGES] ?: false
+            hasMigratedOcrLanguages = prefs[Keys.HAS_MIGRATED_OCR_LANGUAGES] ?: false,
+            mlPeopleEnabled = prefs[Keys.ML_PEOPLE_ENABLED] ?: false,
+            mlDuplicatesEnabled = prefs[Keys.ML_DUPLICATES_ENABLED] ?: false,
+            mlLabelsEnabled = prefs[Keys.ML_LABELS_ENABLED] ?: false,
+            mlQualityAndDocumentsEnabled = prefs[Keys.ML_QUALITY_DOCUMENTS_ENABLED] ?: false,
+            mlIncludeVaultMedia = prefs[Keys.ML_INCLUDE_VAULT_MEDIA] ?: false,
+            mlWifiOnlyDownload = prefs[Keys.ML_WIFI_ONLY_DOWNLOAD] ?: false,
+            mlIndexingPaused = prefs[Keys.ML_INDEXING_PAUSED] ?: false
         )
     }
 
@@ -498,5 +519,33 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
 
     suspend fun updateHasMigratedOcrLanguages(migrated: Boolean) {
         dataStore.edit { it[Keys.HAS_MIGRATED_OCR_LANGUAGES] = migrated }
+    }
+
+    suspend fun updateMlPeopleEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_PEOPLE_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlDuplicatesEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_DUPLICATES_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlLabelsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_LABELS_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlQualityAndDocumentsEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.ML_QUALITY_DOCUMENTS_ENABLED] = enabled }
+    }
+
+    suspend fun updateMlIncludeVaultMedia(includeVault: Boolean) {
+        dataStore.edit { it[Keys.ML_INCLUDE_VAULT_MEDIA] = includeVault }
+    }
+
+    suspend fun updateMlWifiOnlyDownload(wifiOnly: Boolean) {
+        dataStore.edit { it[Keys.ML_WIFI_ONLY_DOWNLOAD] = wifiOnly }
+    }
+
+    suspend fun updateMlIndexingPaused(paused: Boolean) {
+        dataStore.edit { it[Keys.ML_INDEXING_PAUSED] = paused }
     }
 }

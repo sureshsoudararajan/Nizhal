@@ -14,8 +14,15 @@ import com.nizhal.gallery.core.common.LayoutType
 import com.nizhal.gallery.core.common.TimelineGrouping
 import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.formatGroupHeader
+import com.nizhal.gallery.core.common.download.DownloadFailureReason
+import com.nizhal.gallery.core.common.download.DownloadItemState
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.ml.MlModelCatalog
+import com.nizhal.gallery.core.media.ml.MlModelManager
+import com.nizhal.gallery.core.media.ml.MlModelSpec
+import com.nizhal.gallery.core.media.ml.SmartFeatureKind
+import com.nizhal.gallery.core.media.ml.SmartMediaRepository
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
@@ -37,6 +44,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -59,7 +67,10 @@ data class HomeUiState(
     val selectedIds: Set<Long> = emptySet(),
     val preferences: UserPreferences = UserPreferences(),
     val processingMessage: UiText? = null,
-    val errorMessage: UiText? = null
+    val errorMessage: UiText? = null,
+    val smartSearchMatches: List<MediaItem> = emptyList(),
+    val isClassifierModelMissing: Boolean = false,
+    val pendingMobileConfirmSpec: MlModelSpec? = null
 ) {
     val inSelectionMode: Boolean get() = selectedIds.isNotEmpty()
 }
@@ -77,8 +88,16 @@ private enum class PendingHomeConfirmation { DELETE, RENAME, VAULT }
 class HomeViewModel @Inject constructor(
     private val mediaRepository: MediaRepository,
     private val preferencesRepository: UserPreferencesRepository,
-    private val vaultManager: VaultManager
+    private val vaultManager: VaultManager,
+    private val smartMediaRepository: SmartMediaRepository?,
+    private val mlModelManager: MlModelManager?
 ) : ViewModel() {
+
+    constructor(
+        mediaRepository: MediaRepository,
+        preferencesRepository: UserPreferencesRepository,
+        vaultManager: VaultManager
+    ) : this(mediaRepository, preferencesRepository, vaultManager, null, null)
 
     private val activeFilter = MutableStateFlow(MediaFilter.ALL)
     private val searchQuery = MutableStateFlow("")
@@ -87,6 +106,7 @@ class HomeViewModel @Inject constructor(
     private val selectedItemsCache = ConcurrentHashMap<Long, MediaItem>()
     private val processingMessage = MutableStateFlow<UiText?>(null)
     private val errorMessage = MutableStateFlow<UiText?>(null)
+    private val pendingMobileConfirmSpec = MutableStateFlow<MlModelSpec?>(null)
 
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
@@ -138,39 +158,95 @@ class HomeViewModel @Inject constructor(
         }
         .cachedIn(viewModelScope)
 
-    val uiState: StateFlow<HomeUiState> = combine(
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val smartSearchFlow = combine(
+        searchQuery,
+        isSearchActive,
+        mlModelManager?.observeModels() ?: flowOf(emptyList()),
+        pendingMobileConfirmSpec
+    ) { query, searchOn, models, confirmSpec ->
+        val installedIds = models.filter { it.isInstalled }.mapTo(HashSet()) { it.spec.id }
+        val classifierMissing = MlModelCatalog.MODEL_IMAGE_CLASSIFIER !in installedIds
+        Triple(if (searchOn) query.trim() else "", classifierMissing, confirmSpec)
+    }.flatMapLatest { (cleanQuery, classifierMissing, confirmSpec) ->
+        if (cleanQuery.isEmpty() || smartMediaRepository == null) {
+            flowOf(SmartSearchTuple(emptyList(), classifierMissing, confirmSpec))
+        } else {
+            kotlinx.coroutines.flow.flow {
+                val ids = smartMediaRepository.searchMatchingPublicMediaIds(cleanQuery)
+                val items = if (ids.isEmpty()) emptyList() else mediaRepository.getMediaItemsByIds(ids)
+                emit(SmartSearchTuple(items, classifierMissing, confirmSpec))
+            }
+        }
+    }
+
+    private val baseStateFlow = combine(
         preferencesRepository.userPreferences,
         activeFilter,
         searchQuery,
         isSearchActive,
-        selectedIds,
+        selectedIds
+    ) { prefs, filter, query, searchOn, selected ->
+        HomeBaseTuple(prefs, filter, query, searchOn, selected)
+    }
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        baseStateFlow,
         processingMessage,
-        errorMessage
-    ) { values ->
-        val prefs = values[0] as UserPreferences
-        val filter = values[1] as MediaFilter
-        val query = values[2] as String
-        val searchOn = values[3] as Boolean
-
-        @Suppress("UNCHECKED_CAST")
-        val selected = values[4] as Set<Long>
-        val statusMsg = values[5] as UiText?
-        val errMsg = values[6] as UiText?
-
+        errorMessage,
+        smartSearchFlow
+    ) { base, statusMsg, errMsg, smart ->
         HomeUiState(
-            activeFilter = filter,
-            searchQuery = query,
-            isSearchActive = searchOn,
-            selectedIds = selected,
-            preferences = prefs,
+            activeFilter = base.filter,
+            searchQuery = base.query,
+            isSearchActive = base.searchOn,
+            selectedIds = base.selected,
+            preferences = base.prefs,
             processingMessage = statusMsg,
-            errorMessage = errMsg
+            errorMessage = errMsg,
+            smartSearchMatches = smart.matches,
+            isClassifierModelMissing = smart.classifierMissing,
+            pendingMobileConfirmSpec = smart.confirmSpec
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = HomeUiState()
     )
+
+    private data class HomeBaseTuple(
+        val prefs: UserPreferences,
+        val filter: MediaFilter,
+        val query: String,
+        val searchOn: Boolean,
+        val selected: Set<Long>
+    )
+
+    private data class SmartSearchTuple(val matches: List<MediaItem>, val classifierMissing: Boolean, val confirmSpec: MlModelSpec?)
+
+    fun installClassifierModel(allowMobileDataConfirmed: Boolean = false) = viewModelScope.launch {
+        val manager = mlModelManager ?: return@launch
+        preferencesRepository.updateMlLabelsEnabled(true)
+        val spec = MlModelCatalog.findById(MlModelCatalog.MODEL_IMAGE_CLASSIFIER)
+        val outcome = manager.installMissingForFeature(SmartFeatureKind.IMAGE_LABELS, allowMobileDataConfirmed)
+        if (outcome is DownloadItemState.Failed &&
+            outcome.reason == DownloadFailureReason.MOBILE_DATA_CONFIRMATION_REQUIRED
+        ) {
+            pendingMobileConfirmSpec.value = spec
+        }
+    }
+
+    fun confirmMobileDataClassifierDownload() {
+        val spec = pendingMobileConfirmSpec.value ?: return
+        pendingMobileConfirmSpec.value = null
+        viewModelScope.launch {
+            mlModelManager?.installModel(spec.id, allowMobileDataConfirmed = true)
+        }
+    }
+
+    fun dismissMobileDataConfirm() {
+        pendingMobileConfirmSpec.value = null
+    }
 
     private data class QueryConfig(val filter: MediaFilter, val searchQuery: String, val prefs: UserPreferences)
 

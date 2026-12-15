@@ -6,6 +6,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import com.nizhal.gallery.core.database.security.EncryptedMlFaceStore
 import com.nizhal.gallery.core.database.security.VaultFieldKeyProvider
 import com.nizhal.gallery.core.database.security.VaultMetadataFieldCipher
 import javax.crypto.SecretKey
@@ -123,6 +124,64 @@ class NizhalDatabaseMigrationTest {
             assertEquals("top_secret_passport.jpg", rows[1].displayName)
             assertEquals("/sdcard/DCIM/top_secret_passport.jpg", rows[1].originalPath)
             assertNotNull(rows[1].encryptedFileName)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun `migration 2 to 3 creates smart ML tables and encrypts face embeddings`(): Unit = runBlocking {
+        val dbName = "migration-v2-to-v3-test.db"
+        migrationHelper.createDatabase(dbName, 2).close()
+
+        val migratedDb = migrationHelper.runMigrationsAndValidate(
+            dbName,
+            3,
+            true,
+            *NizhalDatabase.MIGRATIONS
+        )
+        migratedDb.close()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val reopened = Room.databaseBuilder(context, NizhalDatabase::class.java, dbName)
+            .addMigrations(*NizhalDatabase.MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val faceStore = EncryptedMlFaceStore(reopened.mlFaceDao())
+            val embedding = FloatArray(192) { index -> (index + 1) * 0.005f }
+            val plainBytes = VaultMetadataFieldCipher.floatArrayToBytes(embedding)
+
+            faceStore.insertFace(
+                mediaKey = "pub:42",
+                mediaId = 42L,
+                isVaultMedia = false,
+                clusterId = 1L,
+                confidence = 0.94f,
+                boxLeft = 0.1f,
+                boxTop = 0.2f,
+                boxRight = 0.6f,
+                boxBottom = 0.8f,
+                embedding = embedding,
+                thumbnailPath = null,
+                createdAtMs = 1_700_000_000L
+            )
+
+            reopened.openHelper.readableDatabase
+                .query("SELECT encryptedEmbedding FROM ml_faces WHERE mediaId = 42")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    val stored = cursor.getBlob(0)
+                    assertTrue(VaultMetadataFieldCipher.isEncryptedBytePayload(stored))
+                    assertFalse(stored.contentEquals(plainBytes))
+                }
+
+            val decrypted = faceStore.getAllDecryptedFaces()
+            assertEquals(1, decrypted.size)
+            assertEquals(embedding.size, decrypted.first().embedding.size)
+            for (i in embedding.indices) {
+                assertEquals(embedding[i], decrypted.first().embedding[i], 1e-6f)
+            }
         } finally {
             reopened.close()
         }
