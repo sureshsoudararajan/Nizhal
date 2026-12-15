@@ -92,8 +92,13 @@ class AppUpdateFlowTest {
         val shadowNm = Shadows.shadowOf(nm)
         val notification = shadowNm.getNotification(AppUpdateNotifier.NOTIFICATION_ID)
         assertNotNull(notification)
+        assertEquals(MainActivity::class.java.name, Shadows.shadowOf(notification.contentIntent).savedIntent.component?.className)
         assertEquals(1, notification.actions?.size)
-        assertEquals("Download", notification.actions?.first()?.title?.toString())
+        val downloadAction = checkNotNull(notification.actions?.first())
+        assertEquals("Download", downloadAction.title?.toString())
+        val actionIntent = Shadows.shadowOf(downloadAction.actionIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, actionIntent.component?.className)
+        assertEquals(release.htmlUrl, actionIntent.getStringExtra(AppUpdateNotifier.EXTRA_OPEN_RELEASE_URL))
     }
 
     @Test

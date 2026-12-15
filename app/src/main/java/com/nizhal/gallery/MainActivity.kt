@@ -49,6 +49,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.rememberNavController
 import coil.compose.AsyncImage
 import com.nizhal.gallery.core.common.update.AppUpdateController
+import com.nizhal.gallery.core.common.update.GitHubReleaseParser
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.repository.MediaRepository
@@ -106,6 +107,7 @@ class MainActivity : AppCompatActivity() {
     private var externalViewUri by mutableStateOf<Uri?>(null)
     private var externalViewMime by mutableStateOf<String?>(null)
     private var pendingWidgetMediaId by mutableStateOf(-1L)
+    private var pendingReleaseDownloadUrl by mutableStateOf<String?>(null)
     private var isInPipMode by mutableStateOf(false)
     private var isAutoPipVideoActive by mutableStateOf(false)
 
@@ -215,6 +217,14 @@ class MainActivity : AppCompatActivity() {
                         val updateUiState by appUpdateController.updateUiState.collectAsState()
                         val isBlockedByLock = isLockStoreCorrupted ||
                             (prefs.appLockEnabled && appLockManager.hasPinConfigured() && !isAppUnlocked)
+                        val releaseUrlToOpen = pendingReleaseDownloadUrl
+                        LaunchedEffect(releaseUrlToOpen, isBlockedByLock) {
+                            if (releaseUrlToOpen != null && !isBlockedByLock) {
+                                pendingReleaseDownloadUrl = null
+                                openReleaseInBrowser(this@MainActivity, releaseUrlToOpen)
+                                appUpdateController.dismissBackgroundAvailableUpdate()
+                            }
+                        }
                         val showAllFilesPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                             hasStoragePermission &&
                             !hasAllFilesAccess &&
@@ -389,6 +399,13 @@ class MainActivity : AppCompatActivity() {
         val widgetMediaId = intent?.getLongExtra(GalleryWidgetProvider.EXTRA_WIDGET_MEDIA_ID, -1L) ?: -1L
         if (widgetMediaId > 0L) {
             pendingWidgetMediaId = widgetMediaId
+        }
+        val releaseDownloadUrl = intent?.getStringExtra(AppUpdateNotifier.EXTRA_OPEN_RELEASE_URL)
+        if (!releaseDownloadUrl.isNullOrBlank() &&
+            GitHubReleaseParser.isValidHttpsReleaseUrl(releaseDownloadUrl)
+        ) {
+            pendingReleaseDownloadUrl = releaseDownloadUrl
+            intent.removeExtra(AppUpdateNotifier.EXTRA_OPEN_RELEASE_URL)
         }
         if (intent?.action != Intent.ACTION_VIEW) return
         val validated = ExternalIntentValidator.validate(this, intent)

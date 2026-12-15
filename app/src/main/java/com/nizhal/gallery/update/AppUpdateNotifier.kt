@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -25,6 +24,7 @@ object AppUpdateNotifier {
     const val CHANNEL_ID = "nizhal_app_updates"
     const val NOTIFICATION_ID = 4101
     const val EXTRA_SHOW_UPDATE_DIALOG = "com.nizhal.gallery.extra.SHOW_UPDATE_DIALOG"
+    const val EXTRA_OPEN_RELEASE_URL = "com.nizhal.gallery.extra.OPEN_RELEASE_URL"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -53,10 +53,7 @@ object AppUpdateNotifier {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
 
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_SHOW_UPDATE_DIALOG, true)
-        }
+        val openAppIntent = createUpdateMainIntent(context)
         val contentPendingIntent = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID,
@@ -77,7 +74,8 @@ object AppUpdateNotifier {
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
 
         if (GitHubReleaseParser.isValidHttpsReleaseUrl(release.htmlUrl)) {
-            val downloadIntent = Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl))
+            // Explicit MainActivity target avoids implicit PendingIntent interception vulnerabilities.
+            val downloadIntent = createUpdateMainIntent(context, release.htmlUrl)
             val downloadPendingIntent = PendingIntent.getActivity(
                 context,
                 NOTIFICATION_ID + 1,
@@ -95,6 +93,16 @@ object AppUpdateNotifier {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
             true
         }.getOrDefault(false)
+    }
+
+    private fun createUpdateMainIntent(context: Context, releaseUrl: String? = null): Intent {
+        return Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_SHOW_UPDATE_DIALOG, true)
+            if (releaseUrl != null) {
+                putExtra(EXTRA_OPEN_RELEASE_URL, releaseUrl)
+            }
+        }
     }
 
     fun isNetworkConnected(context: Context): Boolean {
