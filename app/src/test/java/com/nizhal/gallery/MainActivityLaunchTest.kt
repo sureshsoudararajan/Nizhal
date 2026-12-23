@@ -30,7 +30,7 @@ class MainActivityLaunchTest {
 
         composeRule.onNodeWithText("Permission Required").assertIsDisplayed()
         composeRule.onNodeWithText("Albums").assertIsDisplayed()
-        composeRule.onNodeWithText("Manage").assertIsDisplayed()
+        composeRule.onNodeWithText("Smart").assertIsDisplayed()
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
 
         composeRule.onNodeWithText("Settings").performClick()

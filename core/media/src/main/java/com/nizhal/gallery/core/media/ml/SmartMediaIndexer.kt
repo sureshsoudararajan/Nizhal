@@ -403,11 +403,11 @@ internal class SmartMediaIndexer(
         if (baseMatches && tokens["ERR"] == "1") {
             return MlTaskPlan(false, false, false, false, false)
         }
-        val needHash = !baseMatches || existing?.dHashHex.isNullOrEmpty()
+        val needHash = !baseMatches || existing.dHashHex.isNullOrEmpty()
         val wantQuality = prefs.mlQualityAndDocumentsEnabled || prefs.mlDuplicatesEnabled
-        val needQuality = wantQuality && (!baseMatches || existing?.blurScore == null || tokens["Q"] != QUALITY_ALGO_VERSION)
+        val needQuality = wantQuality && (!baseMatches || existing.blurScore == null || tokens["Q"] != QUALITY_ALGO_VERSION)
         val wantVisual = prefs.mlDuplicatesEnabled && visualCapVersion != null
-        val needVisual = wantVisual && (!baseMatches || existing?.visualEmbedding == null || tokens["V"] != visualCapVersion)
+        val needVisual = wantVisual && (!baseMatches || existing.visualEmbedding == null || tokens["V"] != visualCapVersion)
         val wantLabels = (prefs.mlLabelsEnabled || prefs.mlQualityAndDocumentsEnabled) && labelCapVersion != null
         val needLabels = wantLabels && (!baseMatches || tokens["L"] != labelCapVersion)
         val wantFaces = prefs.mlPeopleEnabled && faceCapVersion != null
