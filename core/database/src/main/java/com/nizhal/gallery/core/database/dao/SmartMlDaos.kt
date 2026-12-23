@@ -27,7 +27,8 @@ interface MlIndexedMediaDao {
     suspend fun upsert(entity: MlIndexedMediaEntity)
 
     @Query(
-        "SELECT * FROM ml_indexed_media WHERE isVaultMedia = 0 AND LOWER(labelsCsv) LIKE '%' || LOWER(:query) || '%'"
+        "SELECT * FROM ml_indexed_media WHERE isVaultMedia = 0 AND " +
+            "(LOWER(labelsCsv) LIKE '%|' || LOWER(:query) || '|%' OR LOWER(labelsCsv) LIKE '%|' || LOWER(:query) || ' %' OR LOWER(labelsCsv) LIKE '% ' || LOWER(:query) || '|%')"
     )
     suspend fun searchPublicByLabel(query: String): List<MlIndexedMediaEntity>
 
@@ -36,6 +37,9 @@ interface MlIndexedMediaDao {
 
     @Query("DELETE FROM ml_indexed_media WHERE mediaKey = :mediaKey")
     suspend fun deleteByMediaKey(mediaKey: String)
+
+    @Query("DELETE FROM ml_indexed_media WHERE mediaKey IN (:mediaKeys)")
+    suspend fun deleteByMediaKeys(mediaKeys: List<String>)
 
     @Query("DELETE FROM ml_indexed_media WHERE isVaultMedia = 1")
     suspend fun deleteVaultIndexed()
@@ -99,6 +103,9 @@ interface MlFaceDao {
 
     @Query("DELETE FROM ml_faces WHERE mediaKey = :mediaKey")
     suspend fun deleteByMediaKey(mediaKey: String)
+
+    @Query("DELETE FROM ml_faces WHERE mediaKey IN (:mediaKeys)")
+    suspend fun deleteByMediaKeys(mediaKeys: List<String>)
 
     @Query("DELETE FROM ml_faces WHERE isVaultMedia = 1")
     suspend fun deleteVaultFaces()

@@ -1,7 +1,10 @@
 package com.nizhal.gallery.core.media.ml
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RectF
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -12,93 +15,168 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 
 @Singleton
 class MlTfliteInferenceEngine @Inject constructor() {
 
-    private data class CachedInterpreter(val lastModified: Long, val length: Long, val interpreter: Interpreter)
+    private data class CachedInterpreter(
+        val lastModified: Long,
+        val length: Long,
+        val interpreter: Interpreter,
+        var floatInputBuffer: ByteBuffer? = null,
+        var uint8InputBuffer: ByteBuffer? = null,
+        var pixelScratch: IntArray? = null
+    ) {
+        fun obtainFloatBuffer(width: Int, height: Int): ByteBuffer {
+            val needed = width * height * 3 * Float.SIZE_BYTES
+            val current = floatInputBuffer
+            if (current != null && current.capacity() == needed) {
+                current.clear()
+                return current
+            }
+            return ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder()).also {
+                floatInputBuffer = it
+            }
+        }
+
+        fun obtainUint8Buffer(width: Int, height: Int): ByteBuffer {
+            val needed = width * height * 3
+            val current = uint8InputBuffer
+            if (current != null && current.capacity() == needed) {
+                current.clear()
+                return current
+            }
+            return ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder()).also {
+                uint8InputBuffer = it
+            }
+        }
+
+        fun obtainPixels(count: Int): IntArray {
+            val current = pixelScratch
+            if (current != null && current.size == count) return current
+            return IntArray(count).also { pixelScratch = it }
+        }
+    }
+
+    private data class CachedLabels(val lastModified: Long, val length: Long, val labels: List<String>)
+
+    private data class LetterboxResult(val bitmap: Bitmap, val padX: Float, val padY: Float, val recycledNeeded: Boolean)
 
     private val interpreters = ConcurrentHashMap<String, CachedInterpreter>()
+    private val labelCaches = ConcurrentHashMap<String, CachedLabels>()
     private val locks = ConcurrentHashMap<String, Any>()
-
-    @Volatile
-    private var cachedLabels: List<String>? = null
 
     fun detectFaces(bitmap: Bitmap, modelFile: File): List<DetectedFaceBox> {
         if (!modelFile.isFile || modelFile.length() == 0L) return emptyList()
-        return runWithInterpreter(modelFile) { interpreter ->
-            val scaled = Bitmap.createScaledBitmap(bitmap, BLAZEFACE_INPUT_SIZE, BLAZEFACE_INPUT_SIZE, true)
+        return runWithCachedInterpreter(modelFile) { cached ->
+            val interpreter = cached.interpreter
+            val inShape = interpreter.getInputTensor(0).shape()
+            val inputSize = if (inShape.size >= 3 && inShape[1] > 0) inShape[1] else BLAZEFACE_FULL_INPUT_SIZE
+            val letterbox = createLetterboxedBitmap(bitmap, inputSize)
             try {
-                val inputBuffer = bitmapToFloatBuffer(
-                    bitmap = scaled,
-                    width = BLAZEFACE_INPUT_SIZE,
-                    height = BLAZEFACE_INPUT_SIZE,
+                val inputBuffer = fillFloatBuffer(
+                    buffer = cached.obtainFloatBuffer(inputSize, inputSize),
+                    pixels = cached.obtainPixels(inputSize * inputSize),
+                    bitmap = letterbox.bitmap,
+                    width = inputSize,
+                    height = inputSize,
                     mean = 127.5f,
                     std = 127.5f
                 )
-                val regressors = Array(1) { Array(BLAZEFACE_ANCHORS) { FloatArray(BLAZEFACE_REGRESSOR_DIM) } }
-                val classificators = Array(1) { Array(BLAZEFACE_ANCHORS) { FloatArray(1) } }
-                val outputs = mapOf(0 to regressors, 1 to classificators)
+                val out0Shape = interpreter.getOutputTensor(0).shape()
+                val out1Shape = interpreter.getOutputTensor(1).shape()
+                val regressorIdx = if (out0Shape.isNotEmpty() && out0Shape.last() >= 16) 0 else 1
+                val classifierIdx = 1 - regressorIdx
+                val regShape = if (regressorIdx == 0) out0Shape else out1Shape
+                val clsShape = if (classifierIdx == 0) out0Shape else out1Shape
+                val anchorCount = if (regShape.size >= 2 && regShape[1] > 0) regShape[1] else BLAZEFACE_FULL_ANCHORS
+                val regDim = if (regShape.isNotEmpty() && regShape.last() > 0) regShape.last() else BLAZEFACE_REGRESSOR_DIM
+                val clsDim = if (clsShape.isNotEmpty() && clsShape.last() > 0) clsShape.last() else 1
+
+                val regressors = Array(1) { Array(anchorCount) { FloatArray(regDim) } }
+                val classificators = Array(1) { Array(anchorCount) { FloatArray(clsDim) } }
+                val outputs = mapOf(regressorIdx to regressors, classifierIdx to classificators)
                 interpreter.runForMultipleInputsOutputs(arrayOf(inputBuffer), outputs)
                 PeopleClusteringEngine.decodeBlazeFaceDetections(
                     regressors = regressors[0],
-                    classificators = classificators[0]
+                    classificators = classificators[0],
+                    letterboxPadX = letterbox.padX,
+                    letterboxPadY = letterbox.padY
                 )
             } finally {
-                if (scaled !== bitmap) scaled.recycle()
+                if (letterbox.recycledNeeded && letterbox.bitmap !== bitmap) letterbox.bitmap.recycle()
             }
         } ?: emptyList()
     }
 
     fun extractFaceEmbedding(bitmap: Bitmap, box: DetectedFaceBox, modelFile: File): FloatArray? {
         if (!modelFile.isFile || modelFile.length() == 0L) return null
-        val crop = cropFaceBitmap(bitmap, box) ?: return null
+        val aligned = cropAlignedFaceBitmap(bitmap, box, MOBILEFACENET_INPUT_SIZE) ?: return null
         return try {
-            val scaled = Bitmap.createScaledBitmap(crop, MOBILEFACENET_INPUT_SIZE, MOBILEFACENET_INPUT_SIZE, true)
-            try {
-                runWithInterpreter(modelFile) { interpreter ->
-                    val inputBuffer = bitmapToFloatBuffer(
-                        bitmap = scaled,
-                        width = MOBILEFACENET_INPUT_SIZE,
-                        height = MOBILEFACENET_INPUT_SIZE,
+            runWithCachedInterpreter(modelFile) { cached ->
+                val interpreter = cached.interpreter
+                val inShape = interpreter.getInputTensor(0).shape()
+                val inputSize = if (inShape.size >= 3 && inShape[1] > 0) inShape[1] else MOBILEFACENET_INPUT_SIZE
+                val inputBitmap = if (aligned.width == inputSize && aligned.height == inputSize) {
+                    aligned
+                } else {
+                    Bitmap.createScaledBitmap(aligned, inputSize, inputSize, true)
+                }
+                try {
+                    val inputBuffer = fillFloatBuffer(
+                        buffer = cached.obtainFloatBuffer(inputSize, inputSize),
+                        pixels = cached.obtainPixels(inputSize * inputSize),
+                        bitmap = inputBitmap,
+                        width = inputSize,
+                        height = inputSize,
                         mean = 127.5f,
                         std = 128.0f
                     )
-                    val output = Array(1) { FloatArray(MOBILEFACENET_EMBED_DIM) }
+                    val outShape = interpreter.getOutputTensor(0).shape()
+                    val outDim = if (outShape.isNotEmpty() && outShape.last() > 0) outShape.last() else MOBILEFACENET_EMBED_DIM
+                    val output = Array(1) { FloatArray(outDim) }
                     interpreter.run(inputBuffer, output)
                     MlVectorMath.l2Normalize(output[0])
+                } finally {
+                    if (inputBitmap !== aligned) inputBitmap.recycle()
                 }
-            } finally {
-                if (scaled !== crop) scaled.recycle()
             }
         } finally {
-            if (crop !== bitmap) crop.recycle()
+            if (aligned !== bitmap) aligned.recycle()
         }
     }
 
     fun extractVisualEmbedding(bitmap: Bitmap, modelFile: File): FloatArray? {
         if (!modelFile.isFile || modelFile.length() == 0L) return null
-        val scaled = Bitmap.createScaledBitmap(bitmap, MOBILENET_INPUT_SIZE, MOBILENET_INPUT_SIZE, true)
-        return try {
-            runWithInterpreter(modelFile) { interpreter ->
-                val inputBuffer = bitmapToFloatBuffer(
+        return runWithCachedInterpreter(modelFile) { cached ->
+            val interpreter = cached.interpreter
+            val inShape = interpreter.getInputTensor(0).shape()
+            val inputSize = if (inShape.size >= 3 && inShape[1] > 0) inShape[1] else MOBILENET_INPUT_SIZE
+            val scaled = Bitmap.createScaledBitmap(bitmap, inputSize, inputSize, true)
+            try {
+                val inputBuffer = fillFloatBuffer(
+                    buffer = cached.obtainFloatBuffer(inputSize, inputSize),
+                    pixels = cached.obtainPixels(inputSize * inputSize),
                     bitmap = scaled,
-                    width = MOBILENET_INPUT_SIZE,
-                    height = MOBILENET_INPUT_SIZE,
+                    width = inputSize,
+                    height = inputSize,
                     mean = 0f,
                     std = 255f
                 )
                 val outShape = interpreter.getOutputTensor(0).shape()
-                val outDim = if (outShape.isNotEmpty()) outShape.last() else DEFAULT_VISUAL_EMBED_DIM
+                val outDim = if (outShape.isNotEmpty() && outShape.last() > 0) outShape.last() else DEFAULT_VISUAL_EMBED_DIM
                 val output = Array(1) { FloatArray(outDim) }
                 interpreter.run(inputBuffer, output)
                 MlVectorMath.l2Normalize(output[0])
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
             }
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
         }
     }
 
@@ -106,44 +184,77 @@ class MlTfliteInferenceEngine @Inject constructor() {
         if (!modelFile.isFile || modelFile.length() == 0L) return emptyList()
         val labels = loadOrExtractLabels(modelFile)
         if (labels.isEmpty()) return emptyList()
-        val scaled = Bitmap.createScaledBitmap(bitmap, EFFICIENTNET_INPUT_SIZE, EFFICIENTNET_INPUT_SIZE, true)
-        return try {
-            runWithInterpreter(modelFile) { interpreter ->
-                val inputBuffer = bitmapToUint8Buffer(scaled, EFFICIENTNET_INPUT_SIZE, EFFICIENTNET_INPUT_SIZE)
-                val outShape = interpreter.getOutputTensor(0).shape()
-                val numClasses = if (outShape.isNotEmpty()) outShape.last() else labels.size
-                val output = Array(1) { ByteArray(numClasses) }
-                interpreter.run(inputBuffer, output)
-                val scores = output[0]
-                val maxIdx = minOf(scores.size, labels.size)
+        return runWithCachedInterpreter(modelFile) { cached ->
+            val interpreter = cached.interpreter
+            val inputTensor = interpreter.getInputTensor(0)
+            val inShape = inputTensor.shape()
+            val inputSize = if (inShape.size >= 3 && inShape[1] > 0) inShape[1] else EFFICIENTNET_DEFAULT_INPUT_SIZE
+            val isFloatInput = inputTensor.dataType() == DataType.FLOAT32
+            val scaled = Bitmap.createScaledBitmap(bitmap, inputSize, inputSize, true)
+            try {
+                val inputBuffer = if (isFloatInput) {
+                    fillFloatBuffer(
+                        buffer = cached.obtainFloatBuffer(inputSize, inputSize),
+                        pixels = cached.obtainPixels(inputSize * inputSize),
+                        bitmap = scaled,
+                        width = inputSize,
+                        height = inputSize,
+                        mean = 127.0f,
+                        std = 128.0f
+                    )
+                } else {
+                    fillUint8Buffer(
+                        buffer = cached.obtainUint8Buffer(inputSize, inputSize),
+                        pixels = cached.obtainPixels(inputSize * inputSize),
+                        bitmap = scaled,
+                        width = inputSize,
+                        height = inputSize
+                    )
+                }
+                val outTensor = interpreter.getOutputTensor(0)
+                val outShape = outTensor.shape()
+                val numClasses = if (outShape.isNotEmpty() && outShape.last() > 0) outShape.last() else labels.size
+                val probs = if (outTensor.dataType() == DataType.FLOAT32) {
+                    val output = Array(1) { FloatArray(numClasses) }
+                    interpreter.run(inputBuffer, output)
+                    output[0]
+                } else {
+                    val output = Array(1) { ByteArray(numClasses) }
+                    interpreter.run(inputBuffer, output)
+                    val qParams = outTensor.quantizationParams()
+                    val scale = if (qParams.scale > 0f) qParams.scale else (1.0f / 256.0f)
+                    val zeroPoint = qParams.zeroPoint
+                    val scores = output[0]
+                    FloatArray(scores.size) { idx ->
+                        val raw = if (outTensor.dataType() == DataType.INT8) {
+                            scores[idx].toInt()
+                        } else {
+                            scores[idx].toInt() and 0xFF
+                        }
+                        ((raw - zeroPoint) * scale).coerceIn(0f, 1f)
+                    }
+                }
+                val maxIdx = minOf(probs.size, labels.size)
                 (0 until maxIdx)
                     .asSequence()
-                    .map { index ->
-                        val prob = (scores[index].toInt() and 0xFF) / 256.0f
-                        ScoredImageLabel(labels[index], prob)
-                    }
+                    .map { index -> ScoredImageLabel(labels[index], probs[index]) }
                     .sortedByDescending { it.confidence }
                     .take(topK)
                     .toList()
-            } ?: emptyList()
-        } finally {
-            if (scaled !== bitmap) scaled.recycle()
-        }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+        } ?: emptyList()
     }
 
     fun cropFaceToJpegBytes(bitmap: Bitmap, box: DetectedFaceBox, targetFile: File): String? {
-        val crop = cropFaceBitmap(bitmap, box) ?: return null
+        val crop = cropAlignedFaceBitmap(bitmap, box, FACE_THUMB_SIZE) ?: return null
         return try {
-            val thumb = Bitmap.createScaledBitmap(crop, FACE_THUMB_SIZE, FACE_THUMB_SIZE, true)
-            try {
-                targetFile.parentFile?.mkdirs()
-                val baos = ByteArrayOutputStream()
-                thumb.compress(Bitmap.CompressFormat.JPEG, 86, baos)
-                targetFile.writeBytes(baos.toByteArray())
-                targetFile.absolutePath
-            } finally {
-                if (thumb !== crop) thumb.recycle()
-            }
+            targetFile.parentFile?.mkdirs()
+            val baos = ByteArrayOutputStream()
+            crop.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+            targetFile.writeBytes(baos.toByteArray())
+            targetFile.absolutePath
         } catch (_: Throwable) {
             null
         } finally {
@@ -156,39 +267,45 @@ class MlTfliteInferenceEngine @Inject constructor() {
             runCatching { entry.interpreter.close() }
         }
         interpreters.clear()
-        cachedLabels = null
+        labelCaches.clear()
     }
 
-    private fun <T> runWithInterpreter(modelFile: File, block: (Interpreter) -> T): T? {
+    private fun <T> runWithCachedInterpreter(modelFile: File, block: (CachedInterpreter) -> T): T? {
         val key = modelFile.absolutePath
         val lock = locks.getOrPut(key) { Any() }
         return synchronized(lock) {
             runCatching {
-                val interpreter = getOrCreateInterpreter(modelFile)
-                block(interpreter)
+                val cached = getOrCreateInterpreter(modelFile)
+                block(cached)
             }.getOrNull()
         }
     }
 
-    private fun getOrCreateInterpreter(modelFile: File): Interpreter {
+    private fun getOrCreateInterpreter(modelFile: File): CachedInterpreter {
         val key = modelFile.absolutePath
         val lastMod = modelFile.lastModified()
         val len = modelFile.length()
         val existing = interpreters[key]
         if (existing != null && existing.lastModified == lastMod && existing.length == len) {
-            return existing.interpreter
+            return existing
         }
         existing?.let { runCatching { it.interpreter.close() } }
         val options = Interpreter.Options().apply {
-            numThreads = 2
+            numThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         }
         val created = Interpreter(modelFile, options)
-        interpreters[key] = CachedInterpreter(lastMod, len, created)
-        return created
+        return CachedInterpreter(lastMod, len, created).also {
+            interpreters[key] = it
+        }
     }
 
     private fun loadOrExtractLabels(modelFile: File): List<String> {
-        cachedLabels?.let { return it }
+        val key = modelFile.absolutePath
+        val lastMod = modelFile.lastModified()
+        val len = modelFile.length()
+        labelCaches[key]?.takeIf { it.lastModified == lastMod && it.length == len }?.let {
+            return it.labels
+        }
         val extracted = runCatching {
             ZipInputStream(FileInputStream(modelFile)).use { zip ->
                 var entry = zip.nextEntry
@@ -209,21 +326,100 @@ class MlTfliteInferenceEngine @Inject constructor() {
             }
         }.getOrDefault(emptyList())
         if (extracted.isNotEmpty()) {
-            cachedLabels = extracted
+            labelCaches[key] = CachedLabels(lastMod, len, extracted)
         }
         return extracted
     }
 
+    private fun createLetterboxedBitmap(source: Bitmap, targetSize: Int): LetterboxResult {
+        val w = source.width
+        val h = source.height
+        if (w <= 0 || h <= 0) {
+            return LetterboxResult(source, 0f, 0f, false)
+        }
+        if (w == h) {
+            val scaled = if (w == targetSize) source else Bitmap.createScaledBitmap(source, targetSize, targetSize, true)
+            return LetterboxResult(scaled, 0f, 0f, scaled !== source)
+        }
+        val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.BLACK)
+        val scale = min(targetSize.toFloat() / w.toFloat(), targetSize.toFloat() / h.toFloat())
+        val drawW = w * scale
+        val drawH = h * scale
+        val left = (targetSize - drawW) / 2f
+        val top = (targetSize - drawH) / 2f
+        val dst = RectF(left, top, left + drawW, top + drawH)
+        canvas.drawBitmap(source, null, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+        return LetterboxResult(
+            bitmap = out,
+            padX = left / targetSize.toFloat(),
+            padY = top / targetSize.toFloat(),
+            recycledNeeded = true
+        )
+    }
+
     companion object {
-        private const val BLAZEFACE_INPUT_SIZE = 128
-        private const val BLAZEFACE_ANCHORS = 896
+        private const val BLAZEFACE_FULL_INPUT_SIZE = 192
+        private const val BLAZEFACE_FULL_ANCHORS = 2304
         private const val BLAZEFACE_REGRESSOR_DIM = 16
         private const val MOBILEFACENET_INPUT_SIZE = 112
         private const val MOBILEFACENET_EMBED_DIM = 192
         private const val MOBILENET_INPUT_SIZE = 224
         private const val DEFAULT_VISUAL_EMBED_DIM = 1024
-        private const val EFFICIENTNET_INPUT_SIZE = 224
+        private const val EFFICIENTNET_DEFAULT_INPUT_SIZE = 260
         private const val FACE_THUMB_SIZE = 128
+
+        /**
+         * Produces an eye-aligned face crop using BlazeFace eye keypoints (rotating the eye line
+         * horizontal and scaling inter-eye distance to ~36% of the output width), dramatically
+         * improving MobileFaceNet embedding consistency. Falls back to padded bbox crop if
+         * keypoints are absent or degenerate.
+         */
+        fun cropAlignedFaceBitmap(source: Bitmap, box: DetectedFaceBox, outputSize: Int): Bitmap? {
+            if (source.width <= 0 || source.height <= 0 || outputSize <= 0) return null
+            val rEye = box.rightEye
+            val lEye = box.leftEye
+            if (rEye != null && lEye != null) {
+                val rX = rEye.x * source.width
+                val rY = rEye.y * source.height
+                val lX = lEye.x * source.width
+                val lY = lEye.y * source.height
+                val dx = lX - rX
+                val dy = lY - rY
+                val eyeDist = hypot(dx, dy)
+                if (eyeDist >= 4f) {
+                    val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    if (angleDeg in -65f..65f) {
+                        val aligned = runCatching {
+                            val out = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
+                            val canvas = Canvas(out)
+                            val eyesCenterX = (rX + lX) * 0.5f
+                            val eyesCenterY = (rY + lY) * 0.5f
+                            val desiredEyeDist = outputSize * 0.36f
+                            val scale = desiredEyeDist / eyeDist
+                            val matrix = Matrix().apply {
+                                postTranslate(-eyesCenterX, -eyesCenterY)
+                                postRotate(-angleDeg)
+                                postScale(scale, scale)
+                                postTranslate(outputSize * 0.5f, outputSize * 0.38f)
+                            }
+                            canvas.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                            out
+                        }.getOrNull()
+                        if (aligned != null) return aligned
+                    }
+                }
+            }
+            val crop = cropFaceBitmap(source, box) ?: return null
+            return if (crop.width == outputSize && crop.height == outputSize) {
+                crop
+            } else {
+                Bitmap.createScaledBitmap(crop, outputSize, outputSize, true).also {
+                    if (crop !== source && crop !== it) crop.recycle()
+                }
+            }
+        }
 
         fun cropFaceBitmap(source: Bitmap, box: DetectedFaceBox): Bitmap? {
             if (source.width <= 0 || source.height <= 0) return null
@@ -231,8 +427,8 @@ class MlTfliteInferenceEngine @Inject constructor() {
             val height = source.height.toFloat()
             val boxW = (box.right - box.left) * width
             val boxH = (box.bottom - box.top) * height
-            val marginX = boxW * 0.2f
-            val marginY = boxH * 0.2f
+            val marginX = boxW * 0.22f
+            val marginY = boxH * 0.22f
             val rect = RectF(
                 max(0f, box.left * width - marginX),
                 max(0f, box.top * height - marginY),
@@ -269,13 +465,18 @@ class MlTfliteInferenceEngine @Inject constructor() {
 
         fun hammingDistance(a: Long, b: Long): Int = java.lang.Long.bitCount(a xor b)
 
+        /**
+         * Computes a bokeh-resistant sharpness score using a 3x3 tiled Laplacian variance
+         * at normalized resolution (max 256 px), returning the 75th-percentile tile variance
+         * so sharp subjects against soft backgrounds or skies are not misclassified as blurry.
+         */
         fun computeLaplacianVariance(bitmap: Bitmap): Double {
             val maxDim = 256
             val scale = maxOf(bitmap.width, bitmap.height)
             val target = if (scale > maxDim && scale > 0) {
                 val factor = maxDim.toFloat() / scale.toFloat()
-                val w = (bitmap.width * factor).toInt().coerceAtLeast(3)
-                val h = (bitmap.height * factor).toInt().coerceAtLeast(3)
+                val w = (bitmap.width * factor).toInt().coerceAtLeast(6)
+                val h = (bitmap.height * factor).toInt().coerceAtLeast(6)
                 Bitmap.createScaledBitmap(bitmap, w, h, true)
             } else {
                 bitmap
@@ -283,59 +484,161 @@ class MlTfliteInferenceEngine @Inject constructor() {
             return try {
                 val w = target.width
                 val h = target.height
-                if (w < 3 || h < 3) return 0.0
+                if (w < 6 || h < 6) return 0.0
                 val pixels = IntArray(w * h)
                 target.getPixels(pixels, 0, w, 0, 0, w, h)
                 val gray = DoubleArray(w * h) { idx ->
                     val c = pixels[idx]
                     0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
                 }
-                var sum = 0.0
-                var sumSq = 0.0
-                var count = 0
-                for (y in 1 until (h - 1)) {
-                    val row = y * w
-                    for (x in 1 until (w - 1)) {
-                        val idx = row + x
-                        val lap = -4.0 * gray[idx] +
-                            gray[idx - 1] +
-                            gray[idx + 1] +
-                            gray[idx - w] +
-                            gray[idx + w]
-                        sum += lap
-                        sumSq += lap * lap
-                        count++
+                val tileW = (w - 2) / 3
+                val tileH = (h - 2) / 3
+                if (tileW < 2 || tileH < 2) {
+                    return tileLaplacianVariance(gray, w, 1, w - 1, 1, h - 1)
+                }
+                val tileVariances = ArrayList<Double>(9)
+                for (ty in 0 until 3) {
+                    val yStart = 1 + ty * tileH
+                    val yEnd = if (ty == 2) h - 1 else yStart + tileH
+                    for (tx in 0 until 3) {
+                        val xStart = 1 + tx * tileW
+                        val xEnd = if (tx == 2) w - 1 else xStart + tileW
+                        tileVariances.add(tileLaplacianVariance(gray, w, xStart, xEnd, yStart, yEnd))
                     }
                 }
-                if (count == 0) return 0.0
-                val mean = sum / count
-                (sumSq / count) - (mean * mean)
+                tileVariances.sort()
+                // 75th percentile (index 6 of 0..8) focuses on the sharpest third of regions
+                tileVariances[6]
             } finally {
                 if (target !== bitmap) target.recycle()
             }
         }
 
-        private fun bitmapToFloatBuffer(bitmap: Bitmap, width: Int, height: Int, mean: Float, std: Float): ByteBuffer {
-            val buffer = ByteBuffer.allocateDirect(width * height * 3 * Float.SIZE_BYTES)
-                .order(ByteOrder.nativeOrder())
-            val pixels = IntArray(width * height)
+        private fun tileLaplacianVariance(gray: DoubleArray, stride: Int, xStart: Int, xEnd: Int, yStart: Int, yEnd: Int): Double {
+            var sum = 0.0
+            var sumSq = 0.0
+            var count = 0
+            for (y in yStart until yEnd) {
+                val row = y * stride
+                for (x in xStart until xEnd) {
+                    val idx = row + x
+                    val lap = -4.0 * gray[idx] +
+                        gray[idx - 1] +
+                        gray[idx + 1] +
+                        gray[idx - stride] +
+                        gray[idx + stride]
+                    sum += lap
+                    sumSq += lap * lap
+                    count++
+                }
+            }
+            if (count == 0) return 0.0
+            val mean = sum / count
+            return ((sumSq / count) - (mean * mean)).coerceAtLeast(0.0)
+        }
+
+        /**
+         * Conservative visual heuristic for scanned pages/receipts/white-background documents:
+         * requires predominantly bright neutral paper pixels (including margins), very low
+         * skin-tone and high-saturation content (avoiding human portraits against light walls),
+         * and crisp text-like horizontal edge transitions.
+         */
+        fun isVisualDocumentCandidate(bitmap: Bitmap): Boolean {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w < 64 || h < 64) return false
+            val targetW = 96
+            val targetH = ((96f * h.toFloat()) / w.toFloat()).toInt().coerceIn(64, 144)
+            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            return try {
+                val pixels = IntArray(targetW * targetH)
+                scaled.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                var brightNeutralCount = 0
+                var borderTotal = 0
+                var borderBrightNeutral = 0
+                var skinCount = 0
+                var saturatedCount = 0
+                var edgeCount = 0
+                val total = pixels.size
+                val borderX = (targetW * 0.08f).toInt().coerceAtLeast(3)
+                val borderY = (targetH * 0.08f).toInt().coerceAtLeast(3)
+                for (y in 0 until targetH) {
+                    val row = y * targetW
+                    val inBorderY = y < borderY || y >= targetH - borderY
+                    for (x in 0 until targetW) {
+                        val c = pixels[row + x]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        val maxC = maxOf(r, g, b)
+                        val minC = minOf(r, g, b)
+                        val lum = (299 * r + 587 * g + 114 * b) / 1000
+                        val isBrightNeutral = lum >= 190 && (maxC - minC) <= 24
+                        if (isBrightNeutral) {
+                            brightNeutralCount++
+                        }
+                        if (inBorderY || x < borderX || x >= targetW - borderX) {
+                            borderTotal++
+                            if (isBrightNeutral) borderBrightNeutral++
+                        }
+                        if (maxC - minC >= 65) {
+                            saturatedCount++
+                        }
+                        // YCbCr skin-tone cluster guard to avoid flagging portraits on white walls
+                        if (lum >= 60) {
+                            val cb = 128 + ((-169 * r - 331 * g + 500 * b) / 1000)
+                            val cr = 128 + ((500 * r - 419 * g - 81 * b) / 1000)
+                            if (cb in 77..127 && cr in 133..173) {
+                                skinCount++
+                            }
+                        }
+                        if (x + 1 < targetW) {
+                            val rightLum = luminance(pixels[row + x + 1])
+                            if (kotlin.math.abs(lum - rightLum) >= 45) edgeCount++
+                        }
+                    }
+                }
+                val paperRatio = brightNeutralCount.toFloat() / total.toFloat()
+                val borderPaperRatio = if (borderTotal > 0) borderBrightNeutral.toFloat() / borderTotal.toFloat() else 0f
+                val skinRatio = skinCount.toFloat() / total.toFloat()
+                val saturatedRatio = saturatedCount.toFloat() / total.toFloat()
+                val edgeRatio = edgeCount.toFloat() / total.toFloat()
+                paperRatio >= 0.62f &&
+                    borderPaperRatio >= 0.45f &&
+                    skinRatio <= 0.06f &&
+                    saturatedRatio <= 0.12f &&
+                    edgeRatio in 0.05f..0.35f
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+        }
+
+        private fun fillFloatBuffer(
+            buffer: ByteBuffer,
+            pixels: IntArray,
+            bitmap: Bitmap,
+            width: Int,
+            height: Int,
+            mean: Float,
+            std: Float
+        ): ByteBuffer {
+            buffer.clear()
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val invStd = 1.0f / std
             for (pixel in pixels) {
                 val r = ((pixel shr 16) and 0xFF).toFloat()
                 val g = ((pixel shr 8) and 0xFF).toFloat()
                 val b = (pixel and 0xFF).toFloat()
-                buffer.putFloat((r - mean) / std)
-                buffer.putFloat((g - mean) / std)
-                buffer.putFloat((b - mean) / std)
+                buffer.putFloat((r - mean) * invStd)
+                buffer.putFloat((g - mean) * invStd)
+                buffer.putFloat((b - mean) * invStd)
             }
             buffer.rewind()
             return buffer
         }
 
-        private fun bitmapToUint8Buffer(bitmap: Bitmap, width: Int, height: Int): ByteBuffer {
-            val buffer = ByteBuffer.allocateDirect(width * height * 3)
-                .order(ByteOrder.nativeOrder())
-            val pixels = IntArray(width * height)
+        private fun fillUint8Buffer(buffer: ByteBuffer, pixels: IntArray, bitmap: Bitmap, width: Int, height: Int): ByteBuffer {
+            buffer.clear()
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
             for (pixel in pixels) {
                 buffer.put(((pixel shr 16) and 0xFF).toByte())

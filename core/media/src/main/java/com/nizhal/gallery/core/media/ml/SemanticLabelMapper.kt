@@ -12,6 +12,17 @@ data class MappedLabelsResult(val searchableTags: Set<String>, val isDocumentCan
  */
 object SemanticLabelMapper {
 
+    val PRIMARY_CATEGORIES: List<String> = listOf(
+        "beach",
+        "food",
+        "nature",
+        "animal",
+        "vehicle",
+        "document",
+        "building",
+        "tech"
+    )
+
     private val conceptKeywords: Map<String, Set<String>> = mapOf(
         "beach" to setOf(
             "seashore",
@@ -22,10 +33,13 @@ object SemanticLabelMapper {
             "breakwater",
             "snorkel",
             "bikini",
-            "sunglass",
             "surfboard",
             "catamaran",
-            "pier"
+            "pier",
+            "coral reef",
+            "canoe",
+            "speedboat",
+            "lighthouse"
         ),
         "food" to setOf(
             "pizza",
@@ -66,8 +80,14 @@ object SemanticLabelMapper {
             "bell pepper",
             "artichoke",
             "granny smith",
-            "strawberry",
-            "red wine"
+            "red wine",
+            "spaghetti",
+            "sandwich",
+            "taco",
+            "waffle",
+            "pancake",
+            "cookie",
+            "muffin"
         ),
         "document" to setOf(
             "menu",
@@ -77,17 +97,24 @@ object SemanticLabelMapper {
             "comic book",
             "envelope",
             "newspaper",
-            "packet",
             "crossword",
+            "web site",
+            "scoreboard"
+        ),
+        "tech" to setOf(
             "monitor",
             "screen",
             "desktop computer",
             "laptop",
-            "web site",
-            "rule",
-            "rubber eraser",
-            "fountain pen",
-            "ballpoint"
+            "keyboard",
+            "mouse",
+            "cellular telephone",
+            "smartphone",
+            "television",
+            "tablet",
+            "headphone",
+            "camera",
+            "digital watch"
         ),
         "nature" to setOf(
             "alp",
@@ -103,7 +130,13 @@ object SemanticLabelMapper {
             "sunflower",
             "rose",
             "yellow lady's slipper",
-            "rapeseed"
+            "rapeseed",
+            "mountain",
+            "waterfall",
+            "meadow",
+            "park",
+            "sunset",
+            "garden"
         ),
         "animal" to setOf(
             "retriever",
@@ -111,6 +144,10 @@ object SemanticLabelMapper {
             "spaniel",
             "shepherd",
             "poodle",
+            "beagle",
+            "husky",
+            "pug",
+            "corgi",
             "tabby",
             "persian cat",
             "siamese cat",
@@ -125,7 +162,13 @@ object SemanticLabelMapper {
             "goldfish",
             "robin",
             "goose",
-            "duck"
+            "duck",
+            "puppy",
+            "kitten",
+            "horse",
+            "deer",
+            "peacock",
+            "parrot"
         ),
         "vehicle" to setOf(
             "sports car",
@@ -142,11 +185,66 @@ object SemanticLabelMapper {
             "bicycle",
             "streetcar",
             "passenger car",
-            "airliner"
+            "airliner",
+            "train",
+            "locomotive",
+            "bus",
+            "truck",
+            "helicopter"
+        ),
+        "building" to setOf(
+            "castle",
+            "palace",
+            "church",
+            "mosque",
+            "monastery",
+            "stupa",
+            "library",
+            "cinema",
+            "restaurant",
+            "patio",
+            "bridge",
+            "tower",
+            "arch",
+            "skyscraper"
+        ),
+        "people" to setOf(
+            "suit",
+            "groom",
+            "jersey",
+            "sweatshirt",
+            "trench coat",
+            "sunglasses",
+            "mortarboard",
+            "lab coat",
+            "kimono",
+            "sari",
+            "sarong",
+            "bow tie",
+            "cardigan",
+            "fur coat",
+            "gown",
+            "academic gown",
+            "t-shirt",
+            "poncho",
+            "jean",
+            "stole",
+            "apron",
+            "windbreaker",
+            "velvet"
         )
     )
 
-    private val documentStrongKeywords = conceptKeywords.getValue("document")
+    private val documentStrongKeywords = setOf(
+        "menu",
+        "notebook",
+        "binder",
+        "envelope",
+        "newspaper",
+        "crossword"
+    )
+
+    private const val MIN_DOCUMENT_CONFIDENCE = 0.30f
 
     fun expandLabels(scoredLabels: List<ScoredImageLabel>, minConfidence: Float = 0.14f): MappedLabelsResult {
         val tags = linkedSetOf<String>()
@@ -160,15 +258,27 @@ object SemanticLabelMapper {
                 tags.add(token)
             }
             for ((concept, keywords) in conceptKeywords) {
-                if (keywords.any { kw -> clean.contains(kw) }) {
+                if (keywords.any { kw -> matchesKeyword(clean, kw) }) {
                     tags.add(concept)
                 }
             }
-            if (documentStrongKeywords.any { kw -> clean.contains(kw) }) {
+            if (item.confidence >= MIN_DOCUMENT_CONFIDENCE &&
+                documentStrongKeywords.any { kw -> matchesKeyword(clean, kw) }
+            ) {
                 isDocument = true
             }
         }
         return MappedLabelsResult(searchableTags = tags, isDocumentCandidate = isDocument)
+    }
+
+    private fun matchesKeyword(cleanLabel: String, keyword: String): Boolean {
+        if (cleanLabel == keyword) return true
+        val idx = cleanLabel.indexOf(keyword)
+        if (idx < 0) return false
+        val beforeOk = idx == 0 || !cleanLabel[idx - 1].isLetterOrDigit()
+        val endIdx = idx + keyword.length
+        val afterOk = endIdx == cleanLabel.length || !cleanLabel[endIdx].isLetterOrDigit()
+        return beforeOk && afterOk
     }
 
     fun formatCsvForStorage(tags: Set<String>): String {

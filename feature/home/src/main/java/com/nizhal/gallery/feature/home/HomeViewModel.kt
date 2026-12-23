@@ -65,6 +65,8 @@ data class HomeUiState(
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val selectedIds: Set<Long> = emptySet(),
+    val allSelectedFavorites: Boolean = false,
+    val allSelectedPinned: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val processingMessage: UiText? = null,
     val errorMessage: UiText? = null,
@@ -104,6 +106,7 @@ class HomeViewModel @Inject constructor(
     private val isSearchActive = MutableStateFlow(false)
     private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     private val selectedItemsCache = ConcurrentHashMap<Long, MediaItem>()
+    private val selectionFlags = MutableStateFlow(false to false)
     private val processingMessage = MutableStateFlow<UiText?>(null)
     private val errorMessage = MutableStateFlow<UiText?>(null)
     private val pendingMobileConfirmSpec = MutableStateFlow<MlModelSpec?>(null)
@@ -194,13 +197,16 @@ class HomeViewModel @Inject constructor(
         baseStateFlow,
         processingMessage,
         errorMessage,
-        smartSearchFlow
-    ) { base, statusMsg, errMsg, smart ->
+        smartSearchFlow,
+        selectionFlags
+    ) { base, statusMsg, errMsg, smart, flags ->
         HomeUiState(
             activeFilter = base.filter,
             searchQuery = base.query,
             isSearchActive = base.searchOn,
             selectedIds = base.selected,
+            allSelectedFavorites = flags.first,
+            allSelectedPinned = flags.second,
             preferences = base.prefs,
             processingMessage = statusMsg,
             errorMessage = errMsg,
@@ -272,23 +278,27 @@ class HomeViewModel @Inject constructor(
 
     fun toggleSelect(item: MediaItem) {
         val current = selectedIds.value
-        selectedIds.value = if (item.id in current) {
+        val updated = if (item.id in current) {
             selectedItemsCache.remove(item.id)
             current - item.id
         } else {
             selectedItemsCache[item.id] = item
             current + item.id
         }
+        selectedIds.value = updated
+        recomputeSelectionFlags(updated)
     }
 
     fun toggleSelect(mediaId: Long) {
         val current = selectedIds.value
-        selectedIds.value = if (mediaId in current) {
+        val updated = if (mediaId in current) {
             selectedItemsCache.remove(mediaId)
             current - mediaId
         } else {
             current + mediaId
         }
+        selectedIds.value = updated
+        recomputeSelectionFlags(updated)
     }
 
     fun selectAll() {
@@ -299,17 +309,45 @@ class HomeViewModel @Inject constructor(
                 sortOrder = uiState.value.preferences.mediaSortOrder,
                 searchQuery = activeQuery
             )
-            selectedIds.value = ids.toSet()
+            val idSet = ids.toSet()
+            selectedIds.value = idSet
+            recomputeSelectionFlags(idSet)
         }
     }
 
     fun clearSelection() {
         selectedItemsCache.clear()
         selectedIds.value = emptySet()
+        selectionFlags.value = false to false
     }
 
-    private suspend fun resolveSelectedItems(): List<MediaItem> {
-        val ids = selectedIds.value
+    private fun recomputeSelectionFlags(ids: Set<Long>) {
+        if (ids.isEmpty()) {
+            selectionFlags.value = false to false
+            return
+        }
+        val cached = ids.mapNotNull { selectedItemsCache[it] }
+        if (cached.size == ids.size) {
+            selectionFlags.value = cached.all { it.isFavorite } to cached.all { it.isPinned }
+            return
+        }
+        // Populate immediate partial guess while loading missing items
+        if (cached.isNotEmpty()) {
+            selectionFlags.value = cached.all { it.isFavorite } to cached.all { it.isPinned }
+        }
+        viewModelScope.launch {
+            val items = resolveSelectedItemsForIds(ids)
+            if (selectedIds.value == ids) {
+                selectionFlags.value = if (items.isEmpty()) {
+                    false to false
+                } else {
+                    items.all { it.isFavorite } to items.all { it.isPinned }
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveSelectedItemsForIds(ids: Set<Long>): List<MediaItem> {
         if (ids.isEmpty()) return emptyList()
         val cached = ids.mapNotNull { selectedItemsCache[it] }
         val missingIds = ids.filterTo(mutableSetOf()) { !selectedItemsCache.containsKey(it) }
@@ -317,6 +355,14 @@ class HomeViewModel @Inject constructor(
         val loadedMissing = mediaRepository.getMediaItemsByIds(missingIds)
         loadedMissing.forEach { selectedItemsCache[it.id] = it }
         return (cached + loadedMissing).distinctBy { it.id }
+    }
+
+    private suspend fun resolveSelectedItems(): List<MediaItem> = resolveSelectedItemsForIds(selectedIds.value)
+
+    fun setTimelineGrouping(grouping: TimelineGrouping) {
+        viewModelScope.launch {
+            preferencesRepository.updateTimelineGrouping(grouping)
+        }
     }
 
     fun cycleTimelineGrouping() {
@@ -342,7 +388,10 @@ class HomeViewModel @Inject constructor(
     fun toggleFavoriteSelected() {
         viewModelScope.launch {
             val items = resolveSelectedItems()
-            items.forEach { mediaRepository.toggleFavorite(it) }
+            if (items.isEmpty()) return@launch
+            val shouldUnfavorite = items.all { it.isFavorite }
+            val targets = if (shouldUnfavorite) items else items.filter { !it.isFavorite }
+            targets.forEach { mediaRepository.toggleFavorite(it) }
             clearSelection()
         }
     }
@@ -350,7 +399,10 @@ class HomeViewModel @Inject constructor(
     fun togglePinSelected() {
         viewModelScope.launch {
             val items = resolveSelectedItems()
-            items.forEach { mediaRepository.togglePinned(it) }
+            if (items.isEmpty()) return@launch
+            val shouldUnpin = items.all { it.isPinned }
+            val targets = if (shouldUnpin) items else items.filter { !it.isPinned }
+            targets.forEach { mediaRepository.togglePinned(it) }
             clearSelection()
         }
     }

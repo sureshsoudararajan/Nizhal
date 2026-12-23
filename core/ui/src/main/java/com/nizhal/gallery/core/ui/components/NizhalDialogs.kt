@@ -158,11 +158,14 @@ fun HashVerificationCard(
     isComputing: Boolean,
     errorMessage: UiText? = null,
     onGenerateClick: (() -> Unit)? = null,
+    onGenerateAlgorithm: ((String) -> Unit)? = null,
+    computingAlgorithmName: String? = null,
     modifier: Modifier = Modifier
 ) {
     val clipboard = LocalClipboardManager.current
     var expectedInput by remember { mutableStateOf("") }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
+    var showAlgoMenu by remember { mutableStateOf(false) }
 
     val normalized = expectedInput.trim().lowercase().replace(" ", "")
     val matchedAlgo: String? = remember(normalized, md5, sha1, sha256, sha512) {
@@ -181,7 +184,10 @@ fun HashVerificationCard(
 
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -215,21 +221,37 @@ fun HashVerificationCard(
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text(
-                        text = stringResource(R.string.computing_hashes),
+                        text = if (!computingAlgorithmName.isNullOrBlank()) {
+                            stringResource(R.string.computing_algorithm, computingAlgorithmName)
+                        } else {
+                            stringResource(R.string.computing_hashes)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else if (errorMessage != null) {
+            }
+
+            if (errorMessage != null && !isComputing) {
                 Text(
                     text = errorMessage.asString(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
-            } else if (md5 == null && sha1 == null && sha256 == null && sha512 == null) {
-                if (onGenerateClick != null) {
+            }
+
+            val hasAnyDigest = !md5.isNullOrBlank() || !sha1.isNullOrBlank() || !sha256.isNullOrBlank() || !sha512.isNullOrBlank()
+            val missingAlgorithms = listOfNotNull(
+                "MD5".takeIf { md5.isNullOrBlank() },
+                "SHA-1".takeIf { sha1.isNullOrBlank() },
+                "SHA-256".takeIf { sha256.isNullOrBlank() },
+                "SHA-512".takeIf { sha512.isNullOrBlank() }
+            )
+
+            if (!isComputing && onGenerateAlgorithm != null && missingAlgorithms.isNotEmpty()) {
+                androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth()) {
                     androidx.compose.material3.FilledTonalButton(
-                        onClick = onGenerateClick,
+                        onClick = { showAlgoMenu = true },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -238,10 +260,39 @@ fun HashVerificationCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text(stringResource(R.string.compute_checksums))
+                        Text(stringResource(R.string.compute_checksum_choose))
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = showAlgoMenu,
+                        onDismissRequest = { showAlgoMenu = false }
+                    ) {
+                        missingAlgorithms.forEach { algo ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(algo) },
+                                onClick = {
+                                    showAlgoMenu = false
+                                    onGenerateAlgorithm(algo)
+                                }
+                            )
+                        }
                     }
                 }
-            } else {
+            } else if (!isComputing && !hasAnyDigest && onGenerateClick != null) {
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = onGenerateClick,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Fingerprint,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(stringResource(R.string.compute_checksums))
+                }
+            }
+
+            if (hasAnyDigest) {
                 listOf(
                     "MD5" to md5,
                     "SHA-1" to sha1,

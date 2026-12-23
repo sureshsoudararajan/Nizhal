@@ -37,8 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.ui.R as UiR
 import com.nizhal.gallery.feature.albums.AlbumsScreen
+import com.nizhal.gallery.feature.albums.smart.SmartHubScreen
 import com.nizhal.gallery.feature.home.HomeScreen
-import com.nizhal.gallery.feature.manager.FileManagerScreen
 import com.nizhal.gallery.feature.privacy.VaultScreen
 import com.nizhal.gallery.feature.settings.SettingsScreen
 import com.nizhal.gallery.navigation.NizhalBottomNavigation
@@ -61,6 +61,8 @@ fun MainScreen(
     onNavigateToPeople: () -> Unit,
     onNavigateToDuplicates: () -> Unit,
     onNavigateToSmartReview: () -> Unit,
+    onNavigateToTrash: () -> Unit,
+    onNavigateToExternalDrive: () -> Unit,
     onNavigateToAbout: () -> Unit,
     onNavigateToDeviceInfo: () -> Unit,
     onNavigateToVault: () -> Unit,
@@ -68,13 +70,13 @@ fun MainScreen(
 ) {
     val navItems = remember(
         userPreferences.bottomNavOrder,
-        userPreferences.showManageTab,
-        userPreferences.showVaultTab
+        userPreferences.showVaultTab,
+        userPreferences.showSmartTab
     ) {
         buildNavItems(
             order = userPreferences.bottomNavOrder,
-            showManageTab = userPreferences.showManageTab,
-            showVaultTab = userPreferences.showVaultTab
+            showVaultTab = userPreferences.showVaultTab,
+            showSmartTab = userPreferences.showSmartTab
         )
     }
     var currentTab by rememberSaveable { mutableStateOf(Screen.Photos.route) }
@@ -139,16 +141,23 @@ fun MainScreen(
                             onNavigateToPeople = onNavigateToPeople,
                             onNavigateToDuplicates = onNavigateToDuplicates,
                             onNavigateToSmartReview = onNavigateToSmartReview,
-                            onNavigateToSmartFeatures = onNavigateToSmartFeatures
+                            onNavigateToSmartFeatures = onNavigateToSmartFeatures,
+                            onNavigateToTrash = onNavigateToTrash,
+                            onNavigateToExternalDrive = onNavigateToExternalDrive
+                        )
+
+                        Screen.SmartTab.route -> SmartHubScreen(
+                            onOpenMedia = onNavigateToMediaViewer,
+                            onNavigateToPeople = onNavigateToPeople,
+                            onNavigateToDuplicates = onNavigateToDuplicates,
+                            onNavigateToSmartReview = onNavigateToSmartReview,
+                            onNavigateToSmartFeatures = onNavigateToSmartFeatures,
+                            onNavigateToMlModels = onNavigateToMlModels
                         )
 
                         Screen.VaultTab.route -> VaultScreen(
                             onBack = { currentTab = Screen.Photos.route },
                             showNavigateBack = false
-                        )
-
-                        Screen.FileManager.route -> FileManagerScreen(
-                            onOpenMedia = onNavigateToMediaViewer
                         )
 
                         Screen.Settings.route -> SettingsScreen(

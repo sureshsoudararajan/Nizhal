@@ -56,7 +56,8 @@ data class SmartDuplicateGroup(
  */
 object SmartDuplicateDetector {
     private const val DEFAULT_DHASH_MAX_DISTANCE = 6
-    private const val DEFAULT_EMBEDDING_MIN_SIMILARITY = 0.90f
+    private const val DEFAULT_EMBEDDING_MIN_SIMILARITY = 0.92f
+    private const val MAX_ASPECT_RATIO_DIFF = 0.25f
 
     fun groupNearDuplicates(
         candidates: List<SmartDuplicateCandidate>,
@@ -66,6 +67,13 @@ object SmartDuplicateDetector {
     ): List<Pair<SmartDuplicateReason, List<Long>>> {
         if (candidates.size < 2) return emptyList()
         val idToIdx = HashMap<Long, Int>(candidates.size)
+        val normalizedEmbeds = Array<FloatArray?>(candidates.size) { idx ->
+            candidates[idx].visualEmbedding?.takeIf { it.isNotEmpty() }?.let(MlVectorMath::l2Normalize)
+        }
+        val aspectRatios = FloatArray(candidates.size) { idx ->
+            val c = candidates[idx]
+            if (c.width > 0 && c.height > 0) c.width.toFloat() / c.height.toFloat() else 0f
+        }
         candidates.forEachIndexed { idx, c -> idToIdx[c.mediaId] = idx }
         val parent = IntArray(candidates.size) { it }
         val edgeReason = HashMap<Int, SmartDuplicateReason>()
@@ -99,18 +107,27 @@ object SmartDuplicateDetector {
 
         for (i in 0 until candidates.size) {
             val ci = candidates[i]
+            val ei = normalizedEmbeds[i]
+            val ai = aspectRatios[i]
             for (j in (i + 1) until candidates.size) {
-                val cj = candidates[j]
                 if (find(i) == find(j)) continue
+                val cj = candidates[j]
                 val hashMatch = ci.dHash != null &&
                     cj.dHash != null &&
                     MlTfliteInferenceEngine.hammingDistance(ci.dHash, cj.dHash) <= maxHammingDistance
-                val embedMatch = ci.visualEmbedding != null &&
-                    cj.visualEmbedding != null &&
-                    MlVectorMath.cosineSimilarity(ci.visualEmbedding, cj.visualEmbedding) >= minEmbeddingSimilarity
-                when {
-                    hashMatch -> union(i, j, SmartDuplicateReason.PERCEPTUAL_HASH)
-                    embedMatch -> union(i, j, SmartDuplicateReason.VISUAL_EMBEDDING)
+                if (hashMatch) {
+                    union(i, j, SmartDuplicateReason.PERCEPTUAL_HASH)
+                    continue
+                }
+                val ej = normalizedEmbeds[j]
+                if (ei != null && ej != null && ei.size == ej.size) {
+                    val aj = aspectRatios[j]
+                    val aspectCompatible = ai <= 0f ||
+                        aj <= 0f ||
+                        kotlin.math.abs(ai - aj) / maxOf(ai, aj) <= MAX_ASPECT_RATIO_DIFF
+                    if (aspectCompatible && MlVectorMath.dotProduct(ei, ej) >= minEmbeddingSimilarity) {
+                        union(i, j, SmartDuplicateReason.VISUAL_EMBEDDING)
+                    }
                 }
             }
         }

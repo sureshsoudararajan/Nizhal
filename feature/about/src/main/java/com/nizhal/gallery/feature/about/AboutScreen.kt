@@ -259,6 +259,27 @@ fun AboutScreen(onBack: () -> Unit, onNavigateToDeviceInfo: () -> Unit) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = stringResource(R.string.changelog_highlights_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                R.string.changelog_item_smart_ml,
+                                R.string.changelog_item_ocr,
+                                R.string.changelog_item_video,
+                                R.string.changelog_item_vault,
+                                R.string.changelog_item_cleanup,
+                                R.string.changelog_item_ux
+                            ).forEach { resId ->
+                                Text(
+                                    text = stringResource(resId),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }

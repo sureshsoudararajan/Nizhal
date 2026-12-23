@@ -240,8 +240,8 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.updateShowVaultTab(show)
     }
 
-    fun setShowManageTab(show: Boolean) = viewModelScope.launch {
-        preferencesRepository.updateShowManageTab(show)
+    fun setShowSmartTab(show: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateShowSmartTab(show)
     }
 
     fun setShowBottomBar(show: Boolean) = viewModelScope.launch {

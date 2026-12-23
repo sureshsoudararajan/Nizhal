@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.4.0] - 2026-12-23
+
+### Added
+- **Dedicated Smart Grouping Tab (`SmartHubScreen`):** Added a bottom navigation tab (**Smart**) with a Settings visibility/order toggle (`show_smart_tab`), featuring indexing status/delta reporting, missing-model install prompts, a people avatar carousel, a 2-column category grid with inline gallery filtering, and quick links to Duplicates, Documents, and Blurry photo review.
+- **Trash Album Card, Thumbnail Grid & Full-Screen Preview:** Moved Trash into a dedicated card inside the **Albums** grid (with latest decrypted in-memory thumbnail cover, count, and size). Rebuilt `TrashScreen` with a 3-column thumbnail grid (default) + Grid/List toggle, video play overlays, long-press `Restore` / `Delete forever` menu, and a full-screen preview viewer (pinch-zoom/pan for photos and `VideoView` playback for videos) with strict no-disk-cache decryption and immediate secure wipe on close.
+- **Automatic External Drive Explorer:** Shows an External Drive Explorer banner on **Albums** automatically only when one or more removable drives are mounted (refreshed on `ON_RESUME`), backed by SAF browsing (`ExternalDriveScreen`).
+- **Timeline Grouping Picker Popup:** Replaced the cycling calendar icon next to Search on the Photos home screen with a dropdown popup to choose **Day**, **Month**, or **Year** directly (active option highlighted).
+- **On-Demand Per-Algorithm Checksums:** Added `HashAlgorithm` and single-digest streaming `computeFileHash(uri, algorithm)`. `HashVerificationCard` now offers a **Compute checksum…** algorithm picker (`MD5`, `SHA-1`, `SHA-256`, `SHA-512`) to compute only the chosen digest.
+
+### Changed
+- **FOSS On-Device ML Model & Pipeline Upgrades (zero proprietary models):**
+  - Upgraded face detector to Apache-2.0 **BlazeFace Full-Range** (`blaze_face_full_range.tflite`, 48×48 / 2304 anchors, aspect-ratio letterbox resize/unprojection, weighted NMS, and eye-landmark affine alignment before MobileFaceNet).
+  - Upgraded image classifier to Apache-2.0 **EfficientNet-Lite2 INT8** (`efficientnet_lite2_int8.tflite`) with proper tensor `quantizationParams()` dequantization (legacy filenames kept for offline fallback).
+  - Retained `mobilefacenet` (BSD-3-Clause) and `mobilenet_v3_small.tflite` (Apache-2.0).
+  - Extracted `SmartMediaIndexer` from `SmartMediaRepository` with per-capability incremental signatures (`MlIndexSignature` / `MlTaskPlan`), bulk stale-row pruning (`deleteByMediaKeys`), lazy single-pass `ClusterCentroidIndex` decryption (O(D) incremental updates), unreadable-item tracking (`ERR=1`), EXIF orientation rotation, reusable direct `ByteBuffer`s, 2–4 CPU threads, per-model label caching, `ExistingWorkPolicy.KEEP`, throttled progress updates, and bokeh-resistant 3×3 tiled Laplacian variance.
+- **Offline OCR Accuracy (FOSS Tesseract4Android):** Added pure-Kotlin preprocessing in `OfflineOcrManager` (upscaling small text to ~1600 px, 2nd–98th percentile contrast stretch, auto-inversion for dark backgrounds, subtle 3×3 unsharp mask), `OEM_LSTM_ONLY` initialization with fallback, `user_defined_dpi=300`, `preserve_interword_spaces=1`, `PSM_SPARSE_TEXT` retry when `PSM_AUTO` returns blank, and whitespace normalization.
+- **About Nizhal Changelog:** Updated `about_release_summary` and added localized EN/TA recent highlights directly inside `AboutScreen`.
+
+### Removed
+- **File Manager & Manage Bottom Tab:** Fully removed the `:feature:manager` module, `FileManagerScreen`, `Screen.FileManager`, `BottomNavTab.FILES`, and the Settings Manage-tab toggle (legacy saved tab order values containing `FILES` are ignored cleanly on upgrade). Trash and mounted External Drive Explorer now live under **Albums**.
+
+### Fixed
+- **Dynamic Favorite / Unfavorite & Pin / Unpin Selection Toggles:** Tracked `allSelectedFavorites` and `allSelectedPinned` in `HomeViewModel` so selecting favorited or pinned items displays **Unfavorite** / **Unpin** accurately and applies the action cleanly across single and mixed selections.
+- **Single Selection Action Menu:** Removed duplicate top-bar action icons during long-press multi-selection in `HomeScreen` and `AlbumDetailScreen` (top bar keeps `Close`, selection count, and `Select all`; all actions live in one unified bottom bar).
+- **Human Photos Misclassified as Documents:** Reordered face detection ahead of document tagging using an O(1) zero-decryption `existingFaceKeys` set, added YCbCr skin-tone, colorfulness, and light-margin border guards to `isVisualDocumentCandidate`, added a `people` keyword concept with word-boundary matching and a `0.30f` document confidence minimum in `SemanticLabelMapper`, and bumped the label heuristic token (`_d2`) so previously misclassified portraits re-evaluate automatically.
+- **Settings Theme Font Colors:** Applied `MaterialTheme.colorScheme.primary` to Settings navigation card titles (`OCR languages`, `Smart features`, `ML models`, `Appearance`, `Device information`, `About`) and explicit `onSurface` content colors on `extended.cardSurface` cards in `OcrLanguagesScreen`, `SmartFeaturesScreen`, and `MlModelsScreen`.
+
+---
+
 ## [1.3.0] - 2026-12-15
 
 ### Added

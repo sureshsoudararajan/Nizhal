@@ -70,15 +70,22 @@ data class MediaStatisticsSummary(
     val largestItem: MediaItem?
 )
 
-data class FileHashInfo(val md5: String, val sha1: String, val sha256: String, val sha512: String) {
+enum class HashAlgorithm(val displayName: String, val jcaName: String) {
+    MD5("MD5", "MD5"),
+    SHA1("SHA-1", "SHA-1"),
+    SHA256("SHA-256", "SHA-256"),
+    SHA512("SHA-512", "SHA-512")
+}
+
+data class FileHashInfo(val md5: String = "", val sha1: String = "", val sha256: String = "", val sha512: String = "") {
     fun verifyMatch(expectedHash: String): String? {
         val normalized = expectedHash.trim().lowercase()
         if (normalized.isEmpty()) return null
         return when (normalized) {
-            md5.lowercase() -> "MD5"
-            sha1.lowercase() -> "SHA-1"
-            sha256.lowercase() -> "SHA-256"
-            sha512.lowercase() -> "SHA-512"
+            md5.lowercase().takeIf { it.isNotEmpty() } -> "MD5"
+            sha1.lowercase().takeIf { it.isNotEmpty() } -> "SHA-1"
+            sha256.lowercase().takeIf { it.isNotEmpty() } -> "SHA-256"
+            sha512.lowercase().takeIf { it.isNotEmpty() } -> "SHA-512"
             else -> null
         }
     }

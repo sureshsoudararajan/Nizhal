@@ -21,10 +21,10 @@ android {
         targetSdk = 37
         versionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull()
             ?: System.getenv("VERSION_CODE")?.toIntOrNull()
-            ?: 1030099
+            ?: 1040099
         versionName = project.findProperty("versionName")?.toString()
             ?: System.getenv("VERSION_NAME")
-            ?: "1.3.0"
+            ?: "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -162,7 +162,6 @@ dependencies {
     implementation(project(":feature:albums"))
     implementation(project(":feature:viewer"))
     implementation(project(":feature:editor"))
-    implementation(project(":feature:manager"))
     implementation(project(":feature:privacy"))
     implementation(project(":feature:metadata"))
     implementation(project(":feature:settings"))

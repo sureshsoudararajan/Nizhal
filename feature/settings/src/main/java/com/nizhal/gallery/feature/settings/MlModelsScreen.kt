@@ -140,7 +140,10 @@ private fun MlModelRowCard(
     val state = item.state
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = cardSurface),
+        colors = CardDefaults.cardColors(
+            containerColor = cardSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

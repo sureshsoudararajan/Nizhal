@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.media.model.FileHashInfo
+import com.nizhal.gallery.core.media.model.HashAlgorithm
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.ui.R as UiR
@@ -20,6 +21,7 @@ data class MediaInfoUiState(
     val info: MediaMetadataInfo? = null,
     val hashes: FileHashInfo? = null,
     val isHashing: Boolean = false,
+    val computingAlgorithm: String? = null,
     val hashError: UiText? = null,
     val message: UiText? = null
 )
@@ -47,12 +49,46 @@ class MediaInfoViewModel @Inject constructor(private val mediaRepository: MediaR
         val item = _uiState.value.info?.mediaItem ?: return
         if (_uiState.value.isHashing) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isHashing = true, hashError = null)
+            _uiState.value = _uiState.value.copy(isHashing = true, computingAlgorithm = null, hashError = null)
             val computed = mediaRepository.computeFileHashes(item.uri)
             _uiState.value = _uiState.value.copy(
                 hashes = computed,
                 isHashing = false,
+                computingAlgorithm = null,
                 hashError = if (computed == null) UiText.StringResource(UiR.string.hash_unavailable) else null
+            )
+        }
+    }
+
+    fun generateChecksum(algorithmDisplayName: String) {
+        val item = _uiState.value.info?.mediaItem ?: return
+        if (_uiState.value.isHashing) return
+        val algorithm = HashAlgorithm.entries.firstOrNull {
+            it.displayName.equals(algorithmDisplayName, ignoreCase = true)
+        } ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isHashing = true,
+                computingAlgorithm = algorithm.displayName,
+                hashError = null
+            )
+            val digest = mediaRepository.computeFileHash(item.uri, algorithm)
+            val current = _uiState.value.hashes ?: FileHashInfo()
+            val updated = if (digest != null) {
+                when (algorithm) {
+                    HashAlgorithm.MD5 -> current.copy(md5 = digest)
+                    HashAlgorithm.SHA1 -> current.copy(sha1 = digest)
+                    HashAlgorithm.SHA256 -> current.copy(sha256 = digest)
+                    HashAlgorithm.SHA512 -> current.copy(sha512 = digest)
+                }
+            } else {
+                _uiState.value.hashes
+            }
+            _uiState.value = _uiState.value.copy(
+                hashes = updated,
+                isHashing = false,
+                computingAlgorithm = null,
+                hashError = if (digest == null) UiText.StringResource(UiR.string.hash_unavailable) else null
             )
         }
     }

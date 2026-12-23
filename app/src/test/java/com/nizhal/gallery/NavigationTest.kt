@@ -24,22 +24,33 @@ class NavigationTest {
     }
 
     @Test
-    fun `buildNavItems respects custom order and manage tab visibility`() {
+    fun `buildNavItems respects custom order and tab visibility`() {
         val ordered = listOf(
             BottomNavTab.SETTINGS,
             BottomNavTab.PHOTOS,
+            BottomNavTab.SMART,
             BottomNavTab.VAULT,
-            BottomNavTab.FILES,
             BottomNavTab.ALBUMS
         )
-        val allVisible = buildNavItems(ordered, showManageTab = true, showVaultTab = true)
+        val allVisible = buildNavItems(ordered, showVaultTab = true, showSmartTab = true)
         assertEquals(5, allVisible.size)
         assertEquals(Screen.Settings.route, allVisible.first().route)
+        assertTrue(allVisible.any { it.tab == BottomNavTab.SMART })
         assertTrue(allVisible.any { it.tab == BottomNavTab.VAULT })
 
-        val hiddenManageAndVault = buildNavItems(ordered, showManageTab = false, showVaultTab = false)
-        assertEquals(3, hiddenManageAndVault.size)
-        assertFalse(hiddenManageAndVault.any { it.tab == BottomNavTab.FILES })
-        assertFalse(hiddenManageAndVault.any { it.tab == BottomNavTab.VAULT })
+        val hiddenVaultSmart = buildNavItems(
+            ordered,
+            showVaultTab = false,
+            showSmartTab = false
+        )
+        assertEquals(3, hiddenVaultSmart.size)
+        assertFalse(hiddenVaultSmart.any { it.tab == BottomNavTab.VAULT })
+        assertFalse(hiddenVaultSmart.any { it.tab == BottomNavTab.SMART })
+
+        // Existing saved order with legacy FILES and missing SMART migrates cleanly before SETTINGS
+        val migrated = BottomNavTab.parseOrder("PHOTOS,ALBUMS,VAULT,FILES,SETTINGS")
+        assertTrue(BottomNavTab.SMART in migrated)
+        assertEquals(5, migrated.size)
+        assertEquals(BottomNavTab.SETTINGS, migrated.last())
     }
 }

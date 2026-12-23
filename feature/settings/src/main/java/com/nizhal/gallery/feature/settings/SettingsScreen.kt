@@ -159,7 +159,11 @@ fun SettingsScreen(
                         Icon(Icons.Filled.Palette, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.appearance), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.appearance),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                             val themeLabel = stringResource(themeModeLabelRes(prefs.themeMode))
                             val presetLabel = stringResource(colorPresetLabelRes(prefs.colorPreset))
                             Text(
@@ -359,9 +363,9 @@ fun SettingsScreen(
                         }
                     )
                     SettingSwitchRow(
-                        title = stringResource(R.string.show_manage_tab),
-                        checked = prefs.showManageTab,
-                        onCheckedChange = viewModel::setShowManageTab
+                        title = stringResource(R.string.show_smart_tab),
+                        checked = prefs.showSmartTab,
+                        onCheckedChange = viewModel::setShowSmartTab
                     )
                     prefs.bottomNavOrder.forEachIndexed { idx, tab ->
                         Row(
@@ -465,7 +469,8 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 stringResource(R.string.ocr_languages_title),
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 stringResource(
@@ -506,7 +511,8 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 stringResource(R.string.smart_features_title),
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 stringResource(
@@ -541,7 +547,8 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 stringResource(R.string.ml_models_title),
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 stringResource(
@@ -756,7 +763,11 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Smartphone, null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(stringResource(R.string.device_information), style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    stringResource(R.string.device_information),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 Text(
                                     stringResource(R.string.device_information_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
@@ -776,7 +787,11 @@ fun SettingsScreen(
                             Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(stringResource(R.string.about_title), style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    stringResource(R.string.about_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 Text(
                                     "${ProjectMetadata.DEVELOPER_NAME} • ${ProjectMetadata.REPOSITORY_GIT_URL}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -894,7 +909,7 @@ private fun timeFormatOptionLabelRes(option: TimeFormatOption): Int = when (opti
 private fun bottomNavTabLabelRes(tab: BottomNavTab): Int = when (tab) {
     BottomNavTab.PHOTOS -> R.string.nav_photos
     BottomNavTab.ALBUMS -> R.string.nav_albums
+    BottomNavTab.SMART -> R.string.nav_smart
     BottomNavTab.VAULT -> R.string.nav_vault
-    BottomNavTab.FILES -> R.string.nav_manage
     BottomNavTab.SETTINGS -> R.string.nav_settings
 }

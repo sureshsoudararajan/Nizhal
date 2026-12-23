@@ -15,7 +15,7 @@ All network requests enforce **HTTPS only** (`android:usesCleartextTraffic="fals
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **App update check** | `https://api.github.com/repos/sureshsoudararajan/Nizhal/releases/latest` | Standard HTTPS `GET` with `Accept: application/vnd.github+json` and `User-Agent: Nizhal/<version>` | **None** | Auto-check OFF until opted in | Turn OFF **Settings > App updates > Check automatically** (or tap **Not now** on initial prompt) |
 | **OCR language packs** | `https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/<code>.traineddata` | Standard HTTPS `GET` (plus HTTP `Range` header when resuming paused `.part` downloads) | **None** | Only English (`eng`) is bundled | Never download extra languages in **Settings > OCR languages**, or enable **Wi-Fi only downloads** |
-| **On-device ML models** | Pinned HTTPS URLs (`storage.googleapis.com/mediapipe-models/...` and commit-pinned GitHub `raw.githubusercontent.com/MCarlomagno/FaceRecognitionAuth/82372440...`) | Standard HTTPS `GET` (plus HTTP `Range` header when resuming) | **None** | Zero models bundled; all Smart features OFF | Leave all toggles OFF in **Settings > Smart features**, or delete weights in **Settings > ML models** |
+| **On-device ML models** | Pinned HTTPS URLs (`storage.googleapis.com/mediapipe-models/...` for BlazeFace Full-Range, MobileNetV3, and EfficientNet-Lite2 INT8; commit-pinned `raw.githubusercontent.com/MCarlomagno/FaceRecognitionAuth/82372440...` for MobileFaceNet) | Standard HTTPS `GET` (plus HTTP `Range` header when resuming) | **None** | Zero models bundled; all Smart features OFF | Leave all toggles OFF in **Settings > Smart features**, or delete weights in **Settings > ML models** |
 
 ---
 

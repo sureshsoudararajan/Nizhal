@@ -117,6 +117,12 @@ class EncryptedMlFaceStore @Inject constructor(private val faceDao: MlFaceDao) {
 
     suspend fun deleteByMediaKey(mediaKey: String) = faceDao.deleteByMediaKey(mediaKey)
 
+    suspend fun deleteByMediaKeys(mediaKeys: List<String>) {
+        mediaKeys.chunked(500).forEach { chunk ->
+            if (chunk.isNotEmpty()) faceDao.deleteByMediaKeys(chunk)
+        }
+    }
+
     suspend fun deleteVaultFaces() = faceDao.deleteVaultFaces()
 
     suspend fun clearAll() = faceDao.clearAll()

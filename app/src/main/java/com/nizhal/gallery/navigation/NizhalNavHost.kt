@@ -21,6 +21,8 @@ import com.nizhal.gallery.MainScreen
 import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.feature.about.AboutScreen
 import com.nizhal.gallery.feature.albums.AlbumDetailScreen
+import com.nizhal.gallery.feature.albums.TrashScreen
+import com.nizhal.gallery.feature.albums.external.ExternalDriveScreen
 import com.nizhal.gallery.feature.albums.smart.DuplicatesScreen
 import com.nizhal.gallery.feature.albums.smart.PeopleScreen
 import com.nizhal.gallery.feature.albums.smart.SmartReviewScreen
@@ -143,6 +145,12 @@ fun NizhalNavHost(
                 },
                 onNavigateToSmartReview = {
                     navController.navigate(Screen.SmartReview.route)
+                },
+                onNavigateToTrash = {
+                    navController.navigate(Screen.Trash.route)
+                },
+                onNavigateToExternalDrive = {
+                    navController.navigate(Screen.ExternalDrive.route)
                 },
                 onNavigateToAbout = {
                     navController.navigate(Screen.About.route)
@@ -316,6 +324,14 @@ fun NizhalNavHost(
                 onUnlocked = { navController.popBackStack() },
                 onBack = { navController.popBackStack() }
             )
+        }
+
+        composable(route = Screen.Trash.route) {
+            TrashScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable(route = Screen.ExternalDrive.route) {
+            ExternalDriveScreen(onBack = { navController.popBackStack() })
         }
 
         composable(route = Screen.Vault.route) {

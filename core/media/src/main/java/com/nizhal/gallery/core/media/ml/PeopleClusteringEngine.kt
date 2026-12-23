@@ -5,20 +5,34 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-data class DetectedFaceBox(val left: Float, val top: Float, val right: Float, val bottom: Float, val confidence: Float)
+data class FaceKeypoint(val x: Float, val y: Float)
 
-data class FaceClusterSample(val faceId: Long, val existingClusterId: Long?, val embedding: FloatArray) {
+data class DetectedFaceBox(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val confidence: Float,
+    val rightEye: FaceKeypoint? = null,
+    val leftEye: FaceKeypoint? = null,
+    val noseTip: FaceKeypoint? = null,
+    val mouthCenter: FaceKeypoint? = null
+)
+
+data class FaceClusterSample(val faceId: Long, val existingClusterId: Long?, val embedding: FloatArray, val weight: Float = 1.0f) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is FaceClusterSample) return false
         return faceId == other.faceId &&
             existingClusterId == other.existingClusterId &&
+            weight == other.weight &&
             embedding.contentEquals(other.embedding)
     }
 
     override fun hashCode(): Int {
         var result = faceId.hashCode()
         result = 31 * result + (existingClusterId?.hashCode() ?: 0)
+        result = 31 * result + weight.hashCode()
         result = 31 * result + embedding.contentHashCode()
         return result
     }
@@ -33,6 +47,15 @@ object MlVectorMath {
         val norm = sqrt(sumSq).toFloat()
         if (norm <= 1e-6f) return vector.copyOf()
         return FloatArray(vector.size) { index -> vector[index] / norm }
+    }
+
+    fun dotProduct(a: FloatArray, b: FloatArray): Float {
+        if (a.isEmpty() || b.isEmpty() || a.size != b.size) return 0f
+        var dot = 0.0
+        for (i in a.indices) {
+            dot += a[i] * b[i]
+        }
+        return dot.toFloat()
     }
 
     fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
@@ -51,20 +74,116 @@ object MlVectorMath {
 }
 
 /**
- * Pure Kotlin MediaPipe BlazeFace Short-Range anchor decoder + NMS and
- * centroid-based agglomerative face clustering engine.
+ * In-memory running-centroid index for O(C * D) incremental face clustering without
+ * decrypting the SQLite face store or recomputing centroids from scratch on every photo.
+ */
+class ClusterCentroidIndex(existingFaces: List<FaceClusterSample> = emptyList()) {
+    private class Accumulator(val sum: FloatArray, var count: Float) {
+        var centroid: FloatArray = MlVectorMath.l2Normalize(sum)
+
+        fun add(normalized: FloatArray, weight: Float) {
+            val w = weight.coerceIn(0.1f, 2.0f)
+            if (normalized.size != sum.size) return
+            for (i in sum.indices) {
+                sum[i] += normalized[i] * w
+            }
+            count += w
+            centroid = MlVectorMath.l2Normalize(sum)
+        }
+    }
+
+    private val clusters = LinkedHashMap<Long, Accumulator>()
+    private var nextTempClusterId = -1L
+
+    init {
+        for (sample in existingFaces) {
+            val cid = sample.existingClusterId ?: continue
+            if (sample.embedding.isEmpty()) continue
+            addVector(cid, MlVectorMath.l2Normalize(sample.embedding), sample.weight)
+        }
+    }
+
+    fun assign(
+        rawEmbedding: FloatArray,
+        weight: Float = 1.0f,
+        similarityThreshold: Float = PeopleClusteringEngine.DEFAULT_FACE_MATCH_THRESHOLD
+    ): Long {
+        if (rawEmbedding.isEmpty()) return nextTempClusterId--
+        val normalized = MlVectorMath.l2Normalize(rawEmbedding)
+        var bestClusterId: Long? = null
+        var bestSimilarity = similarityThreshold
+        for ((clusterId, acc) in clusters) {
+            val sim = MlVectorMath.dotProduct(normalized, acc.centroid)
+            if (sim >= bestSimilarity) {
+                bestSimilarity = sim
+                bestClusterId = clusterId
+            }
+        }
+        val assigned = bestClusterId ?: nextTempClusterId--
+        addVector(assigned, normalized, weight)
+        return assigned
+    }
+
+    fun assignBatch(
+        newEmbeddings: List<FloatArray>,
+        weights: List<Float>? = null,
+        similarityThreshold: Float = PeopleClusteringEngine.DEFAULT_FACE_MATCH_THRESHOLD
+    ): List<Long> {
+        val result = ArrayList<Long>(newEmbeddings.size)
+        newEmbeddings.forEachIndexed { idx, vec ->
+            val w = weights?.getOrNull(idx) ?: 1.0f
+            result.add(assign(vec, w, similarityThreshold))
+        }
+        return result
+    }
+
+    fun remapClusterId(tempClusterId: Long, persistedClusterId: Long) {
+        if (tempClusterId == persistedClusterId) return
+        val acc = clusters.remove(tempClusterId) ?: return
+        val existing = clusters[persistedClusterId]
+        if (existing == null) {
+            clusters[persistedClusterId] = acc
+        } else {
+            for (i in existing.sum.indices) {
+                if (i < acc.sum.size) existing.sum[i] += acc.sum[i]
+            }
+            existing.count += acc.count
+            existing.centroid = MlVectorMath.l2Normalize(existing.sum)
+        }
+    }
+
+    private fun addVector(clusterId: Long, normalized: FloatArray, weight: Float) {
+        val acc = clusters[clusterId]
+        if (acc == null) {
+            val w = weight.coerceIn(0.1f, 2.0f)
+            val weighted = FloatArray(normalized.size) { i -> normalized[i] * w }
+            clusters[clusterId] = Accumulator(weighted, w)
+        } else {
+            acc.add(normalized, weight)
+        }
+    }
+}
+
+/**
+ * Pure Kotlin MediaPipe BlazeFace (both Short-Range 128x128/896-anchor and
+ * Full-Range 192x192/2304-anchor) decoder with 6-keypoint extraction, letterbox
+ * unprojection, weighted NMS blending, and centroid-based agglomerative face clustering.
  */
 object PeopleClusteringEngine {
-    private const val INPUT_SIZE = 128f
-    private const val ANCHOR_COUNT = 896
-    private const val DEFAULT_SCORE_THRESHOLD = 0.62f
-    private const val DEFAULT_NMS_IOU_THRESHOLD = 0.35f
-    const val DEFAULT_FACE_MATCH_THRESHOLD = 0.62f
+    private const val SHORT_RANGE_INPUT_SIZE = 128f
+    private const val SHORT_RANGE_ANCHOR_COUNT = 896
+    private const val FULL_RANGE_INPUT_SIZE = 192f
+    private const val FULL_RANGE_ANCHOR_COUNT = 2304
+    private const val FULL_RANGE_GRID_SIZE = 48
+    private const val DEFAULT_SCORE_THRESHOLD = 0.60f
+    private const val DEFAULT_NMS_IOU_THRESHOLD = 0.30f
+    const val DEFAULT_FACE_MATCH_THRESHOLD = 0.60f
 
-    private val anchors: Array<FloatArray> by lazy { generateBlazeFaceShortRangeAnchors() }
+    private val shortRangeAnchors: Array<FloatArray> by lazy { generateBlazeFaceShortRangeAnchors() }
+    private val fullRangeAnchors: Array<FloatArray> by lazy { generateBlazeFaceFullRangeAnchors() }
 
     internal fun generateBlazeFaceShortRangeAnchors(): Array<FloatArray> {
-        val result = ArrayList<FloatArray>(ANCHOR_COUNT)
+        val result = ArrayList<FloatArray>(SHORT_RANGE_ANCHOR_COUNT)
         val gridSpecs = listOf(16 to 2, 8 to 6)
         for ((gridSize, anchorsPerCell) in gridSpecs) {
             for (y in 0 until gridSize) {
@@ -80,41 +199,166 @@ object PeopleClusteringEngine {
         return result.toTypedArray()
     }
 
+    internal fun generateBlazeFaceFullRangeAnchors(): Array<FloatArray> {
+        val result = ArrayList<FloatArray>(FULL_RANGE_ANCHOR_COUNT)
+        for (y in 0 until FULL_RANGE_GRID_SIZE) {
+            val centerY = (y + 0.5f) / FULL_RANGE_GRID_SIZE
+            for (x in 0 until FULL_RANGE_GRID_SIZE) {
+                val centerX = (x + 0.5f) / FULL_RANGE_GRID_SIZE
+                result.add(floatArrayOf(centerX, centerY))
+            }
+        }
+        return result.toTypedArray()
+    }
+
     fun decodeBlazeFaceDetections(
         regressors: Array<FloatArray>,
         classificators: Array<FloatArray>,
         scoreThreshold: Float = DEFAULT_SCORE_THRESHOLD,
         iouThreshold: Float = DEFAULT_NMS_IOU_THRESHOLD,
-        maxFaces: Int = 8
+        maxFaces: Int = 10,
+        letterboxPadX: Float = 0f,
+        letterboxPadY: Float = 0f
     ): List<DetectedFaceBox> {
+        val isFullRange = regressors.size >= FULL_RANGE_ANCHOR_COUNT
+        val anchors = if (isFullRange) fullRangeAnchors else shortRangeAnchors
+        val inputSize = if (isFullRange) FULL_RANGE_INPUT_SIZE else SHORT_RANGE_INPUT_SIZE
         val count = minOf(regressors.size, classificators.size, anchors.size)
+        val scaleX = (1f - 2f * letterboxPadX).coerceAtLeast(1e-4f)
+        val scaleY = (1f - 2f * letterboxPadY).coerceAtLeast(1e-4f)
+
+        fun unprojectX(nx: Float): Float = ((nx - letterboxPadX) / scaleX).coerceIn(0f, 1f)
+        fun unprojectY(ny: Float): Float = ((ny - letterboxPadY) / scaleY).coerceIn(0f, 1f)
+
         val candidates = mutableListOf<DetectedFaceBox>()
         for (i in 0 until count) {
             val score = sigmoid(classificators[i][0].coerceIn(-50f, 50f))
             if (score < scoreThreshold) continue
             val reg = regressors[i]
             val anchor = anchors[i]
-            val cx = reg[0] / INPUT_SIZE + anchor[0]
-            val cy = reg[1] / INPUT_SIZE + anchor[1]
-            val w = reg[2] / INPUT_SIZE
-            val h = reg[3] / INPUT_SIZE
-            val left = (cx - w / 2f).coerceIn(0f, 1f)
-            val top = (cy - h / 2f).coerceIn(0f, 1f)
-            val right = (cx + w / 2f).coerceIn(0f, 1f)
-            val bottom = (cy + h / 2f).coerceIn(0f, 1f)
-            if (right > left && bottom > top) {
-                candidates.add(DetectedFaceBox(left, top, right, bottom, score))
+            val cx = reg[0] / inputSize + anchor[0]
+            val cy = reg[1] / inputSize + anchor[1]
+            val w = reg[2] / inputSize
+            val h = reg[3] / inputSize
+            val left = unprojectX(cx - w / 2f)
+            val top = unprojectY(cy - h / 2f)
+            val right = unprojectX(cx + w / 2f)
+            val bottom = unprojectY(cy + h / 2f)
+            if (right <= left || bottom <= top) continue
+
+            val hasKeypoints = reg.size >= 12
+            val rightEye = if (hasKeypoints) {
+                FaceKeypoint(unprojectX(reg[4] / inputSize + anchor[0]), unprojectY(reg[5] / inputSize + anchor[1]))
+            } else {
+                null
             }
+            val leftEye = if (hasKeypoints) {
+                FaceKeypoint(unprojectX(reg[6] / inputSize + anchor[0]), unprojectY(reg[7] / inputSize + anchor[1]))
+            } else {
+                null
+            }
+            val noseTip = if (hasKeypoints) {
+                FaceKeypoint(unprojectX(reg[8] / inputSize + anchor[0]), unprojectY(reg[9] / inputSize + anchor[1]))
+            } else {
+                null
+            }
+            val mouthCenter = if (hasKeypoints) {
+                FaceKeypoint(unprojectX(reg[10] / inputSize + anchor[0]), unprojectY(reg[11] / inputSize + anchor[1]))
+            } else {
+                null
+            }
+            candidates.add(DetectedFaceBox(left, top, right, bottom, score, rightEye, leftEye, noseTip, mouthCenter))
         }
-        val sorted = candidates.sortedByDescending { it.confidence }
+        return weightedNonMaxSuppression(candidates, iouThreshold, maxFaces)
+    }
+
+    /**
+     * MediaPipe-style weighted NMS: clusters overlapping boxes and blends coordinates
+     * and facial keypoints proportional to confidence score for tighter alignment.
+     */
+    private fun weightedNonMaxSuppression(candidates: List<DetectedFaceBox>, iouThreshold: Float, maxFaces: Int): List<DetectedFaceBox> {
+        if (candidates.isEmpty()) return emptyList()
+        val remaining = candidates.sortedByDescending { it.confidence }.toMutableList()
         val kept = mutableListOf<DetectedFaceBox>()
-        for (box in sorted) {
-            if (kept.none { computeIoU(it, box) > iouThreshold }) {
-                kept.add(box)
-                if (kept.size >= maxFaces) break
+
+        while (remaining.isNotEmpty() && kept.size < maxFaces) {
+            val anchor = remaining.removeAt(0)
+            val overlapping = mutableListOf(anchor)
+            val iter = remaining.iterator()
+            while (iter.hasNext()) {
+                val other = iter.next()
+                if (computeIoU(anchor, other) > iouThreshold) {
+                    overlapping.add(other)
+                    iter.remove()
+                }
             }
+            kept.add(blendDetections(overlapping))
         }
         return kept
+    }
+
+    private fun blendDetections(group: List<DetectedFaceBox>): DetectedFaceBox {
+        if (group.size == 1) return group.first()
+        var totalWeight = 0f
+        var left = 0f
+        var top = 0f
+        var right = 0f
+        var bottom = 0f
+        var maxScore = 0f
+        var rEyeX = 0f
+        var rEyeY = 0f
+        var rEyeW = 0f
+        var lEyeX = 0f
+        var lEyeY = 0f
+        var lEyeW = 0f
+        var noseX = 0f
+        var noseY = 0f
+        var noseW = 0f
+        var mouthX = 0f
+        var mouthY = 0f
+        var mouthW = 0f
+
+        for (box in group) {
+            val w = box.confidence
+            totalWeight += w
+            left += box.left * w
+            top += box.top * w
+            right += box.right * w
+            bottom += box.bottom * w
+            if (box.confidence > maxScore) maxScore = box.confidence
+            box.rightEye?.let {
+                rEyeX += it.x * w
+                rEyeY += it.y * w
+                rEyeW += w
+            }
+            box.leftEye?.let {
+                lEyeX += it.x * w
+                lEyeY += it.y * w
+                lEyeW += w
+            }
+            box.noseTip?.let {
+                noseX += it.x * w
+                noseY += it.y * w
+                noseW += w
+            }
+            box.mouthCenter?.let {
+                mouthX += it.x * w
+                mouthY += it.y * w
+                mouthW += w
+            }
+        }
+        if (totalWeight <= 1e-6f) return group.first()
+        return DetectedFaceBox(
+            left = left / totalWeight,
+            top = top / totalWeight,
+            right = right / totalWeight,
+            bottom = bottom / totalWeight,
+            confidence = maxScore,
+            rightEye = if (rEyeW > 0f) FaceKeypoint(rEyeX / rEyeW, rEyeY / rEyeW) else null,
+            leftEye = if (lEyeW > 0f) FaceKeypoint(lEyeX / lEyeW, lEyeY / lEyeW) else null,
+            noseTip = if (noseW > 0f) FaceKeypoint(noseX / noseW, noseY / noseW) else null,
+            mouthCenter = if (mouthW > 0f) FaceKeypoint(mouthX / mouthW, mouthY / mouthW) else null
+        )
     }
 
     /**
@@ -127,43 +371,8 @@ object PeopleClusteringEngine {
         newEmbeddings: List<FloatArray>,
         similarityThreshold: Float = DEFAULT_FACE_MATCH_THRESHOLD
     ): List<Long> {
-        val centroids = mutableMapOf<Long, MutableList<FloatArray>>()
-        for (sample in existingFaces) {
-            val cid = sample.existingClusterId ?: continue
-            if (sample.embedding.isEmpty()) continue
-            centroids.getOrPut(cid) { mutableListOf() }.add(sample.embedding)
-        }
-        var nextTempClusterId = -1L
-        val assignments = ArrayList<Long>(newEmbeddings.size)
-        for (rawEmbedding in newEmbeddings) {
-            val normalized = MlVectorMath.l2Normalize(rawEmbedding)
-            var bestClusterId: Long? = null
-            var bestSimilarity = similarityThreshold
-            for ((clusterId, vectors) in centroids) {
-                val centroid = computeCentroid(vectors)
-                val similarity = MlVectorMath.cosineSimilarity(normalized, centroid)
-                if (similarity >= bestSimilarity) {
-                    bestSimilarity = similarity
-                    bestClusterId = clusterId
-                }
-            }
-            val assigned = bestClusterId ?: nextTempClusterId--
-            centroids.getOrPut(assigned) { mutableListOf() }.add(normalized)
-            assignments.add(assigned)
-        }
-        return assignments
-    }
-
-    private fun computeCentroid(vectors: List<FloatArray>): FloatArray {
-        val dim = vectors.firstOrNull()?.size ?: return FloatArray(0)
-        val sum = FloatArray(dim)
-        for (vec in vectors) {
-            if (vec.size != dim) continue
-            for (i in 0 until dim) {
-                sum[i] += vec[i]
-            }
-        }
-        return MlVectorMath.l2Normalize(sum)
+        val index = ClusterCentroidIndex(existingFaces)
+        return index.assignBatch(newEmbeddings, similarityThreshold = similarityThreshold)
     }
 
     private fun computeIoU(a: DetectedFaceBox, b: DetectedFaceBox): Float {
