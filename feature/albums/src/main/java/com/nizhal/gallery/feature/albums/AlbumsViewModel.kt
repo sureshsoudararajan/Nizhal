@@ -37,6 +37,9 @@ data class AlbumsUiState(
     val albums: List<Album> = emptyList(),
     val hiddenFilesAlbum: Album? = null,
     val excludedFolders: List<ExcludedFolderEntity> = emptyList(),
+    val trashCount: Int = 0,
+    val trashTotalBytes: Long = 0L,
+    val latestTrashEntity: com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity? = null,
     val searchQuery: String = "",
     val preferences: UserPreferences = UserPreferences(),
     val processingMessage: UiText? = null
@@ -72,15 +75,24 @@ class AlbumsViewModel @Inject constructor(
         includeHidden = true
     )
 
+    private val metaFlow = combine(
+        searchQuery,
+        processingMessage,
+        mediaRepository.getRecentlyDeleted()
+    ) { q, msg, trash ->
+        Triple(q, msg, trash)
+    }
+
     val uiState: StateFlow<AlbumsUiState> = combine(
         albumsFlow,
         hiddenMediaFlow,
         mediaRepository.getExcludedFolders(),
         preferencesRepository.userPreferences,
-        combine(searchQuery, processingMessage) { q, msg -> q to msg }
-    ) { albums, hiddenItems, excluded, prefs, queryPair ->
-        val query = queryPair.first
-        val procMsg = queryPair.second
+        metaFlow
+    ) { albums, hiddenItems, excluded, prefs, meta ->
+        val query = meta.first
+        val procMsg = meta.second
+        val trashItems = meta.third
         val q = query.trim().lowercase()
         val filtered = if (q.isEmpty()) {
             albums
@@ -109,6 +121,9 @@ class AlbumsViewModel @Inject constructor(
             albums = filtered,
             hiddenFilesAlbum = hiddenAlbum,
             excludedFolders = excluded,
+            trashCount = trashItems.size,
+            trashTotalBytes = trashItems.sumOf { it.sizeBytes.coerceAtLeast(0L) },
+            latestTrashEntity = trashItems.maxByOrNull { it.deletedAt },
             searchQuery = query,
             preferences = prefs,
             processingMessage = procMsg
@@ -118,6 +133,9 @@ class AlbumsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AlbumsUiState()
     )
+
+    suspend fun loadTrashCoverThumbnail(entity: com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity): ByteArray? =
+        mediaRepository.decryptTrashThumbnailBytes(entity, maxDim = 256)
 
     fun observeAlbumMedia(albumId: String): Flow<List<MediaItem>> = mediaRepository.getMediaByAlbum(albumId = albumId, includeHidden = true)
 

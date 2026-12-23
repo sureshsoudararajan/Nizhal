@@ -35,11 +35,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PushPin
@@ -48,9 +50,12 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -126,6 +131,7 @@ fun HomeScreen(
     val extended = LocalNizhalColors.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showGroupingMenu by remember { mutableStateOf(false) }
     var renameInitialName by remember { mutableStateOf<String?>(null) }
 
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
@@ -225,23 +231,6 @@ fun HomeScreen(
                         IconButton(onClick = viewModel::selectAll) {
                             Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                         }
-                        IconButton(
-                            onClick = viewModel::moveSelectedToVault,
-                            enabled = uiState.processingMessage == null
-                        ) {
-                            Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.move_to_vault))
-                        }
-                        if (uiState.selectedIds.size == 1) {
-                            IconButton(onClick = viewModel::requestRenameSelected) {
-                                Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.rename))
-                            }
-                        }
-                        IconButton(onClick = viewModel::shareSelected) {
-                            Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share))
-                        }
-                        IconButton(onClick = { showDeleteConfirm = true }) {
-                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
-                        }
                     } else {
                         IconButton(onClick = { viewModel.toggleSearch(!uiState.isSearchActive) }) {
                             Icon(
@@ -249,15 +238,62 @@ fun HomeScreen(
                                 contentDescription = stringResource(R.string.search_media)
                             )
                         }
-                        IconButton(onClick = viewModel::cycleTimelineGrouping) {
-                            Icon(
-                                imageVector = Icons.Filled.CalendarToday,
-                                contentDescription = when (uiState.preferences.timelineGrouping) {
-                                    TimelineGrouping.DAY -> stringResource(R.string.timeline_day)
-                                    TimelineGrouping.MONTH -> stringResource(R.string.timeline_month)
-                                    TimelineGrouping.YEAR -> stringResource(R.string.timeline_year)
+                        Box {
+                            IconButton(onClick = { showGroupingMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Filled.CalendarToday,
+                                    contentDescription = when (uiState.preferences.timelineGrouping) {
+                                        TimelineGrouping.DAY -> stringResource(R.string.timeline_day)
+                                        TimelineGrouping.MONTH -> stringResource(R.string.timeline_month)
+                                        TimelineGrouping.YEAR -> stringResource(R.string.timeline_year)
+                                    }
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showGroupingMenu,
+                                onDismissRequest = { showGroupingMenu = false },
+                                containerColor = if (extended.isAmoled) {
+                                    extended.cardSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
                                 }
-                            )
+                            ) {
+                                listOf(
+                                    TimelineGrouping.DAY to R.string.timeline_day,
+                                    TimelineGrouping.MONTH to R.string.timeline_month,
+                                    TimelineGrouping.YEAR to R.string.timeline_year
+                                ).forEach { (grouping, labelRes) ->
+                                    val isCurrent = uiState.preferences.timelineGrouping == grouping
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(labelRes),
+                                                color = if (isCurrent) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                        },
+                                        trailingIcon = if (isCurrent) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            viewModel.setTimelineGrouping(grouping)
+                                            showGroupingMenu = false
+                                        }
+                                    )
+                                }
+                            }
                         }
                         IconButton(onClick = viewModel::toggleLayoutType) {
                             Icon(
@@ -300,14 +336,38 @@ fun HomeScreen(
                             Text(stringResource(R.string.move_to_vault))
                         }
                         FilledTonalButton(onClick = viewModel::toggleFavoriteSelected) {
-                            Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = if (uiState.allSelectedFavorites) {
+                                    Icons.Filled.FavoriteBorder
+                                } else {
+                                    Icons.Filled.Favorite
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.favorite))
+                            Text(
+                                stringResource(
+                                    if (uiState.allSelectedFavorites) R.string.unfavorite else R.string.favorite
+                                )
+                            )
                         }
                         FilledTonalButton(onClick = viewModel::togglePinSelected) {
-                            Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = if (uiState.allSelectedPinned) {
+                                    Icons.Outlined.PushPin
+                                } else {
+                                    Icons.Filled.PushPin
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.pin))
+                            Text(
+                                stringResource(
+                                    if (uiState.allSelectedPinned) R.string.unpin else R.string.pin
+                                )
+                            )
                         }
                         FilledTonalButton(onClick = viewModel::hideSelected) {
                             Icon(Icons.Filled.VisibilityOff, contentDescription = null, modifier = Modifier.size(16.dp))

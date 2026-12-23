@@ -122,7 +122,10 @@ fun SmartFeaturesScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                    colors = CardDefaults.cardColors(
+                        containerColor = extended.cardSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -144,6 +147,11 @@ fun SmartFeaturesScreen(
                                 R.string.ml_indexing_paused,
                                 prog.processedCount,
                                 prog.totalCount
+                            )
+                            prog.lastCompletedAtMs > 0L -> stringResource(
+                                R.string.smart_hub_indexed_delta,
+                                prog.newlyProcessedCount,
+                                prog.skippedCount
                             )
                             else -> stringResource(R.string.ml_indexing_idle_summary, uiState.indexedCount)
                         }

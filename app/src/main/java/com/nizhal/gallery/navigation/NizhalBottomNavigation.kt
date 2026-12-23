@@ -7,12 +7,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
@@ -61,19 +61,19 @@ private val navRegistry = mapOf(
         selectedIcon = Icons.Filled.PhotoAlbum,
         unselectedIcon = Icons.Outlined.PhotoAlbum
     ),
+    BottomNavTab.SMART to BottomNavItem(
+        tab = BottomNavTab.SMART,
+        labelRes = R.string.nav_smart,
+        route = Screen.SmartTab.route,
+        selectedIcon = Icons.Filled.AutoAwesome,
+        unselectedIcon = Icons.Outlined.AutoAwesome
+    ),
     BottomNavTab.VAULT to BottomNavItem(
         tab = BottomNavTab.VAULT,
         labelRes = R.string.nav_vault,
         route = Screen.VaultTab.route,
         selectedIcon = Icons.Filled.Lock,
         unselectedIcon = Icons.Outlined.Lock
-    ),
-    BottomNavTab.FILES to BottomNavItem(
-        tab = BottomNavTab.FILES,
-        labelRes = R.string.nav_manage,
-        route = Screen.FileManager.route,
-        selectedIcon = Icons.Filled.Folder,
-        unselectedIcon = Icons.Outlined.Folder
     ),
     BottomNavTab.SETTINGS to BottomNavItem(
         tab = BottomNavTab.SETTINGS,
@@ -84,10 +84,10 @@ private val navRegistry = mapOf(
     )
 )
 
-fun buildNavItems(order: List<BottomNavTab>, showManageTab: Boolean, showVaultTab: Boolean = true): List<BottomNavItem> {
+fun buildNavItems(order: List<BottomNavTab>, showVaultTab: Boolean = true, showSmartTab: Boolean = true): List<BottomNavItem> {
     return order.filter { tab ->
-        (showManageTab || tab != BottomNavTab.FILES) &&
-            (showVaultTab || tab != BottomNavTab.VAULT)
+        (showVaultTab || tab != BottomNavTab.VAULT) &&
+            (showSmartTab || tab != BottomNavTab.SMART)
     }.mapNotNull { navRegistry[it] }
 }
 

@@ -128,6 +128,12 @@ interface MediaRepository {
     suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean = true): DeleteRequestOutcome
     suspend fun restoreFromLocalTrash(entity: RecentlyDeletedEntity): Result<Uri>
     suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity)
+    suspend fun decryptTrashThumbnailBytes(entity: RecentlyDeletedEntity, maxDim: Int = 360): ByteArray? = null
+    suspend fun decryptTrashToTempFile(entity: RecentlyDeletedEntity, targetFile: java.io.File): Result<java.io.File> =
+        Result.failure(UnsupportedOperationException("Trash preview unsupported"))
+    suspend fun secureDeleteTrashTempFile(file: java.io.File) {
+        file.delete()
+    }
     suspend fun purgeExpiredTrash(
         nowMs: Long = System.currentTimeMillis(),
         maxAgeDays: Int = TrashCryptoEnvelope.DEFAULT_TRASH_RETENTION_DAYS
@@ -136,6 +142,15 @@ interface MediaRepository {
     suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri>
     suspend fun createShareableUri(item: MediaItem, stripGps: Boolean = false): Result<Uri>
     suspend fun computeFileHashes(uri: Uri): FileHashInfo?
+    suspend fun computeFileHash(uri: Uri, algorithm: com.nizhal.gallery.core.media.model.HashAlgorithm): String? {
+        val all = computeFileHashes(uri) ?: return null
+        return when (algorithm) {
+            com.nizhal.gallery.core.media.model.HashAlgorithm.MD5 -> all.md5
+            com.nizhal.gallery.core.media.model.HashAlgorithm.SHA1 -> all.sha1
+            com.nizhal.gallery.core.media.model.HashAlgorithm.SHA256 -> all.sha256
+            com.nizhal.gallery.core.media.model.HashAlgorithm.SHA512 -> all.sha512
+        }
+    }
     suspend fun completePendingSystemConfirmation(): DeleteRequestOutcome = DeleteRequestOutcome.Completed(0)
     fun clearPendingSystemConfirmation() {}
 }

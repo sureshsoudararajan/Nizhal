@@ -27,12 +27,14 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMotion
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.PhotoAlbum
@@ -53,6 +55,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +71,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.nizhal.gallery.core.common.AlbumSortOrder
@@ -78,6 +84,7 @@ import com.nizhal.gallery.core.ui.components.EmptyState
 import com.nizhal.gallery.core.ui.components.LoadingState
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import com.nizhal.gallery.feature.albums.external.ExternalDriveViewModel
 import kotlinx.coroutines.flow.collectLatest
 
 @Composable
@@ -87,11 +94,14 @@ fun AlbumsScreen(
     onNavigateToDuplicates: () -> Unit = {},
     onNavigateToSmartReview: () -> Unit = {},
     onNavigateToSmartFeatures: () -> Unit = {},
+    onNavigateToTrash: () -> Unit = {},
+    onNavigateToExternalDrive: () -> Unit = {},
     viewModel: AlbumsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val extended = LocalNizhalColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -104,6 +114,19 @@ fun AlbumsScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showExcludedDialog by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var mountedExternalCount by remember {
+        mutableStateOf(ExternalDriveViewModel.readMountedRemovableVolumes(context).size)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                mountedExternalCount = ExternalDriveViewModel.readMountedRemovableVolumes(context).size
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
@@ -378,9 +401,48 @@ fun AlbumsScreen(
                 )
             }
 
+            if (mountedExternalCount > 0) {
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clickable(onClick = onNavigateToExternalDrive)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Usb,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.external_drives_detected_count, mountedExternalCount),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = stringResource(R.string.external_drives_open_subtitle),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            val trashQuery = uiState.searchQuery.trim().lowercase()
+            val showTrashCard = trashQuery.isEmpty() || "trash".contains(trashQuery) || "recently deleted".contains(trashQuery)
+
             when {
                 uiState.isLoading -> LoadingState()
-                uiState.albums.isEmpty() && uiState.hiddenFilesAlbum == null -> {
+                uiState.albums.isEmpty() && uiState.hiddenFilesAlbum == null && !showTrashCard -> {
                     EmptyState(
                         title = stringResource(R.string.no_albums_title),
                         subtitle = stringResource(R.string.no_albums_subtitle),
@@ -397,6 +459,20 @@ fun AlbumsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (showTrashCard) {
+                            item(
+                                key = "trash_album_card_top",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                TrashBannerAlbumCard(
+                                    count = uiState.trashCount,
+                                    totalBytes = uiState.trashTotalBytes,
+                                    latestEntity = uiState.latestTrashEntity,
+                                    loadCoverBytes = viewModel::loadTrashCoverThumbnail,
+                                    onClick = onNavigateToTrash
+                                )
+                            }
+                        }
                         uiState.hiddenFilesAlbum?.let { hiddenAlbum ->
                             item(
                                 key = "hidden_files_pinned_top",
@@ -426,6 +502,95 @@ fun AlbumsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TrashBannerAlbumCard(
+    count: Int,
+    totalBytes: Long,
+    latestEntity: com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity?,
+    loadCoverBytes: suspend (com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity) -> ByteArray?,
+    onClick: () -> Unit
+) {
+    val extended = LocalNizhalColors.current
+    val context = LocalContext.current
+    var coverBytes by remember(latestEntity?.id) { mutableStateOf<ByteArray?>(null) }
+
+    LaunchedEffect(latestEntity?.id) {
+        coverBytes = if (latestEntity != null) loadCoverBytes(latestEntity) else null
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = extended.cardSurface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                val bytes = coverBytes
+                if (bytes != null) {
+                    AsyncImage(
+                        model = coil.request.ImageRequest.Builder(context)
+                            .data(bytes)
+                            .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = stringResource(R.string.trash_title),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.trash_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (count > 0) {
+                        stringResource(
+                            R.string.album_stats_summary_compact,
+                            count,
+                            totalBytes.formatFileSize()
+                        )
+                    } else {
+                        stringResource(R.string.trash_empty_subtitle)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.Delete,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

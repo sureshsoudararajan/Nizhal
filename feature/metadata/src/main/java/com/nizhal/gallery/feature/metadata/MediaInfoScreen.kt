@@ -252,7 +252,8 @@ fun MediaInfoScreen(mediaId: Long, onBack: () -> Unit, viewModel: MediaInfoViewM
                             sha512 = uiState.hashes?.sha512,
                             isComputing = uiState.isHashing,
                             errorMessage = uiState.hashError,
-                            onGenerateClick = viewModel::generateChecksums
+                            onGenerateAlgorithm = viewModel::generateChecksum,
+                            computingAlgorithmName = uiState.computingAlgorithm
                         )
                     }
                 }

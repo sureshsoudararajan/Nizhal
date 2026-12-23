@@ -10,8 +10,8 @@ sealed class Screen(val route: String) {
     // Bottom-nav tabs
     data object Photos : Screen("photos")
     data object Albums : Screen("albums")
+    data object SmartTab : Screen("smart_grouping")
     data object VaultTab : Screen("vault_tab")
-    data object FileManager : Screen("file_manager")
     data object Settings : Screen("settings")
 
     data object MediaViewer : Screen("media_viewer/{mediaId}") {
@@ -39,6 +39,8 @@ sealed class Screen(val route: String) {
         fun createRoute(mediaId: Long): String = "media_info/$mediaId"
     }
 
+    data object Trash : Screen("trash")
+    data object ExternalDrive : Screen("external_drive")
     data object Appearance : Screen("appearance")
     data object OcrLanguages : Screen("ocr_languages")
     data object SmartFeatures : Screen("smart_features")

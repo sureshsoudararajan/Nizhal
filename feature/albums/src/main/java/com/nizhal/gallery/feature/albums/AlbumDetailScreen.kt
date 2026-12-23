@@ -202,55 +202,6 @@ fun AlbumDetailScreen(
                         IconButton(onClick = { selectedIds = mediaItems.map { it.id }.toSet() }) {
                             Icon(Icons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                         }
-                        val currentAlbum = album
-                        val singleSelected = selectedItems.singleOrNull()
-                        if (singleSelected != null && currentAlbum != null) {
-                            IconButton(
-                                onClick = {
-                                    viewModel.setAlbumCover(currentAlbum, singleSelected.uri.toString())
-                                    selectedIds = emptySet()
-                                }
-                            ) {
-                                Icon(Icons.Filled.Image, contentDescription = stringResource(R.string.set_custom_cover))
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.moveMediaToVault(selectedItems)
-                                selectedIds = emptySet()
-                            },
-                            enabled = uiState.processingMessage == null
-                        ) {
-                            Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.move_to_vault))
-                        }
-                        IconButton(onClick = { folderActionMode = "copy" }) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.copy_to_album))
-                        }
-                        IconButton(onClick = { folderActionMode = "move" }) {
-                            Icon(Icons.Filled.DriveFileMove, contentDescription = stringResource(R.string.move_to_album))
-                        }
-                        if (isHiddenAlbum) {
-                            IconButton(
-                                onClick = {
-                                    viewModel.unhideMedia(selectedItems)
-                                    selectedIds = emptySet()
-                                }
-                            ) {
-                                Icon(Icons.Filled.Visibility, contentDescription = stringResource(R.string.unhide))
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                if (album?.isCustom == true) {
-                                    viewModel.removeFromCustomAlbum(albumId, selectedItems)
-                                    selectedIds = emptySet()
-                                } else {
-                                    showDeleteConfirm = true
-                                }
-                            }
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
-                        }
                     } else if (isHiddenAlbum && mediaItems.isNotEmpty()) {
                         IconButton(onClick = { viewModel.unhideMedia(mediaItems) }) {
                             Icon(Icons.Filled.Visibility, contentDescription = stringResource(R.string.unhide))
@@ -273,6 +224,20 @@ fun AlbumDetailScreen(
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
+                        val currentAlbum = album
+                        val singleSelected = selectedItems.singleOrNull()
+                        if (singleSelected != null && currentAlbum != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.setAlbumCover(currentAlbum, singleSelected.uri.toString())
+                                    selectedIds = emptySet()
+                                }
+                            ) {
+                                Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.set_custom_cover))
+                            }
+                        }
                         FilledTonalButton(
                             onClick = {
                                 viewModel.moveMediaToVault(selectedItems)
@@ -294,7 +259,7 @@ fun AlbumDetailScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.move))
                         }
-                        selectedItems.singleOrNull()?.let { singleItem ->
+                        singleSelected?.let { singleItem ->
                             FilledTonalButton(onClick = { renameTarget = singleItem }) {
                                 Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -312,6 +277,25 @@ fun AlbumDetailScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(stringResource(R.string.unhide))
                             }
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                if (album?.isCustom == true) {
+                                    viewModel.removeFromCustomAlbum(albumId, selectedItems)
+                                    selectedIds = emptySet()
+                                } else {
+                                    showDeleteConfirm = true
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }

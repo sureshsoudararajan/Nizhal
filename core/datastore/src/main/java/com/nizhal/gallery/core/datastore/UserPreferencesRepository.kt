@@ -65,8 +65,8 @@ enum class ColorPreset(val key: String) {
 enum class BottomNavTab(val route: String) {
     PHOTOS("photos"),
     ALBUMS("albums"),
+    SMART("smart_grouping"),
     VAULT("vault_tab"),
-    FILES("file_manager"),
     SETTINGS("settings");
 
     companion object {
@@ -125,7 +125,7 @@ data class UserPreferences(
     val removeExifGpsByDefault: Boolean = false,
     val bottomNavOrder: List<BottomNavTab> = BottomNavTab.entries.toList(),
     val showVaultTab: Boolean = true,
-    val showManageTab: Boolean = true,
+    val showSmartTab: Boolean = true,
     val showBottomBar: Boolean = true,
     val appLanguage: String = "system",
     val hasPromptedAllFilesAccess: Boolean = false,
@@ -200,7 +200,7 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val REMOVE_EXIF_GPS = booleanPreferencesKey("remove_exif_gps")
         val BOTTOM_NAV_ORDER = stringPreferencesKey("bottom_nav_order")
         val SHOW_VAULT_TAB = booleanPreferencesKey("show_vault_tab")
-        val SHOW_MANAGE_TAB = booleanPreferencesKey("show_manage_tab")
+        val SHOW_SMART_TAB = booleanPreferencesKey("show_smart_tab")
         val SHOW_BOTTOM_BAR = booleanPreferencesKey("show_bottom_bar")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val PROMPTED_ALL_FILES_ACCESS = booleanPreferencesKey("prompted_all_files_access")
@@ -285,7 +285,7 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             removeExifGpsByDefault = prefs[Keys.REMOVE_EXIF_GPS] ?: false,
             bottomNavOrder = BottomNavTab.parseOrder(prefs[Keys.BOTTOM_NAV_ORDER]),
             showVaultTab = prefs[Keys.SHOW_VAULT_TAB] ?: true,
-            showManageTab = prefs[Keys.SHOW_MANAGE_TAB] ?: true,
+            showSmartTab = prefs[Keys.SHOW_SMART_TAB] ?: true,
             showBottomBar = prefs[Keys.SHOW_BOTTOM_BAR] ?: true,
             appLanguage = prefs[Keys.APP_LANGUAGE] ?: "system",
             hasPromptedAllFilesAccess = prefs[Keys.PROMPTED_ALL_FILES_ACCESS] ?: false,
@@ -437,8 +437,8 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
     suspend fun updateShowVaultTab(show: Boolean) {
         dataStore.edit { it[Keys.SHOW_VAULT_TAB] = show }
     }
-    suspend fun updateShowManageTab(show: Boolean) {
-        dataStore.edit { it[Keys.SHOW_MANAGE_TAB] = show }
+    suspend fun updateShowSmartTab(show: Boolean) {
+        dataStore.edit { it[Keys.SHOW_SMART_TAB] = show }
     }
     suspend fun updateShowBottomBar(show: Boolean) {
         dataStore.edit { it[Keys.SHOW_BOTTOM_BAR] = show }

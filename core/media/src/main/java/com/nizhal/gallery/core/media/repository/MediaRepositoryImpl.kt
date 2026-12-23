@@ -1788,6 +1788,118 @@ class MediaRepositoryImpl @Inject constructor(
         recentlyDeletedDao.deleteById(entity.id)
     }
 
+    override suspend fun decryptTrashThumbnailBytes(entity: RecentlyDeletedEntity, maxDim: Int): ByteArray? = withContext(ioDispatcher) {
+        val trashFile = File(entity.trashFilePath)
+        if (!trashFile.isFile) return@withContext null
+        val safeMaxDim = maxDim.coerceIn(96, 1024)
+        runCatching {
+            if (entity.isVideo) {
+                val tmpDir = File(context.cacheDir, "trash_preview_tmp").apply { mkdirs() }
+                val tmpFile = File(tmpDir, "thumb_${entity.id}_${System.nanoTime()}.tmp")
+                try {
+                    tmpFile.outputStream().buffered().use { out ->
+                        TrashCryptoEnvelope.decryptFileToStream(trashFile, out)
+                    }
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(tmpFile.absolutePath)
+                        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            ?: return@runCatching null
+                        try {
+                            encodeScaledJpeg(frame, safeMaxDim)
+                        } finally {
+                            if (!frame.isRecycled) frame.recycle()
+                        }
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                } finally {
+                    TrashCryptoEnvelope.secureDeleteFile(tmpFile)
+                }
+            } else {
+                // Decrypt image bytes into RAM (avoid writing decrypted photos to disk cache)
+                val plainBytes = java.io.ByteArrayOutputStream().use { out ->
+                    TrashCryptoEnvelope.decryptFileToStream(trashFile, out)
+                    out.toByteArray()
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(plainBytes, 0, plainBytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= safeMaxDim) {
+                    sample *= 2
+                }
+                val decoded = BitmapFactory.decodeByteArray(
+                    plainBytes,
+                    0,
+                    plainBytes.size,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                ) ?: return@runCatching null
+                val exifDegrees = runCatching {
+                    val exif = ExifInterface(java.io.ByteArrayInputStream(plainBytes))
+                    when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                }.getOrDefault(0f)
+                val oriented = if (exifDegrees != 0f) {
+                    val matrix = android.graphics.Matrix().apply { postRotate(exifDegrees) }
+                    runCatching {
+                        android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                            if (it !== decoded) decoded.recycle()
+                        }
+                    }.getOrDefault(decoded)
+                } else {
+                    decoded
+                }
+                try {
+                    encodeScaledJpeg(oriented, safeMaxDim)
+                } finally {
+                    if (!oriented.isRecycled) oriented.recycle()
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun encodeScaledJpeg(source: android.graphics.Bitmap, maxDim: Int): ByteArray {
+        val largest = maxOf(source.width, source.height)
+        val scaled = if (largest > maxDim && largest > 0) {
+            val factor = maxDim.toFloat() / largest.toFloat()
+            val targetW = (source.width * factor).toInt().coerceAtLeast(1)
+            val targetH = (source.height * factor).toInt().coerceAtLeast(1)
+            android.graphics.Bitmap.createScaledBitmap(source, targetW, targetH, true)
+        } else {
+            source
+        }
+        return try {
+            java.io.ByteArrayOutputStream().use { out ->
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                out.toByteArray()
+            }
+        } finally {
+            if (scaled !== source && !scaled.isRecycled) scaled.recycle()
+        }
+    }
+
+    override suspend fun decryptTrashToTempFile(entity: RecentlyDeletedEntity, targetFile: File): Result<File> = withContext(ioDispatcher) {
+        runCatching {
+            val trashFile = File(entity.trashFilePath)
+            check(trashFile.isFile) { "Trash file missing" }
+            targetFile.parentFile?.mkdirs()
+            targetFile.outputStream().buffered().use { out ->
+                TrashCryptoEnvelope.decryptFileToStream(trashFile, out)
+            }
+            targetFile
+        }
+    }
+
+    override suspend fun secureDeleteTrashTempFile(file: File) = withContext(ioDispatcher) {
+        TrashCryptoEnvelope.secureDeleteFile(file)
+        Unit
+    }
+
     override suspend fun purgeExpiredTrash(nowMs: Long, maxAgeDays: Int): Int = withContext(ioDispatcher) {
         val cutoffMs = nowMs - TimeUnit.DAYS.toMillis(maxAgeDays.coerceAtLeast(0).toLong())
         val allTrashed = recentlyDeletedDao.getAllTrashed().first()
@@ -2177,6 +2289,24 @@ class MediaRepositoryImpl @Inject constructor(
             )
         }.getOrNull()
     }
+
+    override suspend fun computeFileHash(uri: Uri, algorithm: com.nizhal.gallery.core.media.model.HashAlgorithm): String? =
+        withContext(ioDispatcher) {
+            runCatching {
+                val digest = MessageDigest.getInstance(algorithm.jcaName)
+                val buffer = ByteArray(65_536)
+                context.contentResolver.openInputStream(uri)?.use { rawIn ->
+                    BufferedInputStream(rawIn, 65_536).use { input ->
+                        var read = input.read(buffer)
+                        while (read > 0) {
+                            digest.update(buffer, 0, read)
+                            read = input.read(buffer)
+                        }
+                    }
+                } ?: return@withContext null
+                digest.digest().toHexString()
+            }.getOrNull()
+        }
 
     private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
 

@@ -1,9 +1,6 @@
 package com.nizhal.gallery.core.media.ml
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -12,10 +9,8 @@ import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.database.dao.MlFaceDao
 import com.nizhal.gallery.core.database.dao.MlIndexedMediaDao
 import com.nizhal.gallery.core.database.dao.MlPeopleClusterDao
-import com.nizhal.gallery.core.database.entity.MlIndexedMediaEntity
 import com.nizhal.gallery.core.database.entity.MlPersonClusterEntity
 import com.nizhal.gallery.core.database.security.EncryptedMlFaceStore
-import com.nizhal.gallery.core.datastore.UserPreferences
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
@@ -23,14 +18,10 @@ import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +38,8 @@ data class MlIndexingProgress(
     val isPaused: Boolean = false,
     val processedCount: Int = 0,
     val totalCount: Int = 0,
+    val skippedCount: Int = 0,
+    val newlyProcessedCount: Int = 0,
     val lastCompletedAtMs: Long = 0L,
     val errorDetail: String? = null
 )
@@ -72,6 +65,8 @@ data class SmartReviewItemUi(
     val labels: List<String>
 )
 
+data class SmartCategorySummary(val category: String, val count: Int, val coverMediaId: Long?)
+
 @Singleton
 @Suppress("TooManyFunctions", "LongParameterList")
 class SmartMediaRepository @Inject constructor(
@@ -89,11 +84,70 @@ class SmartMediaRepository @Inject constructor(
 ) {
     private val indexMutex = Mutex()
     private val faceThumbsDir = File(context.noBackupFilesDir, "ml_face_thumbs")
+    private val indexer = SmartMediaIndexer(
+        context = context,
+        preferencesRepository = preferencesRepository,
+        mediaRepository = mediaRepository,
+        mlModelManager = mlModelManager,
+        mlEngine = mlEngine,
+        mlIndexedMediaDao = mlIndexedMediaDao,
+        mlPeopleClusterDao = mlPeopleClusterDao,
+        mlFaceDao = mlFaceDao,
+        encryptedFaceStore = encryptedFaceStore,
+        vaultMlMediaProvider = vaultMlMediaProvider,
+        faceThumbsDir = faceThumbsDir
+    )
+
+    @Volatile
+    private var pauseRequested: Boolean = false
 
     private val _indexingProgress = MutableStateFlow(MlIndexingProgress())
     val indexingProgress: StateFlow<MlIndexingProgress> = _indexingProgress.asStateFlow()
 
     fun observeIndexedCount(): Flow<Int> = mlIndexedMediaDao.observeAllIndexed().map { it.size }
+
+    fun observeSmartCategoryCounts(): Flow<List<SmartCategorySummary>> {
+        return mlIndexedMediaDao.observePublicIndexed().map { rows ->
+            val counts = LinkedHashMap<String, Int>()
+            val covers = LinkedHashMap<String, Long>()
+            for (cat in SemanticLabelMapper.PRIMARY_CATEGORIES) {
+                counts[cat] = 0
+            }
+            for (row in rows) {
+                val csv = row.labelsCsv.lowercase(Locale.ROOT)
+                for (cat in SemanticLabelMapper.PRIMARY_CATEGORIES) {
+                    val matched = if (cat == "document") {
+                        row.isDocumentOrScreenshot || csv.contains("|document|")
+                    } else {
+                        csv.contains("|$cat|")
+                    }
+                    if (matched) {
+                        counts[cat] = (counts[cat] ?: 0) + 1
+                        if (cat !in covers) {
+                            covers[cat] = row.mediaId
+                        }
+                    }
+                }
+            }
+            SemanticLabelMapper.PRIMARY_CATEGORIES.mapNotNull { cat ->
+                val count = counts[cat] ?: 0
+                if (count > 0) SmartCategorySummary(cat, count, covers[cat]) else null
+            }.sortedByDescending { it.count }
+        }
+    }
+
+    suspend fun getPublicMediaIdsForCategory(category: String): Set<Long> = withContext(Dispatchers.IO) {
+        val clean = category.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return@withContext emptySet()
+        if (clean == "document") {
+            mlIndexedMediaDao.getAllIndexedSync()
+                .filter { !it.isVaultMedia && (it.isDocumentOrScreenshot || it.labelsCsv.contains("|document|", ignoreCase = true)) }
+                .mapTo(HashSet()) { it.mediaId }
+        } else {
+            mlIndexedMediaDao.searchPublicByLabel(clean)
+                .mapTo(HashSet()) { it.mediaId }
+        }
+    }
 
     fun observePeopleGroups(includeHidden: Boolean): Flow<List<PersonGroupUi>> {
         return combine(
@@ -238,7 +292,7 @@ class SmartMediaRepository @Inject constructor(
             val indexed = indexedById[item.id]
             val parsedDHash = indexed?.dHashHex?.toULongOrNull(16)?.toLong()
                 ?: utilitiesManager.computeDHash(item.uri)
-            val embed = indexed?.visualEmbedding?.let { bytesToFloatArray(it) }
+            val embed = indexed?.visualEmbedding?.let { MlMediaDecodeHelpers.bytesToFloatArray(it) }
             SmartDuplicateCandidate(
                 mediaId = item.id,
                 width = item.width,
@@ -287,7 +341,7 @@ class SmartMediaRepository @Inject constructor(
         labelMatchedIds
     }
 
-    fun scheduleBackgroundIndexing() {
+    fun scheduleBackgroundIndexing(forceRestart: Boolean = false) {
         val constraints = Constraints.Builder()
             .setRequiresBatteryNotLow(true)
             .build()
@@ -295,25 +349,29 @@ class SmartMediaRepository @Inject constructor(
             .setConstraints(constraints)
             .addTag(WORK_NAME)
             .build()
+        val policy = if (forceRestart) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
         WorkManager.getInstance(context).enqueueUniqueWork(
             WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
+            policy,
             request
         )
     }
 
     suspend fun pauseIndexing() {
+        pauseRequested = true
         preferencesRepository.updateMlIndexingPaused(true)
         _indexingProgress.value = _indexingProgress.value.copy(isRunning = false, isPaused = true)
     }
 
     suspend fun resumeIndexing() {
+        pauseRequested = false
         preferencesRepository.updateMlIndexingPaused(false)
         _indexingProgress.value = _indexingProgress.value.copy(isPaused = false)
         scheduleBackgroundIndexing()
     }
 
     suspend fun clearAllMlData() {
+        pauseRequested = true
         indexMutex.withLock {
             withContext(Dispatchers.IO) {
                 mlIndexedMediaDao.clearAll()
@@ -323,359 +381,22 @@ class SmartMediaRepository @Inject constructor(
                 _indexingProgress.value = MlIndexingProgress(isPaused = false)
             }
         }
+        pauseRequested = false
     }
 
     suspend fun runIncrementalIndexing(onProgress: suspend (processed: Int, total: Int) -> Unit = { _, _ -> }): Boolean =
         indexMutex.withLock {
-            val initialPrefs = preferencesRepository.userPreferences.first()
-            if (initialPrefs.mlIndexingPaused) {
-                _indexingProgress.value = _indexingProgress.value.copy(isRunning = false, isPaused = true)
-                return@withLock true
-            }
-
-            if (!initialPrefs.mlIncludeVaultMedia) {
-                withContext(Dispatchers.IO) {
-                    mlIndexedMediaDao.deleteVaultIndexed()
-                    encryptedFaceStore.deleteVaultFaces()
-                }
-            }
-
-            val detectorFile = mlModelManager.getInstalledModelFile(MlModelCatalog.MODEL_FACE_DETECTOR)
-            val faceEmbedFile = mlModelManager.getInstalledModelFile(MlModelCatalog.MODEL_FACE_EMBEDDER)
-            val visualEmbedFile = mlModelManager.getInstalledModelFile(MlModelCatalog.MODEL_VISUAL_EMBEDDER)
-            val classifierFile = mlModelManager.getInstalledModelFile(MlModelCatalog.MODEL_IMAGE_CLASSIFIER)
-
-            val publicItems = mediaRepository.getMedia(
-                filter = MediaFilter.ALL,
-                sortOrder = MediaSortOrder.DATE_DESC,
-                includeHidden = false
-            ).first().filter { !it.isVideo }
-
-            val vaultSources = if (initialPrefs.mlIncludeVaultMedia && vaultMlMediaProvider.isRealVaultUnlocked()) {
-                vaultMlMediaProvider.listUnlockedRealVaultSources().filter { !it.isVideo }
-            } else {
-                emptyList()
-            }
-
-            val totalCount = publicItems.size + vaultSources.size
-            _indexingProgress.value = MlIndexingProgress(
-                isRunning = true,
-                isPaused = false,
-                processedCount = 0,
-                totalCount = totalCount
-            )
-            onProgress(0, totalCount)
-
-            return@withLock withContext(Dispatchers.IO) {
-                try {
-                    val screenshotIds = utilitiesManager.findScreenshots(publicItems).mapTo(HashSet()) { it.id }
-                    var processed = 0
-
-                    for (item in publicItems) {
-                        currentCoroutineContext().ensureActive()
-                        val latestPrefs = preferencesRepository.userPreferences.first()
-                        if (latestPrefs.mlIndexingPaused) {
-                            _indexingProgress.value = MlIndexingProgress(
-                                isRunning = false,
-                                isPaused = true,
-                                processedCount = processed,
-                                totalCount = totalCount
-                            )
-                            return@withContext true
-                        }
-
-                        val mediaKey = "pub:${item.id}"
-                        val capTag = capabilitySignature(latestPrefs, detectorFile, faceEmbedFile, visualEmbedFile, classifierFile)
-                        val sig = "${item.size}_${item.dateModified}_$capTag"
-                        val existing = mlIndexedMediaDao.getByMediaKey(mediaKey)
-                        if (existing?.contentSignature != sig) {
-                            val bitmap = decodeSampledBitmapFromUri(item.uri, INDEX_BITMAP_MAX_DIM)
-                            if (bitmap != null) {
-                                try {
-                                    processBitmapEntry(
-                                        mediaKey = mediaKey,
-                                        mediaId = item.id,
-                                        isVaultMedia = false,
-                                        signature = sig,
-                                        isKnownScreenshot = item.id in screenshotIds,
-                                        bitmap = bitmap,
-                                        prefs = latestPrefs,
-                                        detectorFile = detectorFile,
-                                        faceEmbedFile = faceEmbedFile,
-                                        visualEmbedFile = visualEmbedFile,
-                                        classifierFile = classifierFile
-                                    )
-                                } finally {
-                                    bitmap.recycle()
-                                }
-                            }
-                        }
-                        processed++
-                        _indexingProgress.value = _indexingProgress.value.copy(processedCount = processed)
-                        onProgress(processed, totalCount)
-                    }
-
-                    for (vaultSource in vaultSources) {
-                        currentCoroutineContext().ensureActive()
-                        val latestPrefs = preferencesRepository.userPreferences.first()
-                        if (latestPrefs.mlIndexingPaused || !latestPrefs.mlIncludeVaultMedia) {
-                            _indexingProgress.value = MlIndexingProgress(
-                                isRunning = false,
-                                isPaused = latestPrefs.mlIndexingPaused,
-                                processedCount = processed,
-                                totalCount = totalCount
-                            )
-                            return@withContext true
-                        }
-
-                        val mediaKey = "vault:${vaultSource.vaultId}"
-                        val capTag = capabilitySignature(latestPrefs, detectorFile, faceEmbedFile, visualEmbedFile, classifierFile)
-                        val sig = "${vaultSource.contentSignature}_$capTag"
-                        val existing = mlIndexedMediaDao.getByMediaKey(mediaKey)
-                        if (existing?.contentSignature != sig) {
-                            val bytes = vaultSource.loadThumbnailBytes()
-                            val bitmap = bytes?.let { decodeSampledBitmapFromBytes(it, INDEX_BITMAP_MAX_DIM) }
-                            if (bitmap != null) {
-                                try {
-                                    processBitmapEntry(
-                                        mediaKey = mediaKey,
-                                        mediaId = vaultSource.vaultId,
-                                        isVaultMedia = true,
-                                        signature = sig,
-                                        isKnownScreenshot = false,
-                                        bitmap = bitmap,
-                                        prefs = latestPrefs,
-                                        detectorFile = detectorFile,
-                                        faceEmbedFile = faceEmbedFile,
-                                        visualEmbedFile = visualEmbedFile,
-                                        classifierFile = classifierFile
-                                    )
-                                } finally {
-                                    bitmap.recycle()
-                                }
-                            }
-                        }
-                        processed++
-                        _indexingProgress.value = _indexingProgress.value.copy(processedCount = processed)
-                        onProgress(processed, totalCount)
-                    }
-
-                    _indexingProgress.value = MlIndexingProgress(
-                        isRunning = false,
-                        isPaused = false,
-                        processedCount = processed,
-                        totalCount = totalCount,
-                        lastCompletedAtMs = System.currentTimeMillis()
-                    )
-                    true
-                } catch (t: Throwable) {
-                    if (t is kotlinx.coroutines.CancellationException) throw t
-                    _indexingProgress.value = _indexingProgress.value.copy(
-                        isRunning = false,
-                        errorDetail = t.localizedMessage
-                    )
-                    false
-                }
-            }
-        }
-
-    @Suppress("LongParameterList")
-    private suspend fun processBitmapEntry(
-        mediaKey: String,
-        mediaId: Long,
-        isVaultMedia: Boolean,
-        signature: String,
-        isKnownScreenshot: Boolean,
-        bitmap: Bitmap,
-        prefs: UserPreferences,
-        detectorFile: File?,
-        faceEmbedFile: File?,
-        visualEmbedFile: File?,
-        classifierFile: File?
-    ) {
-        val now = System.currentTimeMillis()
-        val dHashHex = java.lang.Long.toHexString(MlTfliteInferenceEngine.computeDHash64(bitmap))
-        val blurScore = if (prefs.mlQualityAndDocumentsEnabled || prefs.mlDuplicatesEnabled) {
-            MlTfliteInferenceEngine.computeLaplacianVariance(bitmap)
-        } else {
-            null
-        }
-        val visualEmbedding = if (prefs.mlDuplicatesEnabled && visualEmbedFile != null) {
-            mlEngine.extractVisualEmbedding(bitmap, visualEmbedFile)?.let(::floatArrayToBytes)
-        } else {
-            null
-        }
-        val labelResult = if ((prefs.mlLabelsEnabled || prefs.mlQualityAndDocumentsEnabled) && classifierFile != null) {
-            val topLabels = mlEngine.classifyImage(bitmap, classifierFile, topK = 5)
-            SemanticLabelMapper.expandLabels(topLabels)
-        } else {
-            MappedLabelsResult(emptySet(), false)
-        }
-        val tags = labelResult.searchableTags.toMutableSet()
-        if (isKnownScreenshot) {
-            tags.add("screenshot")
-            tags.add("document")
-        }
-        val isDoc = isKnownScreenshot || labelResult.isDocumentCandidate
-
-        mlIndexedMediaDao.upsert(
-            MlIndexedMediaEntity(
-                mediaKey = mediaKey,
-                mediaId = mediaId,
-                isVaultMedia = isVaultMedia,
-                contentSignature = signature,
-                dHashHex = dHashHex,
-                visualEmbedding = visualEmbedding,
-                blurScore = blurScore,
-                isDocumentOrScreenshot = isDoc,
-                suggestionDismissed = false,
-                labelsCsv = SemanticLabelMapper.formatCsvForStorage(tags),
-                updatedAtMs = now
-            )
-        )
-
-        if (prefs.mlPeopleEnabled && detectorFile != null && faceEmbedFile != null) {
-            indexFacesForBitmap(
-                mediaKey = mediaKey,
-                mediaId = mediaId,
-                isVaultMedia = isVaultMedia,
-                bitmap = bitmap,
-                detectorFile = detectorFile,
-                faceEmbedFile = faceEmbedFile,
-                now = now
+            indexer.runIncrementalIndexing(
+                isPauseRequested = { pauseRequested },
+                setPauseRequested = { pauseRequested = it },
+                updateProgress = { _indexingProgress.value = it },
+                currentProgress = { _indexingProgress.value },
+                onProgress = onProgress
             )
         }
-    }
-
-    private suspend fun indexFacesForBitmap(
-        mediaKey: String,
-        mediaId: Long,
-        isVaultMedia: Boolean,
-        bitmap: Bitmap,
-        detectorFile: File,
-        faceEmbedFile: File,
-        now: Long
-    ) {
-        encryptedFaceStore.deleteByMediaKey(mediaKey)
-        val detections = mlEngine.detectFaces(bitmap, detectorFile)
-        if (detections.isEmpty()) return
-
-        val extracted = detections.mapNotNull { box ->
-            val vec = mlEngine.extractFaceEmbedding(bitmap, box, faceEmbedFile)
-            if (vec != null) box to vec else null
-        }
-        if (extracted.isEmpty()) return
-
-        val existingFaces = encryptedFaceStore.getAllDecryptedFaces().map {
-            FaceClusterSample(it.faceId, it.clusterId, it.embedding)
-        }
-        val assignedClusterKeys = PeopleClusteringEngine.assignClustersIncremental(
-            existingFaces = existingFaces,
-            newEmbeddings = extracted.map { it.second }
-        )
-
-        val existingCount = mlPeopleClusterDao.getAllClustersSync().size
-        var nextPersonOrdinal = existingCount + 1
-        val createdClusterMap = mutableMapOf<Long, Long>()
-
-        extracted.forEachIndexed { index, (box, embedding) ->
-            val rawClusterKey = assignedClusterKeys[index]
-            val persistedClusterId = if (rawClusterKey > 0L) {
-                rawClusterKey
-            } else {
-                createdClusterMap.getOrPut(rawClusterKey) {
-                    val insertedClusterId = mlPeopleClusterDao.insert(
-                        MlPersonClusterEntity(
-                            name = "Person ${nextPersonOrdinal++}",
-                            isHidden = false,
-                            createdAtMs = now,
-                            updatedAtMs = now
-                        )
-                    )
-                    insertedClusterId
-                }
-            }
-            val thumbFile = File(faceThumbsDir, "face_${mediaKey.replace(':', '_')}_$index.jpg")
-            val thumbPath = if (!isVaultMedia) {
-                mlEngine.cropFaceToJpegBytes(bitmap, box, thumbFile)
-            } else {
-                null
-            }
-            val faceId = encryptedFaceStore.insertFace(
-                mediaKey = mediaKey,
-                mediaId = mediaId,
-                isVaultMedia = isVaultMedia,
-                clusterId = persistedClusterId,
-                confidence = box.confidence,
-                boxLeft = box.left,
-                boxTop = box.top,
-                boxRight = box.right,
-                boxBottom = box.bottom,
-                embedding = embedding,
-                thumbnailPath = thumbPath,
-                createdAtMs = now
-            )
-            if (rawClusterKey < 0L) {
-                mlPeopleClusterDao.updateCoverFace(persistedClusterId, faceId, now)
-            }
-        }
-    }
-
-    private fun capabilitySignature(
-        prefs: UserPreferences,
-        detectorFile: File?,
-        faceEmbedFile: File?,
-        visualEmbedFile: File?,
-        classifierFile: File?
-    ): String {
-        val fFlag = if (prefs.mlPeopleEnabled && detectorFile != null && faceEmbedFile != null) "F1" else "F0"
-        val vFlag = if (prefs.mlDuplicatesEnabled && visualEmbedFile != null) "V1" else "V0"
-        val lFlag = if (prefs.mlLabelsEnabled && classifierFile != null) "L1" else "L0"
-        val qFlag = if (prefs.mlQualityAndDocumentsEnabled) "Q1" else "Q0"
-        return "$fFlag$vFlag$lFlag$qFlag"
-    }
-
-    private fun decodeSampledBitmapFromUri(uri: Uri, maxDim: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-    }.getOrNull()
-
-    private fun decodeSampledBitmapFromBytes(bytes: ByteArray, maxDim: Int): Bitmap? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-    }.getOrNull()
-
-    private fun calculateInSampleSize(width: Int, height: Int, maxDim: Int): Int {
-        var sample = 1
-        val maxSide = maxOf(width, height)
-        while (maxSide / sample > maxDim * 2) {
-            sample *= 2
-        }
-        return sample
-    }
-
-    private fun floatArrayToBytes(values: FloatArray): ByteArray {
-        val buffer = ByteBuffer.allocate(values.size * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-        values.forEach { buffer.putFloat(it) }
-        return buffer.array()
-    }
-
-    private fun bytesToFloatArray(bytes: ByteArray): FloatArray {
-        if (bytes.isEmpty() || bytes.size % Float.SIZE_BYTES != 0) return FloatArray(0)
-        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val count = bytes.size / Float.SIZE_BYTES
-        return FloatArray(count) { buffer.float }
-    }
 
     companion object {
         const val WORK_NAME = "nizhal_smart_ml_indexer"
-        const val BLUR_VARIANCE_THRESHOLD = 85.0
-        private const val INDEX_BITMAP_MAX_DIM = 512
+        const val BLUR_VARIANCE_THRESHOLD = 70.0
     }
 }

@@ -205,6 +205,61 @@ class SmartMlEngineAndRepositoryTest {
     }
 
     @Test
+    fun blazeFaceFullRangeDecoderKeypointsLetterboxAndCentroidIndexWork() {
+        val fullAnchors = PeopleClusteringEngine.generateBlazeFaceFullRangeAnchors()
+        assertEquals(2304, fullAnchors.size)
+
+        val regressors = Array(2304) { FloatArray(16) }
+        val classificators = Array(2304) { FloatArray(1) { -10f } }
+        classificators[100][0] = 6f
+        regressors[100][0] = 0f
+        regressors[100][1] = 0f
+        regressors[100][2] = 38.4f
+        regressors[100][3] = 38.4f
+        regressors[100][4] = -8f
+        regressors[100][5] = -6f
+        regressors[100][6] = 8f
+        regressors[100][7] = -6f
+
+        val decoded = PeopleClusteringEngine.decodeBlazeFaceDetections(
+            regressors = regressors,
+            classificators = classificators,
+            letterboxPadX = 0f,
+            letterboxPadY = 0.125f
+        )
+        assertEquals(1, decoded.size)
+        assertNotNull(decoded.first().rightEye)
+        assertNotNull(decoded.first().leftEye)
+
+        val index = ClusterCentroidIndex(listOf(FaceClusterSample(1L, 10L, floatArrayOf(1f, 0f, 0f, 0f), weight = 0.9f)))
+        assertEquals(10L, index.assign(floatArrayOf(0.96f, 0.12f, 0f, 0f), weight = 0.85f))
+        val tempId = index.assign(floatArrayOf(0f, 1f, 0f, 0f), weight = 0.9f)
+        assertTrue(tempId < 0L)
+        index.remapClusterId(tempId, 20L)
+        assertEquals(20L, index.assign(floatArrayOf(0.05f, 0.99f, 0f, 0f), weight = 0.8f))
+    }
+
+    @Test
+    fun indexSignatureParsesLegacyAndPerCapabilityFormatAndSeparatesTechFromDocs() {
+        val legacy = MlIndexSignature.parse("500000_1700000000_F1V0L1Q1")
+        assertEquals("500000_1700000000", legacy["b"])
+        assertEquals("1", legacy["F"])
+        assertEquals(null, legacy["V"])
+        assertEquals("1", legacy["L"])
+        assertEquals("1", legacy["Q"])
+
+        val formatted = MlIndexSignature.format("500000_1700000000", mapOf("L" to "2", "F" to "2"))
+        assertEquals("b=500000_1700000000|L=2|F=2", formatted)
+        val reparsed = MlIndexSignature.parse(formatted)
+        assertEquals("2", reparsed["L"])
+        assertEquals("2", reparsed["F"])
+
+        val laptopResult = SemanticLabelMapper.expandLabels(listOf(ScoredImageLabel("laptop", 0.82f)))
+        assertTrue("tech" in laptopResult.searchableTags)
+        assertFalse(laptopResult.isDocumentCandidate)
+    }
+
+    @Test
     fun duplicateDetectorCombinesHashAndEmbeddingsAndPicksBestQuality() {
         val embSimilarA = FloatArray(8) { if (it == 0) 1f else 0f }
         val embSimilarB = FloatArray(8) { idx ->
@@ -217,9 +272,10 @@ class SmartMlEngineAndRepositoryTest {
         val embDifferent = FloatArray(8) { if (it == 7) 1f else 0f }
 
         val candidates = listOf(
-            SmartDuplicateCandidate(1L, 1000, 1000, 500_000L, 0x0L, embSimilarA, 95.0),
+            SmartDuplicateCandidate(1L, 1200, 1000, 500_000L, 0x0L, embSimilarA, 95.0),
             SmartDuplicateCandidate(2L, 2000, 1500, 900_000L, 0xFFFF0000L, embSimilarB, 140.0),
-            SmartDuplicateCandidate(3L, 800, 600, 200_000L, 0x12345678L, embDifferent, 50.0)
+            SmartDuplicateCandidate(3L, 800, 600, 200_000L, 0x12345678L, embDifferent, 50.0),
+            SmartDuplicateCandidate(4L, 1000, 2500, 400_000L, 0x0F0F0F0FL, embSimilarA, 110.0)
         )
         val groups = SmartDuplicateDetector.groupNearDuplicates(candidates)
         assertEquals(1, groups.size)
@@ -441,13 +497,22 @@ private class FakeMlIndexedMediaDao : MlIndexedMediaDao {
     override suspend fun upsert(entity: MlIndexedMediaEntity) {
         rows.value = rows.value.filterNot { it.mediaKey == entity.mediaKey } + entity
     }
-    override suspend fun searchPublicByLabel(query: String): List<MlIndexedMediaEntity> =
-        rows.value.filter { !it.isVaultMedia && it.labelsCsv.contains(query, ignoreCase = true) }
+    override suspend fun searchPublicByLabel(query: String): List<MlIndexedMediaEntity> {
+        val q = query.lowercase()
+        return rows.value.filter {
+            val csv = it.labelsCsv.lowercase()
+            !it.isVaultMedia && (csv.contains("|$q|") || csv.contains("|$q ") || csv.contains(" $q|"))
+        }
+    }
     override suspend fun markVaultSuggestionDismissed(mediaKey: String) {
         rows.value = rows.value.map { if (it.mediaKey == mediaKey) it.copy(suggestionDismissed = true) else it }
     }
     override suspend fun deleteByMediaKey(mediaKey: String) {
         rows.value = rows.value.filterNot { it.mediaKey == mediaKey }
+    }
+    override suspend fun deleteByMediaKeys(mediaKeys: List<String>) {
+        val keySet = mediaKeys.toSet()
+        rows.value = rows.value.filterNot { it.mediaKey in keySet }
     }
     override suspend fun deleteVaultIndexed() {
         rows.value = rows.value.filterNot { it.isVaultMedia }
@@ -505,6 +570,10 @@ private class FakeMlFaceDao : MlFaceDao {
     }
     override suspend fun deleteByMediaKey(mediaKey: String) {
         rows.value = rows.value.filterNot { it.mediaKey == mediaKey }
+    }
+    override suspend fun deleteByMediaKeys(mediaKeys: List<String>) {
+        val keySet = mediaKeys.toSet()
+        rows.value = rows.value.filterNot { it.mediaKey in keySet }
     }
     override suspend fun deleteVaultFaces() {
         rows.value = rows.value.filterNot { it.isVaultMedia }
