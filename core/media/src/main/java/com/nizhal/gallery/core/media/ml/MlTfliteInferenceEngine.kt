@@ -6,19 +6,20 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import androidx.annotation.VisibleForTesting
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 
@@ -189,11 +190,10 @@ class MlTfliteInferenceEngine @Inject constructor() {
             val inputTensor = interpreter.getInputTensor(0)
             val inShape = inputTensor.shape()
             val inputSize = if (inShape.size >= 3 && inShape[1] > 0) inShape[1] else EFFICIENTNET_DEFAULT_INPUT_SIZE
-            val isFloatInput = inputTensor.dataType() == DataType.FLOAT32
             val scaled = Bitmap.createScaledBitmap(bitmap, inputSize, inputSize, true)
             try {
-                val inputBuffer = if (isFloatInput) {
-                    fillFloatBuffer(
+                val inputBuffer = when (inputTensor.dataType()) {
+                    DataType.FLOAT32 -> fillFloatBuffer(
                         buffer = cached.obtainFloatBuffer(inputSize, inputSize),
                         pixels = cached.obtainPixels(inputSize * inputSize),
                         bitmap = scaled,
@@ -202,8 +202,21 @@ class MlTfliteInferenceEngine @Inject constructor() {
                         mean = 127.0f,
                         std = 128.0f
                     )
-                } else {
-                    fillUint8Buffer(
+                    DataType.INT8 -> {
+                        val qParams = inputTensor.quantizationParams()
+                        fillInt8Buffer(
+                            buffer = cached.obtainUint8Buffer(inputSize, inputSize),
+                            pixels = cached.obtainPixels(inputSize * inputSize),
+                            bitmap = scaled,
+                            width = inputSize,
+                            height = inputSize,
+                            mean = 127.0f,
+                            std = 128.0f,
+                            scale = if (qParams.scale > 0f) qParams.scale else (1.0f / 128.0f),
+                            zeroPoint = qParams.zeroPoint
+                        )
+                    }
+                    else -> fillUint8Buffer(
                         buffer = cached.obtainUint8Buffer(inputSize, inputSize),
                         pixels = cached.obtainPixels(inputSize * inputSize),
                         bitmap = scaled,
@@ -234,10 +247,15 @@ class MlTfliteInferenceEngine @Inject constructor() {
                         ((raw - zeroPoint) * scale).coerceIn(0f, 1f)
                     }
                 }
-                val maxIdx = minOf(probs.size, labels.size)
+                val effectiveLabels = if (labels.size == numClasses + 1 && labels.first().equals("background", ignoreCase = true)) {
+                    labels.drop(1)
+                } else {
+                    labels
+                }
+                val maxIdx = minOf(probs.size, effectiveLabels.size)
                 (0 until maxIdx)
                     .asSequence()
-                    .map { index -> ScoredImageLabel(labels[index], probs[index]) }
+                    .map { index -> ScoredImageLabel(effectiveLabels[index], probs[index]) }
                     .sortedByDescending { it.confidence }
                     .take(topK)
                     .toList()
@@ -306,25 +324,7 @@ class MlTfliteInferenceEngine @Inject constructor() {
         labelCaches[key]?.takeIf { it.lastModified == lastMod && it.length == len }?.let {
             return it.labels
         }
-        val extracted = runCatching {
-            ZipInputStream(FileInputStream(modelFile)).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (entry.name.endsWith(".txt", ignoreCase = true)) {
-                        val content = zip.readBytes().toString(Charsets.UTF_8)
-                        val lines = content.lineSequence()
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() }
-                            .toList()
-                        if (lines.isNotEmpty()) {
-                            return@use lines
-                        }
-                    }
-                    entry = zip.nextEntry
-                }
-                emptyList<String>()
-            }
-        }.getOrDefault(emptyList())
+        val extracted = extractLabelsFromModelFile(modelFile)
         if (extracted.isNotEmpty()) {
             labelCaches[key] = CachedLabels(lastMod, len, extracted)
         }
@@ -632,6 +632,60 @@ class MlTfliteInferenceEngine @Inject constructor() {
                 buffer.putFloat((r - mean) * invStd)
                 buffer.putFloat((g - mean) * invStd)
                 buffer.putFloat((b - mean) * invStd)
+            }
+            buffer.rewind()
+            return buffer
+        }
+
+        @VisibleForTesting
+        internal fun extractLabelsFromModelFile(modelFile: File): List<String> = runCatching {
+            ZipFile(modelFile).use { zip ->
+                val txtEntries = zip.entries().asSequence()
+                    .filter { !it.isDirectory && it.name.endsWith(".txt", ignoreCase = true) }
+                    .sortedBy { entry ->
+                        when {
+                            entry.name.endsWith("labels_without_background.txt", ignoreCase = true) -> 0
+                            entry.name.contains("label", ignoreCase = true) -> 1
+                            else -> 2
+                        }
+                    }
+                    .toList()
+                for (entry in txtEntries) {
+                    val lines = zip.getInputStream(entry).use { stream ->
+                        stream.bufferedReader(Charsets.UTF_8).lineSequence()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .toList()
+                    }
+                    if (lines.isNotEmpty()) {
+                        return@use lines
+                    }
+                }
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+
+        private fun fillInt8Buffer(
+            buffer: ByteBuffer,
+            pixels: IntArray,
+            bitmap: Bitmap,
+            width: Int,
+            height: Int,
+            mean: Float,
+            std: Float,
+            scale: Float,
+            zeroPoint: Int
+        ): ByteBuffer {
+            buffer.clear()
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            val invStdScale = 1.0f / (std * scale)
+            for (pixel in pixels) {
+                val r = ((pixel shr 16) and 0xFF).toFloat()
+                val g = ((pixel shr 8) and 0xFF).toFloat()
+                val b = (pixel and 0xFF).toFloat()
+                buffer.put(((r - mean) * invStdScale + zeroPoint).roundToInt().coerceIn(-128, 127).toByte())
+                buffer.put(((g - mean) * invStdScale + zeroPoint).roundToInt().coerceIn(-128, 127).toByte())
+                buffer.put(((b - mean) * invStdScale + zeroPoint).roundToInt().coerceIn(-128, 127).toByte())
             }
             buffer.rewind()
             return buffer

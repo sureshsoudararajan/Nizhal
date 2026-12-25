@@ -72,7 +72,8 @@ internal fun buildMediaStoreQuerySpec(
     searchQuery: String,
     sdkInt: Int,
     nowMillis: Long = System.currentTimeMillis(),
-    contentMatchIds: Set<Long> = emptySet()
+    contentMatchIds: Set<Long> = emptySet(),
+    matchIdsOnly: Boolean = false
 ): MediaStoreQuerySpec {
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
@@ -137,7 +138,16 @@ internal fun buildMediaStoreQuerySpec(
     }
 
     val cleanSearch = searchQuery.trim()
-    if (cleanSearch.isNotEmpty()) {
+    val positiveIds = contentMatchIds.filter { it >= 0L }
+    if (matchIdsOnly) {
+        if (positiveIds.isNotEmpty() && positiveIds.size <= MAX_SQL_IN_IDS) {
+            val placeholders = positiveIds.joinToString(",") { "?" }
+            clauses.add("${MediaStore.Files.FileColumns._ID} IN ($placeholders)")
+            positiveIds.forEach { args.add(it.toString()) }
+        } else {
+            clauses.add("1 = 0")
+        }
+    } else if (cleanSearch.isNotEmpty()) {
         val textClause = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ? OR " +
             "${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} LIKE ? OR " +
             "${MediaStore.Files.FileColumns.MIME_TYPE} LIKE ?"
@@ -145,7 +155,6 @@ internal fun buildMediaStoreQuerySpec(
         args.add(likeArg)
         args.add(likeArg)
         args.add(likeArg)
-        val positiveIds = contentMatchIds.filter { it >= 0L }
         if (positiveIds.isNotEmpty() && positiveIds.size <= MAX_SQL_IN_IDS) {
             val placeholders = positiveIds.joinToString(",") { "?" }
             clauses.add("($textClause OR ${MediaStore.Files.FileColumns._ID} IN ($placeholders))")

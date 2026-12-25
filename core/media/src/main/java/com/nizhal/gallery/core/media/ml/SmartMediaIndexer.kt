@@ -160,7 +160,7 @@ internal class SmartMediaIndexer(
                 val visualCapVersion = visualEmbedFile?.let {
                     MlModelCatalog.findById(MlModelCatalog.MODEL_VISUAL_EMBEDDER)?.modelVersion?.toString() ?: "1"
                 }
-                val labelCapVersion = classifierSpec?.second?.let { "${it}_d2" }
+                val labelCapVersion = classifierSpec?.second?.let { "${it}_d3" }
 
                 var faceCentroidIndex: ClusterCentroidIndex? = null
                 var nextPersonOrdinal = 1

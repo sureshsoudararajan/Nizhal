@@ -817,4 +817,8 @@
     <string name="editor_preserve_exif">கேமரா EXIF ஐக் காக்கவும்</string>
     <string name="editor_strip_gps">GPS இருப்பிடத்தை நீக்கவும்</string>
     <string name="editor_save_and_share">சேமித்துப் பகிர்</string>
+    <string name="search_scope_all">அனைத்தும்</string>
+    <string name="search_scope_name">கோப்பு பெயர்</string>
+    <string name="search_scope_ocr">OCR உரை</string>
+    <string name="search_scope_ml">ML வகைகள்</string>
 </resources>

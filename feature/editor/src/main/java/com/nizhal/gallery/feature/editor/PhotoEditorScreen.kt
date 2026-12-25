@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,6 +177,8 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
         }
     }
 
+    val shareTitle by rememberUpdatedState(stringResource(R.string.share))
+
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             if (event is EditorEvent.ShareSavedUri) {
@@ -185,7 +188,7 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runCatching {
-                    context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.share)))
+                    context.startActivity(Intent.createChooser(shareIntent, shareTitle))
                 }
             }
         }

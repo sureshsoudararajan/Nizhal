@@ -740,16 +740,19 @@ class MediaRepositoryImpl @Inject constructor(
         searchQuery: String,
         includeHidden: Boolean,
         snapshot: RoomVisibilitySnapshot,
-        contentMatchIds: Set<Long> = emptySet()
+        contentMatchIds: Set<Long> = emptySet(),
+        matchIdsOnly: Boolean = false
     ): MediaWindowPage {
         if (!hasMediaPermission()) return MediaWindowPage(emptyList(), null)
+        if (matchIdsOnly && contentMatchIds.isEmpty()) return MediaWindowPage(emptyList(), null)
         val useSqlContentMerge = contentMatchIds.size <= MAX_SQL_IN_IDS
         val spec = buildMediaStoreQuerySpec(
             filter = filter,
             sortOrder = sortOrder,
             searchQuery = searchQuery,
             sdkInt = Build.VERSION.SDK_INT,
-            contentMatchIds = if (useSqlContentMerge) contentMatchIds else emptySet()
+            contentMatchIds = if (useSqlContentMerge) contentMatchIds else emptySet(),
+            matchIdsOnly = matchIdsOnly
         )
 
         // Small ID-driven filters (Favorites / Pinned / Recently Viewed) query only those IDs.
@@ -762,7 +765,7 @@ class MediaRepositoryImpl @Inject constructor(
             }
             if (targetIds.isEmpty()) return MediaWindowPage(emptyList(), null)
             val allMatching = queryMediaItemsByIdsFromStore(targetIds, spec, snapshot, includeHidden).toMutableList()
-            if (!useSqlContentMerge && searchQuery.isNotBlank()) {
+            if (!useSqlContentMerge && (matchIdsOnly || searchQuery.isNotBlank())) {
                 val baseNoSearchSpec = buildMediaStoreQuerySpec(
                     filter = filter,
                     sortOrder = sortOrder,
@@ -790,7 +793,8 @@ class MediaRepositoryImpl @Inject constructor(
         val pageItems = mutableListOf<MediaItem>()
         val seenIds = HashSet<Long>()
         val seenPaths = HashSet<String>()
-        if (offset == 0 && !useSqlContentMerge && searchQuery.isNotBlank()) {
+        val needsChunkedContentMerge = matchIdsOnly || searchQuery.isNotBlank()
+        if (offset == 0 && !useSqlContentMerge && needsChunkedContentMerge) {
             val baseNoSearchSpec = buildMediaStoreQuerySpec(
                 filter = filter,
                 sortOrder = sortOrder,
@@ -898,7 +902,8 @@ class MediaRepositoryImpl @Inject constructor(
         sortOrder: MediaSortOrder,
         searchQuery: String,
         includeHidden: Boolean,
-        contentMatchIds: Set<Long>
+        contentMatchIds: Set<Long>,
+        matchIdsOnly: Boolean
     ): Flow<PagingData<MediaItem>> {
         return Pager(
             config = PagingConfig(
@@ -920,7 +925,8 @@ class MediaRepositoryImpl @Inject constructor(
                             searchQuery = searchQuery,
                             includeHidden = includeHidden,
                             snapshot = snap,
-                            contentMatchIds = contentMatchIds
+                            contentMatchIds = contentMatchIds,
+                            matchIdsOnly = matchIdsOnly
                         )
                     }
                 }
@@ -935,9 +941,11 @@ class MediaRepositoryImpl @Inject constructor(
         sortOrder: MediaSortOrder,
         searchQuery: String,
         includeHidden: Boolean,
-        contentMatchIds: Set<Long>
+        contentMatchIds: Set<Long>,
+        matchIdsOnly: Boolean
     ): List<Long> = withContext(ioDispatcher) {
         if (!hasMediaPermission()) return@withContext emptyList()
+        if (matchIdsOnly && contentMatchIds.isEmpty()) return@withContext emptyList()
         val snap = captureRoomSnapshot(includeHidden)
         val useSqlContentMerge = contentMatchIds.size <= MAX_SQL_IN_IDS
         val spec = buildMediaStoreQuerySpec(
@@ -945,7 +953,8 @@ class MediaRepositoryImpl @Inject constructor(
             sortOrder = sortOrder,
             searchQuery = searchQuery,
             sdkInt = Build.VERSION.SDK_INT,
-            contentMatchIds = if (useSqlContentMerge) contentMatchIds else emptySet()
+            contentMatchIds = if (useSqlContentMerge) contentMatchIds else emptySet(),
+            matchIdsOnly = matchIdsOnly
         )
         if (filter == MediaFilter.FAVORITES || filter == MediaFilter.PINNED || filter == MediaFilter.RECENTLY_VIEWED) {
             val ids = when (filter) {
@@ -955,7 +964,7 @@ class MediaRepositoryImpl @Inject constructor(
                 else -> emptyList()
             }
             val matched = queryMediaItemsByIdsFromStore(ids, spec, snap, includeHidden).map { it.id }.toMutableList()
-            if (!useSqlContentMerge && searchQuery.isNotBlank()) {
+            if (!useSqlContentMerge && (matchIdsOnly || searchQuery.isNotBlank())) {
                 val baseNoSearchSpec = buildMediaStoreQuerySpec(
                     filter = filter,
                     sortOrder = sortOrder,

@@ -37,13 +37,14 @@ interface MediaRepository {
         sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
         searchQuery: String = "",
         includeHidden: Boolean = false,
-        contentMatchIds: Set<Long> = emptySet()
+        contentMatchIds: Set<Long> = emptySet(),
+        matchIdsOnly: Boolean = false
     ): Flow<PagingData<MediaItem>> = getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).flatMapLatest { list ->
         val q = searchQuery.trim().lowercase(Locale.getDefault())
-        val filtered = if (q.isEmpty()) {
-            list
-        } else {
-            list.filter {
+        val filtered = when {
+            matchIdsOnly -> list.filter { it.id in contentMatchIds }
+            q.isEmpty() -> list
+            else -> list.filter {
                 it.name.lowercase(Locale.getDefault()).contains(q) ||
                     it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
                     it.mimeType.lowercase(Locale.getDefault()).contains(q) ||
@@ -66,14 +67,15 @@ interface MediaRepository {
         sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
         searchQuery: String = "",
         includeHidden: Boolean = false,
-        contentMatchIds: Set<Long> = emptySet()
+        contentMatchIds: Set<Long> = emptySet(),
+        matchIdsOnly: Boolean = false
     ): List<Long> {
         val list = getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).first()
         val q = searchQuery.trim().lowercase(Locale.getDefault())
-        return if (q.isEmpty()) {
-            list.map { it.id }
-        } else {
-            list.filter {
+        return when {
+            matchIdsOnly -> list.filter { it.id in contentMatchIds }.map { it.id }
+            q.isEmpty() -> list.map { it.id }
+            else -> list.filter {
                 it.name.lowercase(Locale.getDefault()).contains(q) ||
                     it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
                     it.mimeType.lowercase(Locale.getDefault()).contains(q) ||

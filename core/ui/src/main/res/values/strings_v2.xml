@@ -826,4 +826,8 @@
     <string name="editor_preserve_exif">Preserve camera EXIF</string>
     <string name="editor_strip_gps">Strip GPS location</string>
     <string name="editor_save_and_share">Save &amp; Share</string>
+    <string name="search_scope_all">All</string>
+    <string name="search_scope_name">File name</string>
+    <string name="search_scope_ocr">OCR text</string>
+    <string name="search_scope_ml">ML categories</string>
 </resources>

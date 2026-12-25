@@ -36,8 +36,11 @@ import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.media.repository.TrashCryptoEnvelope
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -170,6 +173,46 @@ class SmartMlEngineAndRepositoryTest {
 
         val csv = SemanticLabelMapper.formatCsvForStorage(mapped.searchableTags)
         assertTrue(csv.contains("|beach|"))
+    }
+
+    @Test
+    fun extractLabelsFromModelFileHandlesFlatBufferPrefixedZip() {
+        val zipBytes = ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(ZipEntry("notes.txt"))
+                zos.write("ignore me".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("labels_without_background.txt"))
+                zos.write(
+                    """
+                    tench
+                    goldfish
+
+                    seashore
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+            }
+            baos.toByteArray()
+        }
+        val flatBufferPrefix = ByteArray(128) { idx ->
+            when (idx) {
+                4 -> 'T'.code.toByte()
+                5 -> 'F'.code.toByte()
+                6 -> 'L'.code.toByte()
+                7 -> '3'.code.toByte()
+                else -> 0x42
+            }
+        }
+        val tfliteFile = tempFolder.newFile("efficientnet_meta.tflite")
+        tfliteFile.writeBytes(flatBufferPrefix + zipBytes)
+
+        val labels = MlTfliteInferenceEngine.extractLabelsFromModelFile(tfliteFile)
+        assertEquals(listOf("tench", "goldfish", "seashore"), labels)
+
+        val plainFile = tempFolder.newFile("plain_no_zip.tflite")
+        plainFile.writeBytes(flatBufferPrefix)
+        assertTrue(MlTfliteInferenceEngine.extractLabelsFromModelFile(plainFile).isEmpty())
     }
 
     @Test
