@@ -129,6 +129,24 @@ data class MlFaceEntity(
     }
 }
 
+@Entity(
+    tableName = "ocr_indexed_text",
+    indices = [
+        Index(value = ["mediaId"]),
+        Index(value = ["isVaultMedia"]),
+        Index(value = ["hasText"])
+    ]
+)
+data class OcrIndexedTextEntity(
+    @PrimaryKey val mediaKey: String,
+    val mediaId: Long,
+    val isVaultMedia: Boolean = false,
+    val contentSignature: String,
+    val encryptedText: String,
+    val hasText: Boolean = false,
+    val updatedAtMs: Long = 0L
+)
+
 private fun ByteArray?.contentEqualsNullable(other: ByteArray?): Boolean {
     if (this === other) return true
     if (this == null || other == null) return false

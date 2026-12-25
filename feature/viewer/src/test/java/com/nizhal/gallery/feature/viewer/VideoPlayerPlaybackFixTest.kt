@@ -184,7 +184,7 @@ class VideoPlayerPlaybackFixTest {
             preferencesRepository = prefsRepo,
             downloader = ResumableDownloader(networkProvider = { NetworkTransport.UNMETERED })
         )
-        val ocrManager = OfflineOcrManager(
+        val ocrManager = com.nizhal.gallery.core.media.ocr.OfflineOcrManager.createForTesting(
             context = context,
             dataRootDir = dataDir,
             assetInstaller = {},

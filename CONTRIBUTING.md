@@ -1,6 +1,6 @@
 # Contributing to Nizhal
 
-Thank you for contributing to **Nizhal**! Every improvement keeps the app fast, respectful of device storage, completely offline, and thoughtfully crafted in both **English** and **Tamil (தமிழ்)**.
+Thank you for contributing to **Nizhal**! Every improvement keeps the app fast, respectful of device storage, privacy-first (local media processing with strictly three optional HTTPS features), and thoughtfully crafted in both **English** and **Tamil (தமிழ்)**.
 
 ---
 
@@ -20,6 +20,9 @@ Before submitting any pull request, make sure unit tests, build, i18n parity, an
 # Run EN/TA localization parity & literal checks
 python3 scripts/check_i18n.py
 
+# Run release versionCode calculation checks
+bash scripts/test_version_code.sh
+
 # Run all unit test suites & security coverage gate
 ./gradlew testDebugUnitTest :core:security:jacocoTestDebugUnitTestCoverageVerification
 
@@ -35,9 +38,9 @@ python3 scripts/check_i18n.py
 ## Project Conventions
 
 ### Architecture
-- Modular Clean Architecture across `:app`, `:core:*`, and `:feature:*` (`settings.gradle.kts`).
+- Modular Clean Architecture across **16 Gradle modules**: `:app`, `:core:*` (6), and `:feature:*` (9) (`settings.gradle.kts`).
 - Keep UI stateless in Jetpack Compose (`feature:*`) and business/media/crypto state inside ViewModels & `:core:*` repositories/managers.
-- Preserve **zero `INTERNET` permission** — never add network libraries, telemetry, or analytics dependencies.
+- **Privacy & Network Boundary:** All media browsing, editing, OCR, and ML inference run 100% locally on-device. Do **not** add telemetry, analytics, or proprietary ML/editor SDKs; optional HTTPS is strictly limited to the three endpoints documented in [docs/PRIVACY_AND_NETWORK.md](docs/PRIVACY_AND_NETWORK.md).
 
 ### UI & Styling
 - Use Material 3 color tokens and `LocalNizhalColors.current` so every screen looks right across `SYSTEM`, `LIGHT`, `DARK`, OLED `AMOLED`, and `CUSTOM` wheel themes + all **18 `ColorPreset`** options.
@@ -49,7 +52,8 @@ python3 scripts/check_i18n.py
 
 ### Git & Secrets Hygiene
 - **Never commit** `.keystore`, `.jks`, `keystore.properties`, `*-base64.txt`, or built `.apk` files (all excluded via [.gitignore](.gitignore)).
-- Keep security architecture and threat model docs ([docs/VAULT_CRYPTO_ARCHITECTURE.md](docs/VAULT_CRYPTO_ARCHITECTURE.md), [docs/DECOY_PIN_DESIGN.md](docs/DECOY_PIN_DESIGN.md), [SECURITY.md](SECURITY.md)) in sync with vault or lock-store changes.
+- Keep security architecture and threat model docs ([docs/VAULT_CRYPTO_ARCHITECTURE.md](docs/VAULT_CRYPTO_ARCHITECTURE.md), [docs/DECOY_PIN_DESIGN.md](docs/DECOY_PIN_DESIGN.md), [docs/PRIVACY_AND_NETWORK.md](docs/PRIVACY_AND_NETWORK.md), [SECURITY.md](SECURITY.md)) in sync with vault, OCR/ML index, or lock-store changes.
+- Commit exported Room schema JSON files under `core/database/schemas/` whenever incrementing the database version.
 - Follow Conventional Commits (e.g., `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
 
 ---
@@ -58,6 +62,6 @@ python3 scripts/check_i18n.py
 
 1. Fork [sureshsoudararajan/Nizhal](https://github.com/sureshsoudararajan/Nizhal) and create a focused feature/fix branch from `main`.
 2. Add or update unit tests in the relevant module (`src/test/`).
-3. Run `./gradlew testDebugUnitTest :app:assembleDebug :app:lintDebug` and fix all errors.
-4. Update `CHANGELOG.md` / `README.md` if adding user-visible features or changing dependencies.
+3. Run `python3 scripts/check_i18n.py` and `./gradlew testDebugUnitTest detekt ktlintCheck :app:assembleDebug :app:lintDebug`, fixing all errors.
+4. Update `CHANGELOG.md` / `README.md` / `DEVELOPMENT_STATUS.md` if adding user-visible features or changing modules/dependencies.
 5. Open a pull request using [the PR template](.github/pull_request_template.md).

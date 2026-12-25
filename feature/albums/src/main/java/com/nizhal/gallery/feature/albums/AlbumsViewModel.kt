@@ -195,6 +195,8 @@ class AlbumsViewModel @Inject constructor(
     fun setAlbumCover(album: Album, coverUri: String?) {
         viewModelScope.launch {
             mediaRepository.setAlbumCover(album, coverUri)
+            val msgRes = if (coverUri == null) UiR.string.cover_reset_msg else UiR.string.cover_updated_msg
+            _events.emit(AlbumsEvent.ShowMessage(UiText.StringResource(msgRes)))
         }
     }
 

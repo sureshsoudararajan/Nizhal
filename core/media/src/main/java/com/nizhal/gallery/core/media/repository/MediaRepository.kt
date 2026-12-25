@@ -36,7 +36,8 @@ interface MediaRepository {
         filter: MediaFilter = MediaFilter.ALL,
         sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
         searchQuery: String = "",
-        includeHidden: Boolean = false
+        includeHidden: Boolean = false,
+        contentMatchIds: Set<Long> = emptySet()
     ): Flow<PagingData<MediaItem>> = getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).flatMapLatest { list ->
         val q = searchQuery.trim().lowercase(Locale.getDefault())
         val filtered = if (q.isEmpty()) {
@@ -45,7 +46,8 @@ interface MediaRepository {
             list.filter {
                 it.name.lowercase(Locale.getDefault()).contains(q) ||
                     it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
-                    it.mimeType.lowercase(Locale.getDefault()).contains(q)
+                    it.mimeType.lowercase(Locale.getDefault()).contains(q) ||
+                    it.id in contentMatchIds
             }
         }
         Pager(
@@ -63,7 +65,8 @@ interface MediaRepository {
         filter: MediaFilter = MediaFilter.ALL,
         sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
         searchQuery: String = "",
-        includeHidden: Boolean = false
+        includeHidden: Boolean = false,
+        contentMatchIds: Set<Long> = emptySet()
     ): List<Long> {
         val list = getMedia(filter = filter, sortOrder = sortOrder, includeHidden = includeHidden).first()
         val q = searchQuery.trim().lowercase(Locale.getDefault())
@@ -73,7 +76,8 @@ interface MediaRepository {
             list.filter {
                 it.name.lowercase(Locale.getDefault()).contains(q) ||
                     it.bucketName.lowercase(Locale.getDefault()).contains(q) ||
-                    it.mimeType.lowercase(Locale.getDefault()).contains(q)
+                    it.mimeType.lowercase(Locale.getDefault()).contains(q) ||
+                    it.id in contentMatchIds
             }.map { it.id }
         }
     }

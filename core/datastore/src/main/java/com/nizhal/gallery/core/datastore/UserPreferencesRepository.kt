@@ -141,6 +141,7 @@ data class UserPreferences(
     val selectedOcrLanguages: Set<String> = setOf("eng"),
     val ocrWifiOnlyDownload: Boolean = false,
     val hasMigratedOcrLanguages: Boolean = false,
+    val ocrAutoIndexEnabled: Boolean = true,
     val mlPeopleEnabled: Boolean = false,
     val mlDuplicatesEnabled: Boolean = false,
     val mlLabelsEnabled: Boolean = false,
@@ -219,6 +220,7 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
         val SELECTED_OCR_LANGUAGES = stringSetPreferencesKey("selected_ocr_languages")
         val OCR_WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("ocr_wifi_only_download")
         val HAS_MIGRATED_OCR_LANGUAGES = booleanPreferencesKey("has_migrated_ocr_languages")
+        val OCR_AUTO_INDEX_ENABLED = booleanPreferencesKey("ocr_auto_index_enabled")
         val ML_PEOPLE_ENABLED = booleanPreferencesKey("ml_people_enabled")
         val ML_DUPLICATES_ENABLED = booleanPreferencesKey("ml_duplicates_enabled")
         val ML_LABELS_ENABLED = booleanPreferencesKey("ml_labels_enabled")
@@ -304,6 +306,7 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
             selectedOcrLanguages = prefs[Keys.SELECTED_OCR_LANGUAGES]?.takeIf { it.isNotEmpty() } ?: setOf("eng"),
             ocrWifiOnlyDownload = prefs[Keys.OCR_WIFI_ONLY_DOWNLOAD] ?: false,
             hasMigratedOcrLanguages = prefs[Keys.HAS_MIGRATED_OCR_LANGUAGES] ?: false,
+            ocrAutoIndexEnabled = prefs[Keys.OCR_AUTO_INDEX_ENABLED] ?: true,
             mlPeopleEnabled = prefs[Keys.ML_PEOPLE_ENABLED] ?: false,
             mlDuplicatesEnabled = prefs[Keys.ML_DUPLICATES_ENABLED] ?: false,
             mlLabelsEnabled = prefs[Keys.ML_LABELS_ENABLED] ?: false,
@@ -546,6 +549,10 @@ class UserPreferencesRepository @Inject constructor(@ApplicationContext private 
 
     suspend fun updateMlWifiOnlyDownload(wifiOnly: Boolean) {
         dataStore.edit { it[Keys.ML_WIFI_ONLY_DOWNLOAD] = wifiOnly }
+    }
+
+    suspend fun updateOcrAutoIndexEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.OCR_AUTO_INDEX_ENABLED] = enabled }
     }
 
     suspend fun updateMlIndexingPaused(paused: Boolean) {

@@ -78,6 +78,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +114,7 @@ import com.nizhal.gallery.core.ui.components.MobileDataDownloadConfirmDialog
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.PermissionRequestView
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -133,6 +135,9 @@ fun HomeScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showGroupingMenu by remember { mutableStateOf(false) }
     var renameInitialName by remember { mutableStateOf<String?>(null) }
+    var wasStorageGranted by rememberSaveable { mutableStateOf(hasStoragePermission) }
+    var isUserRefreshing by remember { mutableStateOf(false) }
+    var sawRefreshLoading by remember { mutableStateOf(false) }
 
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -145,7 +150,23 @@ fun HomeScreen(
     }
 
     LaunchedEffect(hasStoragePermission) {
-        if (hasStoragePermission) viewModel.refresh()
+        if (hasStoragePermission && !wasStorageGranted) {
+            viewModel.refresh()
+        }
+        wasStorageGranted = hasStoragePermission
+    }
+
+    LaunchedEffect(isUserRefreshing, pagedItems.loadState.refresh) {
+        if (!isUserRefreshing) return@LaunchedEffect
+        if (pagedItems.loadState.refresh is LoadState.Loading) {
+            sawRefreshLoading = true
+        } else if (sawRefreshLoading) {
+            isUserRefreshing = false
+            sawRefreshLoading = false
+        } else {
+            delay(600L)
+            isUserRefreshing = false
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -605,8 +626,10 @@ fun HomeScreen(
                 }
                 else -> {
                     PullToRefreshBox(
-                        isRefreshing = pagedItems.loadState.refresh is LoadState.Loading,
+                        isRefreshing = isUserRefreshing,
                         onRefresh = {
+                            sawRefreshLoading = false
+                            isUserRefreshing = true
                             viewModel.refresh()
                             pagedItems.refresh()
                         },

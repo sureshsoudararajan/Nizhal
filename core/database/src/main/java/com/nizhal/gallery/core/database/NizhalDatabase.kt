@@ -13,6 +13,7 @@ import com.nizhal.gallery.core.database.dao.HiddenMediaDao
 import com.nizhal.gallery.core.database.dao.MlFaceDao
 import com.nizhal.gallery.core.database.dao.MlIndexedMediaDao
 import com.nizhal.gallery.core.database.dao.MlPeopleClusterDao
+import com.nizhal.gallery.core.database.dao.OcrIndexedTextDao
 import com.nizhal.gallery.core.database.dao.PinnedMediaDao
 import com.nizhal.gallery.core.database.dao.RecentlyDeletedDao
 import com.nizhal.gallery.core.database.dao.RecentlyViewedDao
@@ -26,6 +27,7 @@ import com.nizhal.gallery.core.database.entity.HiddenMediaEntity
 import com.nizhal.gallery.core.database.entity.MlFaceEntity
 import com.nizhal.gallery.core.database.entity.MlIndexedMediaEntity
 import com.nizhal.gallery.core.database.entity.MlPersonClusterEntity
+import com.nizhal.gallery.core.database.entity.OcrIndexedTextEntity
 import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
@@ -47,9 +49,10 @@ import com.nizhal.gallery.core.database.security.VaultMetadataFieldCipher
         RecentlyDeletedEntity::class,
         MlIndexedMediaEntity::class,
         MlPersonClusterEntity::class,
-        MlFaceEntity::class
+        MlFaceEntity::class,
+        OcrIndexedTextEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class NizhalDatabase : RoomDatabase() {
@@ -66,6 +69,7 @@ abstract class NizhalDatabase : RoomDatabase() {
     abstract fun mlIndexedMediaDao(): MlIndexedMediaDao
     abstract fun mlPeopleClusterDao(): MlPeopleClusterDao
     abstract fun mlFaceDao(): MlFaceDao
+    abstract fun ocrIndexedTextDao(): OcrIndexedTextDao
 
     private val encryptedVaultDao: VaultMediaDao by lazy {
         EncryptedVaultMediaDao(vaultMediaDaoRaw())
@@ -185,6 +189,28 @@ abstract class NizhalDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ocr_indexed_text` (
+                        `mediaKey` TEXT NOT NULL,
+                        `mediaId` INTEGER NOT NULL,
+                        `isVaultMedia` INTEGER NOT NULL,
+                        `contentSignature` TEXT NOT NULL,
+                        `encryptedText` TEXT NOT NULL,
+                        `hasText` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`mediaKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_indexed_text_mediaId` ON `ocr_indexed_text` (`mediaId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_indexed_text_isVaultMedia` ON `ocr_indexed_text` (`isVaultMedia`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_indexed_text_hasText` ON `ocr_indexed_text` (`hasText`)")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

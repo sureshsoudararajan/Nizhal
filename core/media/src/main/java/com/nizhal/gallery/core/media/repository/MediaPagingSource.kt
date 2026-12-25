@@ -71,7 +71,8 @@ internal fun buildMediaStoreQuerySpec(
     sortOrder: MediaSortOrder,
     searchQuery: String,
     sdkInt: Int,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    contentMatchIds: Set<Long> = emptySet()
 ): MediaStoreQuerySpec {
     val clauses = mutableListOf<String>()
     val args = mutableListOf<String>()
@@ -137,15 +138,21 @@ internal fun buildMediaStoreQuerySpec(
 
     val cleanSearch = searchQuery.trim()
     if (cleanSearch.isNotEmpty()) {
-        clauses.add(
-            "(${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ? OR " +
-                "${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} LIKE ? OR " +
-                "${MediaStore.Files.FileColumns.MIME_TYPE} LIKE ?)"
-        )
+        val textClause = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ? OR " +
+            "${MediaStore.MediaColumns.BUCKET_DISPLAY_NAME} LIKE ? OR " +
+            "${MediaStore.Files.FileColumns.MIME_TYPE} LIKE ?"
         val likeArg = "%$cleanSearch%"
         args.add(likeArg)
         args.add(likeArg)
         args.add(likeArg)
+        val positiveIds = contentMatchIds.filter { it >= 0L }
+        if (positiveIds.isNotEmpty() && positiveIds.size <= MAX_SQL_IN_IDS) {
+            val placeholders = positiveIds.joinToString(",") { "?" }
+            clauses.add("($textClause OR ${MediaStore.Files.FileColumns._ID} IN ($placeholders))")
+            positiveIds.forEach { args.add(it.toString()) }
+        } else {
+            clauses.add("($textClause)")
+        }
     }
 
     val nameCol = MediaStore.Files.FileColumns.DISPLAY_NAME
@@ -173,3 +180,5 @@ internal fun buildApi30WindowArgs(spec: MediaStoreQuerySpec, limit: Int, offset:
     putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, limit.coerceAtLeast(1))
     putInt(android.content.ContentResolver.QUERY_ARG_OFFSET, offset.coerceAtLeast(0))
 }
+
+internal const val MAX_SQL_IN_IDS = 400

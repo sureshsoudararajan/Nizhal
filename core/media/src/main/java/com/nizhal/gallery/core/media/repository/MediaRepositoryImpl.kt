@@ -56,12 +56,14 @@ import com.nizhal.gallery.core.database.entity.HiddenMediaEntity
 import com.nizhal.gallery.core.database.entity.PinnedMediaEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.RecentlyViewedEntity
+import com.nizhal.gallery.core.database.security.EncryptedOcrTextStore
 import com.nizhal.gallery.core.media.R
 import com.nizhal.gallery.core.media.model.Album
 import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
+import com.nizhal.gallery.core.media.ocr.OcrSearchIndexer
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -78,10 +80,13 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -104,15 +109,44 @@ class MediaRepositoryImpl @Inject constructor(
     private val folderAlbumPrefDao: FolderAlbumPrefDao,
     private val excludedFolderDao: ExcludedFolderDao,
     private val recentlyViewedDao: RecentlyViewedDao,
-    private val recentlyDeletedDao: RecentlyDeletedDao
+    private val recentlyDeletedDao: RecentlyDeletedDao,
+    private val encryptedOcrTextStore: EncryptedOcrTextStore?
 ) : MediaRepository {
+
+    constructor(
+        context: Context,
+        ioDispatcher: CoroutineDispatcher,
+        favoriteDao: FavoriteDao,
+        pinnedMediaDao: PinnedMediaDao,
+        hiddenMediaDao: HiddenMediaDao,
+        albumDao: AlbumDao,
+        customAlbumMediaDao: CustomAlbumMediaDao,
+        folderAlbumPrefDao: FolderAlbumPrefDao,
+        excludedFolderDao: ExcludedFolderDao,
+        recentlyViewedDao: RecentlyViewedDao,
+        recentlyDeletedDao: RecentlyDeletedDao
+    ) : this(
+        context = context,
+        ioDispatcher = ioDispatcher,
+        favoriteDao = favoriteDao,
+        pinnedMediaDao = pinnedMediaDao,
+        hiddenMediaDao = hiddenMediaDao,
+        albumDao = albumDao,
+        customAlbumMediaDao = customAlbumMediaDao,
+        folderAlbumPrefDao = folderAlbumPrefDao,
+        excludedFolderDao = excludedFolderDao,
+        recentlyViewedDao = recentlyViewedDao,
+        recentlyDeletedDao = recentlyDeletedDao,
+        encryptedOcrTextStore = null
+    )
 
     private val repoScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val rawMediaFlow = MutableStateFlow<List<MediaItem>>(emptyList())
     private val rawMediaLoaded = AtomicBoolean(false)
     private val rawLoadMutex = Mutex()
-    private val pagingInvalidationSeq = MutableStateFlow(0L)
     private val activePagingSources = CopyOnWriteArrayList<WeakReference<PagingSource<Int, MediaItem>>>()
+    private var observerRefreshJob: Job? = null
+    private var ocrScheduleJob: Job? = null
 
     private val trashDir: File by lazy {
         File(context.filesDir, "nizhal_trash").apply { mkdirs() }
@@ -133,9 +167,23 @@ class MediaRepositoryImpl @Inject constructor(
     @Volatile
     private var pendingTrashRollbackIds: List<Long> = emptyList()
 
+    @Volatile
+    private var pendingOcrDeleteIds: List<Long> = emptyList()
+
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            repoScope.launch { refreshMedia() }
+            observerRefreshJob?.cancel()
+            observerRefreshJob = repoScope.launch {
+                delay(MEDIA_OBSERVER_DEBOUNCE_MS)
+                refreshMedia()
+            }
+            if (encryptedOcrTextStore != null) {
+                ocrScheduleJob?.cancel()
+                ocrScheduleJob = repoScope.launch {
+                    delay(OCR_OBSERVER_DEBOUNCE_MS)
+                    OcrSearchIndexer.scheduleBackgroundIndexing(context, delaySeconds = 2L)
+                }
+            }
         }
     }
 
@@ -159,13 +207,13 @@ class MediaRepositoryImpl @Inject constructor(
         }
         repoScope.launch {
             combine(
-                pagingInvalidationSeq,
                 favoriteDao.getFavoriteIds(),
                 pinnedMediaDao.getPinnedIds(),
                 hiddenMediaDao.getHiddenIds(),
                 excludedFolderDao.getExcludedPaths(),
                 folderAlbumPrefDao.getAllPrefs()
             ) { values -> values.contentHashCode() }
+                .distinctUntilChanged()
                 .drop(1)
                 .collect { invalidateActivePagingSources() }
         }
@@ -214,7 +262,6 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun refreshMedia() = withContext(ioDispatcher) {
-        pagingInvalidationSeq.value += 1L
         invalidateActivePagingSources()
         if (!hasMediaPermission()) {
             rawMediaFlow.value = emptyList()
@@ -692,14 +739,17 @@ class MediaRepositoryImpl @Inject constructor(
         sortOrder: MediaSortOrder,
         searchQuery: String,
         includeHidden: Boolean,
-        snapshot: RoomVisibilitySnapshot
+        snapshot: RoomVisibilitySnapshot,
+        contentMatchIds: Set<Long> = emptySet()
     ): MediaWindowPage {
         if (!hasMediaPermission()) return MediaWindowPage(emptyList(), null)
+        val useSqlContentMerge = contentMatchIds.size <= MAX_SQL_IN_IDS
         val spec = buildMediaStoreQuerySpec(
             filter = filter,
             sortOrder = sortOrder,
             searchQuery = searchQuery,
-            sdkInt = Build.VERSION.SDK_INT
+            sdkInt = Build.VERSION.SDK_INT,
+            contentMatchIds = if (useSqlContentMerge) contentMatchIds else emptySet()
         )
 
         // Small ID-driven filters (Favorites / Pinned / Recently Viewed) query only those IDs.
@@ -711,12 +761,25 @@ class MediaRepositoryImpl @Inject constructor(
                 else -> emptyList()
             }
             if (targetIds.isEmpty()) return MediaWindowPage(emptyList(), null)
-            val allMatching = queryMediaItemsByIdsFromStore(targetIds, spec, snapshot, includeHidden)
+            val allMatching = queryMediaItemsByIdsFromStore(targetIds, spec, snapshot, includeHidden).toMutableList()
+            if (!useSqlContentMerge && searchQuery.isNotBlank()) {
+                val baseNoSearchSpec = buildMediaStoreQuerySpec(
+                    filter = filter,
+                    sortOrder = sortOrder,
+                    searchQuery = "",
+                    sdkInt = Build.VERSION.SDK_INT
+                )
+                val extraIds = targetIds.filter { it in contentMatchIds }
+                if (extraIds.isNotEmpty()) {
+                    allMatching.addAll(queryMediaItemsByIdsFromStore(extraIds, baseNoSearchSpec, snapshot, includeHidden))
+                }
+            }
+            val deduped = allMatching.distinctBy { it.id }
             val ordered = if (filter == MediaFilter.RECENTLY_VIEWED) {
                 val orderMap = targetIds.mapIndexed { idx, id -> id to idx }.toMap()
-                allMatching.sortedBy { orderMap[it.id] ?: Int.MAX_VALUE }
+                deduped.sortedBy { orderMap[it.id] ?: Int.MAX_VALUE }
             } else {
-                sortMediaList(allMatching, sortOrder)
+                sortMediaList(deduped, sortOrder)
             }
             if (offset >= ordered.size) return MediaWindowPage(emptyList(), null)
             val end = (offset + loadSize).coerceAtMost(ordered.size)
@@ -727,6 +790,18 @@ class MediaRepositoryImpl @Inject constructor(
         val pageItems = mutableListOf<MediaItem>()
         val seenIds = HashSet<Long>()
         val seenPaths = HashSet<String>()
+        if (offset == 0 && !useSqlContentMerge && searchQuery.isNotBlank()) {
+            val baseNoSearchSpec = buildMediaStoreQuerySpec(
+                filter = filter,
+                sortOrder = sortOrder,
+                searchQuery = "",
+                sdkInt = Build.VERSION.SDK_INT
+            )
+            val extraMatches = queryMediaItemsByIdsFromStore(contentMatchIds, baseNoSearchSpec, snapshot, includeHidden)
+            sortMediaList(extraMatches, sortOrder).forEach { item ->
+                addDeduplicatedItem(item, pageItems, seenIds, seenPaths)
+            }
+        }
         if (offset == 0 && snapshot.pinSet.isNotEmpty()) {
             val pinned = queryMediaItemsByIdsFromStore(snapshot.pinSet, spec, snapshot, includeHidden)
             sortMediaList(pinned, sortOrder).forEach { pinnedItem ->
@@ -805,7 +880,8 @@ class MediaRepositoryImpl @Inject constructor(
                 val matchesSearch = cleanQuery.isEmpty() ||
                     item.name.lowercase(Locale.getDefault()).contains(cleanQuery) ||
                     item.bucketName.lowercase(Locale.getDefault()).contains(cleanQuery) ||
-                    item.mimeType.lowercase(Locale.getDefault()).contains(cleanQuery)
+                    item.mimeType.lowercase(Locale.getDefault()).contains(cleanQuery) ||
+                    item.id in contentMatchIds
                 matchesSearch && isItemVisible(item, snapshot, includeHidden)
             }
             unindexed.forEach { item ->
@@ -821,7 +897,8 @@ class MediaRepositoryImpl @Inject constructor(
         filter: MediaFilter,
         sortOrder: MediaSortOrder,
         searchQuery: String,
-        includeHidden: Boolean
+        includeHidden: Boolean,
+        contentMatchIds: Set<Long>
     ): Flow<PagingData<MediaItem>> {
         return Pager(
             config = PagingConfig(
@@ -842,7 +919,8 @@ class MediaRepositoryImpl @Inject constructor(
                             sortOrder = sortOrder,
                             searchQuery = searchQuery,
                             includeHidden = includeHidden,
-                            snapshot = snap
+                            snapshot = snap,
+                            contentMatchIds = contentMatchIds
                         )
                     }
                 }
@@ -856,15 +934,18 @@ class MediaRepositoryImpl @Inject constructor(
         filter: MediaFilter,
         sortOrder: MediaSortOrder,
         searchQuery: String,
-        includeHidden: Boolean
+        includeHidden: Boolean,
+        contentMatchIds: Set<Long>
     ): List<Long> = withContext(ioDispatcher) {
         if (!hasMediaPermission()) return@withContext emptyList()
         val snap = captureRoomSnapshot(includeHidden)
+        val useSqlContentMerge = contentMatchIds.size <= MAX_SQL_IN_IDS
         val spec = buildMediaStoreQuerySpec(
             filter = filter,
             sortOrder = sortOrder,
             searchQuery = searchQuery,
-            sdkInt = Build.VERSION.SDK_INT
+            sdkInt = Build.VERSION.SDK_INT,
+            contentMatchIds = if (useSqlContentMerge) contentMatchIds else emptySet()
         )
         if (filter == MediaFilter.FAVORITES || filter == MediaFilter.PINNED || filter == MediaFilter.RECENTLY_VIEWED) {
             val ids = when (filter) {
@@ -873,7 +954,20 @@ class MediaRepositoryImpl @Inject constructor(
                 MediaFilter.RECENTLY_VIEWED -> snap.recentIdsOrdered
                 else -> emptyList()
             }
-            return@withContext queryMediaItemsByIdsFromStore(ids, spec, snap, includeHidden).map { it.id }
+            val matched = queryMediaItemsByIdsFromStore(ids, spec, snap, includeHidden).map { it.id }.toMutableList()
+            if (!useSqlContentMerge && searchQuery.isNotBlank()) {
+                val baseNoSearchSpec = buildMediaStoreQuerySpec(
+                    filter = filter,
+                    sortOrder = sortOrder,
+                    searchQuery = "",
+                    sdkInt = Build.VERSION.SDK_INT
+                )
+                val extraIds = ids.filter { it in contentMatchIds }
+                if (extraIds.isNotEmpty()) {
+                    matched.addAll(queryMediaItemsByIdsFromStore(extraIds, baseNoSearchSpec, snap, includeHidden).map { it.id })
+                }
+            }
+            return@withContext matched.distinct()
         }
 
         val filesUri = MediaStore.Files.getContentUri("external")
@@ -930,6 +1024,21 @@ class MediaRepositoryImpl @Inject constructor(
                 }
             }
         }
+        if (!useSqlContentMerge && searchQuery.isNotBlank()) {
+            val baseNoSearchSpec = buildMediaStoreQuerySpec(
+                filter = filter,
+                sortOrder = sortOrder,
+                searchQuery = "",
+                sdkInt = Build.VERSION.SDK_INT
+            )
+            val extraItems = queryMediaItemsByIdsFromStore(contentMatchIds, baseNoSearchSpec, snap, includeHidden)
+            extraItems.forEach { item ->
+                if (!seenIds.add(item.id)) return@forEach
+                val normPath = normalizeMediaPathKey(item.path)
+                if (normPath != null && !seenPaths.add(normPath)) return@forEach
+                if (item.id in snap.pinSet) pinnedFirst.add(item.id) else unpinnedIds.add(item.id)
+            }
+        }
         val emptyIndexed = pinnedFirst.isEmpty() && unpinnedIds.isEmpty()
         val scanVideos = (filter == MediaFilter.ALL || filter == MediaFilter.VIDEOS) && hasAllFilesAccess()
         if (emptyIndexed && scanVideos) {
@@ -938,7 +1047,8 @@ class MediaRepositoryImpl @Inject constructor(
                 val matchesSearch = cleanQuery.isEmpty() ||
                     item.name.lowercase(Locale.getDefault()).contains(cleanQuery) ||
                     item.bucketName.lowercase(Locale.getDefault()).contains(cleanQuery) ||
-                    item.mimeType.lowercase(Locale.getDefault()).contains(cleanQuery)
+                    item.mimeType.lowercase(Locale.getDefault()).contains(cleanQuery) ||
+                    item.id in contentMatchIds
                 matchesSearch && isItemVisible(item, snap, includeHidden)
             }
             return@withContext unindexed.map { it.id }
@@ -1062,10 +1172,12 @@ class MediaRepositoryImpl @Inject constructor(
         return combine(
             enrichedMediaFlow(includeHidden),
             albumDao.getAllAlbums(),
-            folderAlbumPrefDao.getAllPrefs()
-        ) { mediaItems, customAlbums, folderPrefs ->
+            folderAlbumPrefDao.getAllPrefs(),
+            customAlbumMediaDao.getAllEntries()
+        ) { mediaItems, customAlbums, folderPrefs, customEntries ->
             val prefByBucket = folderPrefs.associateBy { it.bucketId }
             val mediaById = mediaItems.associateBy { it.id }
+            val customEntriesByAlbum = customEntries.groupBy { it.albumId }
 
             val folderAlbums = mediaItems.groupBy { it.bucketId }.mapNotNull { (bucketId, items) ->
                 val pref = prefByBucket[bucketId]
@@ -1073,7 +1185,11 @@ class MediaRepositoryImpl @Inject constructor(
                 if (isHidden && !includeHidden) return@mapNotNull null
 
                 val first = items.maxByOrNull { it.effectiveTimestampMillis } ?: items.first()
-                val coverUri = pref?.customCoverUri?.let { Uri.parse(it) } ?: first.uri
+                val rawCustomCover = pref?.customCoverUri?.takeIf { it.isNotBlank() }
+                val validCustomCover = rawCustomCover?.takeIf { uriStr ->
+                    items.any { it.uri.toString() == uriStr }
+                }
+                val coverUri = validCustomCover?.let { Uri.parse(it) } ?: first.uri
                 Album(
                     id = "bucket_$bucketId",
                     bucketId = bucketId,
@@ -1087,14 +1203,25 @@ class MediaRepositoryImpl @Inject constructor(
                     lastModified = items.maxOfOrNull { it.effectiveTimestampMillis } ?: 0L,
                     isPinned = pref?.isPinned ?: false,
                     isHidden = isHidden,
-                    isCustom = false
+                    isCustom = false,
+                    hasCustomCover = rawCustomCover != null
                 )
             }
 
             val customAlbumModels = customAlbums.mapNotNull { entity ->
                 if (entity.isHidden && !includeHidden) return@mapNotNull null
-                val count = customAlbumMediaDao.getCountForAlbum(entity.id)
-                val cover = entity.coverUri?.let { Uri.parse(it) }
+                val entries = customEntriesByAlbum[entity.id].orEmpty()
+                val albumMediaItems = entries.mapNotNull { mediaById[it.mediaId] }
+                val count = if (albumMediaItems.isNotEmpty()) albumMediaItems.size else entries.size
+                val fallbackCover = albumMediaItems
+                    .maxByOrNull { it.effectiveTimestampMillis }
+                    ?.uri
+                    ?: entries.firstOrNull()?.uri?.let { Uri.parse(it) }
+                val rawCustomCover = entity.coverUri?.takeIf { it.isNotBlank() }
+                val validCustomCover = rawCustomCover?.takeIf { uriStr ->
+                    albumMediaItems.isEmpty() || albumMediaItems.any { it.uri.toString() == uriStr }
+                }
+                val cover = validCustomCover?.let { Uri.parse(it) } ?: fallbackCover
                 Album(
                     id = "custom_${entity.id}",
                     customAlbumId = entity.id,
@@ -1102,13 +1229,14 @@ class MediaRepositoryImpl @Inject constructor(
                     name = entity.name,
                     coverUri = cover,
                     mediaCount = count,
-                    photoCount = count,
-                    videoCount = 0,
-                    totalSizeBytes = 0L,
-                    lastModified = entity.dateCreated,
+                    photoCount = albumMediaItems.count { it.isImage }.takeIf { albumMediaItems.isNotEmpty() } ?: count,
+                    videoCount = albumMediaItems.count { it.isVideo },
+                    totalSizeBytes = albumMediaItems.sumOf { it.size },
+                    lastModified = albumMediaItems.maxOfOrNull { it.effectiveTimestampMillis } ?: entity.dateCreated,
                     isPinned = entity.isPinned,
                     isHidden = entity.isHidden,
-                    isCustom = true
+                    isCustom = true,
+                    hasCustomCover = rawCustomCover != null
                 )
             }
 
@@ -1172,7 +1300,7 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun setMediaHidden(items: List<MediaItem>, hidden: Boolean) = withContext(ioDispatcher) {
+    override suspend fun setMediaHidden(items: List<MediaItem>, hidden: Boolean): Unit = withContext(ioDispatcher) {
         items.forEach { item ->
             if (hidden) {
                 hiddenMediaDao.insert(
@@ -1186,6 +1314,11 @@ class MediaRepositoryImpl @Inject constructor(
             } else {
                 hiddenMediaDao.deleteById(item.id)
             }
+        }
+        if (hidden) {
+            encryptedOcrTextStore?.deleteByMediaIds(items.map { it.id })
+        } else if (encryptedOcrTextStore != null && items.isNotEmpty()) {
+            OcrSearchIndexer.scheduleBackgroundIndexing(context, delaySeconds = 2L)
         }
     }
 
@@ -1217,10 +1350,6 @@ class MediaRepositoryImpl @Inject constructor(
             )
         }
         customAlbumMediaDao.insertAll(entities)
-        val existing = albumDao.getAlbumByIdOnce(albumId)
-        if (existing != null && existing.coverUri == null && items.isNotEmpty()) {
-            albumDao.setCoverUri(albumId, items.first().uri.toString())
-        }
     }
 
     override suspend fun removeMediaFromCustomAlbum(albumId: Long, mediaId: Long) = withContext(ioDispatcher) {
@@ -1260,11 +1389,17 @@ class MediaRepositoryImpl @Inject constructor(
     override suspend fun excludeFolder(path: String, bucketId: Long?) = withContext(ioDispatcher) {
         if (path.isNotBlank()) {
             excludedFolderDao.insert(ExcludedFolderEntity(path = path, bucketId = bucketId))
+            if (encryptedOcrTextStore != null) {
+                OcrSearchIndexer.scheduleBackgroundIndexing(context, delaySeconds = 1L)
+            }
         }
     }
 
     override suspend fun includeFolder(path: String) = withContext(ioDispatcher) {
         excludedFolderDao.deleteByPath(path)
+        if (encryptedOcrTextStore != null) {
+            OcrSearchIndexer.scheduleBackgroundIndexing(context, delaySeconds = 2L)
+        }
     }
 
     override suspend fun copyMediaToFolder(items: List<MediaItem>, targetRelativeFolder: String, stripGps: Boolean): Result<Int> =
@@ -1604,6 +1739,8 @@ class MediaRepositoryImpl @Inject constructor(
                 val (directDeleted, remaining) = deleteDirectOrCollectRemaining(deleteCandidates)
                 if (remaining.isEmpty()) {
                     pendingTrashRollbackIds = emptyList()
+                    pendingOcrDeleteIds = emptyList()
+                    encryptedOcrTextStore?.deleteByMediaIds(deleteCandidates.map { it.id })
                     clearPendingSystemConfirmation()
                     refreshMedia()
                     return@withContext DeleteRequestOutcome.Completed(directDeleted)
@@ -1612,6 +1749,7 @@ class MediaRepositoryImpl @Inject constructor(
                 return@withContext if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     clearPendingSystemConfirmation()
                     pendingTrashRollbackIds = insertedTrashIds
+                    pendingOcrDeleteIds = remaining.map { it.id }
                     val pi = MediaStore.createDeleteRequest(
                         context.contentResolver,
                         remaining.map { it.uri }
@@ -1619,8 +1757,12 @@ class MediaRepositoryImpl @Inject constructor(
                     DeleteRequestOutcome.RequiresConfirmation(pi.intentSender)
                 } else {
                     pendingTrashRollbackIds = insertedTrashIds
+                    pendingOcrDeleteIds = remaining.map { it.id }
                     val outcome = processApi29UriDeletes(remaining.map { it.uri }, directDeleted)
                     if (outcome is DeleteRequestOutcome.Completed) {
+                        val toPurge = pendingOcrDeleteIds
+                        pendingOcrDeleteIds = emptyList()
+                        encryptedOcrTextStore?.deleteByMediaIds(toPurge)
                         pendingTrashRollbackIds = emptyList()
                     }
                     outcome
@@ -1629,6 +1771,8 @@ class MediaRepositoryImpl @Inject constructor(
 
             val (directDeleted, remaining) = deleteDirectOrCollectRemaining(deleteCandidates)
             if (remaining.isEmpty()) {
+                pendingOcrDeleteIds = emptyList()
+                encryptedOcrTextStore?.deleteByMediaIds(deleteCandidates.map { it.id })
                 clearPendingSystemConfirmation()
                 refreshMedia()
                 return@withContext DeleteRequestOutcome.Completed(directDeleted)
@@ -1636,13 +1780,21 @@ class MediaRepositoryImpl @Inject constructor(
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 clearPendingSystemConfirmation()
+                pendingOcrDeleteIds = remaining.map { it.id }
                 val pi = MediaStore.createDeleteRequest(
                     context.contentResolver,
                     remaining.map { it.uri }
                 )
                 DeleteRequestOutcome.RequiresConfirmation(pi.intentSender)
             } else {
-                processApi29UriDeletes(remaining.map { it.uri }, directDeleted)
+                pendingOcrDeleteIds = remaining.map { it.id }
+                val outcome = processApi29UriDeletes(remaining.map { it.uri }, directDeleted)
+                if (outcome is DeleteRequestOutcome.Completed) {
+                    val toPurge = pendingOcrDeleteIds
+                    pendingOcrDeleteIds = emptyList()
+                    encryptedOcrTextStore?.deleteByMediaIds(toPurge)
+                }
+                outcome
             }
         }
 
@@ -1685,11 +1837,19 @@ class MediaRepositoryImpl @Inject constructor(
             pendingApi29DeleteUris = emptyList()
             val outcome = processApi29UriDeletes(queuedUris)
             if (outcome is DeleteRequestOutcome.Completed) {
+                val toPurge = pendingOcrDeleteIds
+                pendingOcrDeleteIds = emptyList()
+                encryptedOcrTextStore?.deleteByMediaIds(toPurge)
                 pendingTrashRollbackIds = emptyList()
             }
             return@withContext outcome
         }
 
+        val toPurge = pendingOcrDeleteIds
+        pendingOcrDeleteIds = emptyList()
+        if (toPurge.isNotEmpty()) {
+            encryptedOcrTextStore?.deleteByMediaIds(toPurge)
+        }
         pendingTrashRollbackIds = emptyList()
         refreshMedia()
         DeleteRequestOutcome.Completed(0)
@@ -1698,6 +1858,7 @@ class MediaRepositoryImpl @Inject constructor(
     override fun clearPendingSystemConfirmation() {
         pendingApi29DeleteUris = emptyList()
         pendingRenameRequest = null
+        pendingOcrDeleteIds = emptyList()
         val toRollback = pendingTrashRollbackIds
         pendingTrashRollbackIds = emptyList()
         if (toRollback.isNotEmpty()) {
@@ -2311,6 +2472,9 @@ class MediaRepositoryImpl @Inject constructor(
     private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
 
     companion object {
+        private const val MEDIA_OBSERVER_DEBOUNCE_MS = 800L
+        private const val OCR_OBSERVER_DEBOUNCE_MS = 4_000L
+
         internal fun isExcludedRecoveryFile(name: String, relativePath: String, path: String): Boolean {
             if (!name.startsWith("nizhal_recovery_", ignoreCase = true)) return false
             val normRel = relativePath.replace('\\', '/')

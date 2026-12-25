@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.nizhal.gallery.core.common.download.DownloadFailureReason
 import com.nizhal.gallery.core.common.download.DownloadItemState
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.ocr.OcrIndexingProgress
 import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
 import com.nizhal.gallery.core.media.ocr.OcrLanguagePack
 import com.nizhal.gallery.core.media.ocr.OcrLanguageUiItem
+import com.nizhal.gallery.core.media.ocr.OcrSearchIndexer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,13 +23,18 @@ data class OcrLanguagesUiState(
     val items: List<OcrLanguageUiItem> = emptyList(),
     val searchQuery: String = "",
     val wifiOnlyDownload: Boolean = false,
+    val autoIndexEnabled: Boolean = true,
+    val indexedPhotoCount: Int = 0,
+    val photosWithTextCount: Int = 0,
+    val indexingProgress: OcrIndexingProgress = OcrIndexingProgress(),
     val pendingMobileDataConfirmPack: OcrLanguagePack? = null
 )
 
 @HiltViewModel
 class OcrLanguagesViewModel @Inject constructor(
     private val ocrLanguageManager: OcrLanguageManager,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val ocrSearchIndexer: OcrSearchIndexer
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -39,12 +46,21 @@ class OcrLanguagesViewModel @Inject constructor(
         }
     }
 
+    private val indexStatsFlow = combine(
+        ocrSearchIndexer.observeIndexedCount(),
+        ocrSearchIndexer.observeCountWithText(),
+        ocrSearchIndexer.progress
+    ) { indexedCount, withTextCount, progress ->
+        Triple(indexedCount, withTextCount, progress)
+    }
+
     val uiState: StateFlow<OcrLanguagesUiState> = combine(
         ocrLanguageManager.observeLanguageItems(),
         preferencesRepository.userPreferences,
         searchQuery,
-        pendingMobileDataConfirmPack
-    ) { items, prefs, query, confirmPack ->
+        pendingMobileDataConfirmPack,
+        indexStatsFlow
+    ) { items, prefs, query, confirmPack, stats ->
         val trimmed = query.trim()
         val filtered = if (trimmed.isEmpty()) {
             items
@@ -59,6 +75,10 @@ class OcrLanguagesViewModel @Inject constructor(
             items = filtered,
             searchQuery = query,
             wifiOnlyDownload = prefs.ocrWifiOnlyDownload,
+            autoIndexEnabled = prefs.ocrAutoIndexEnabled,
+            indexedPhotoCount = stats.first,
+            photosWithTextCount = stats.second,
+            indexingProgress = stats.third,
             pendingMobileDataConfirmPack = confirmPack
         )
     }.stateIn(
@@ -73,6 +93,21 @@ class OcrLanguagesViewModel @Inject constructor(
 
     fun setWifiOnly(wifiOnly: Boolean) = viewModelScope.launch {
         ocrLanguageManager.setWifiOnlyDownload(wifiOnly)
+    }
+
+    fun setAutoIndexEnabled(enabled: Boolean) = viewModelScope.launch {
+        preferencesRepository.updateOcrAutoIndexEnabled(enabled)
+        if (enabled) {
+            ocrSearchIndexer.scheduleBackgroundIndexing()
+        }
+    }
+
+    fun runOcrRescanNow() {
+        ocrSearchIndexer.scheduleBackgroundIndexing(forceRestart = true)
+    }
+
+    fun clearOcrIndex() = viewModelScope.launch {
+        ocrSearchIndexer.clearAllOcrIndex()
     }
 
     fun installLanguage(pack: OcrLanguagePack, allowMobileDataConfirmed: Boolean = false) = viewModelScope.launch {
@@ -108,5 +143,8 @@ class OcrLanguagesViewModel @Inject constructor(
 
     fun toggleSelected(code: String) = viewModelScope.launch {
         ocrLanguageManager.toggleLanguageSelected(code)
+        if (uiState.value.autoIndexEnabled) {
+            ocrSearchIndexer.scheduleBackgroundIndexing()
+        }
     }
 }

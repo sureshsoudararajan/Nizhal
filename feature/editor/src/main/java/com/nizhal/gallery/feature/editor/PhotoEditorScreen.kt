@@ -1,11 +1,10 @@
 package com.nizhal.gallery.feature.editor
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,15 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BrandingWatermark
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
@@ -34,7 +29,6 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.BorderOuter
-import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Crop
@@ -49,9 +43,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -66,8 +59,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -79,14 +72,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nizhal.gallery.core.ui.R
 import com.nizhal.gallery.core.ui.asString
@@ -95,6 +83,14 @@ import com.nizhal.gallery.core.ui.components.ErrorState
 import com.nizhal.gallery.core.ui.components.LoadingState
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlinx.coroutines.flow.collectLatest
 
 private enum class EditorTool {
     CROP,
@@ -109,7 +105,10 @@ private enum class EditorTool {
     RESIZE
 }
 
+private enum class CropDragHandle { NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, MOVE }
+
 @Composable
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorViewModel = hiltViewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -119,22 +118,47 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
     var activeTool by remember { mutableStateOf(EditorTool.ADJUST) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var showCompareOriginal by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportOptions by remember { mutableStateOf(ExportOptions()) }
 
-    // Draw state
+    // Interactive crop state
+    var draftCropRect by remember { mutableStateOf(CropRectNorm.FULL) }
+
+    // Draw & privacy redact state
+    var drawMode by remember { mutableStateOf(DrawToolMode.PEN) }
     var drawColor by remember { mutableStateOf(Color.Red) }
     var brushSize by remember { mutableFloatStateOf(8f) }
+    var brushAlpha by remember { mutableFloatStateOf(1f) }
     val activeStroke = remember { mutableStateListOf<Offset>() }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // Text & watermark dialogs
+    // Text overlay state
     var textInput by remember { mutableStateOf("") }
     var textColor by remember { mutableStateOf(Color.White) }
+    var textBgColor by remember { mutableStateOf<Int?>(null) }
+    var textSizeSp by remember { mutableFloatStateOf(28f) }
+    var textBold by remember { mutableStateOf(false) }
+    var textItalic by remember { mutableStateOf(false) }
+    var selectedTextId by remember { mutableStateOf<Long?>(null) }
+
+    // Watermark & resize
     var watermarkInput by remember { mutableStateOf("") }
     var widthInput by remember { mutableStateOf("") }
     var heightInput by remember { mutableStateOf("") }
 
-    LaunchedEffect(mediaUri) {
-        viewModel.loadImage(mediaUri)
+    LaunchedEffect(mediaUri) { viewModel.loadImage(mediaUri) }
+
+    LaunchedEffect(activeTool) {
+        if (activeTool == EditorTool.CROP) {
+            draftCropRect = uiState.params.cropRect
+            viewModel.setCropEditingMode(true)
+        } else {
+            viewModel.setCropEditingMode(false)
+        }
+    }
+
+    LaunchedEffect(showExportDialog, exportOptions.format, exportOptions.quality) {
+        if (showExportDialog) viewModel.estimateExportSize(exportOptions)
     }
 
     LaunchedEffect(uiState.sourceWidth, uiState.sourceHeight) {
@@ -149,6 +173,21 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearMessages()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collectLatest { event ->
+            if (event is EditorEvent.ShareSavedUri) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = event.mimeType
+                    putExtra(Intent.EXTRA_STREAM, event.uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                    context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.share)))
+                }
+            }
         }
     }
 
@@ -173,6 +212,20 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
         )
     }
 
+    if (showExportDialog) {
+        EditorExportDialog(
+            options = exportOptions,
+            estimatedBytes = uiState.estimatedExportBytes,
+            containerColor = if (extended.isAmoled) extended.cardSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+            onOptionsChange = { exportOptions = it },
+            onSave = { shareAfter ->
+                showExportDialog = false
+                viewModel.saveWithOptions(exportOptions.copy(shareAfterSave = shareAfter))
+            },
+            onDismiss = { showExportDialog = false }
+        )
+    }
+
     Scaffold(
         containerColor = if (extended.isAmoled) Color.Black else MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -189,7 +242,13 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                 tint = if (showCompareOriginal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        IconButton(onClick = viewModel::resetAllEdits) {
+                        IconButton(
+                            onClick = {
+                                draftCropRect = CropRectNorm.FULL
+                                selectedTextId = null
+                                viewModel.resetAllEdits()
+                            }
+                        ) {
                             Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.reset_edits))
                         }
                     }
@@ -199,19 +258,19 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                     IconButton(onClick = viewModel::redo, enabled = uiState.canRedo) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = stringResource(R.string.redo))
                     }
-                    IconButton(onClick = viewModel::saveAsCopy, enabled = !uiState.isSaving) {
+                    IconButton(onClick = { showExportDialog = true }, enabled = !uiState.isSaving) {
                         Icon(Icons.Filled.Save, contentDescription = stringResource(R.string.save_copy))
                     }
                 }
             )
         }
     ) { innerPadding ->
-        val displayPreview = if (showCompareOriginal) {
+        val currentPreview = if (showCompareOriginal) {
             uiState.originalBitmap?.takeUnless { it.isRecycled } ?: uiState.previewBitmap?.takeUnless { it.isRecycled }
         } else {
             uiState.previewBitmap?.takeUnless { it.isRecycled }
         }
-        val currentPreview = displayPreview
+
         when {
             uiState.isLoading -> LoadingState(modifier = Modifier.padding(innerPadding))
             currentPreview == null -> ErrorState(
@@ -228,7 +287,6 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
 
-                    // Preview Canvas (exact fitted image bounds so freehand draw tracks finger 1:1)
                     BoxWithConstraints(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -241,11 +299,7 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                             currentPreview.height.coerceAtLeast(1).toFloat()
                         val containerW = maxWidth
                         val containerH = maxHeight
-                        val containerAspect = if (containerH.value > 0f) {
-                            containerW.value / containerH.value
-                        } else {
-                            1f
-                        }
+                        val containerAspect = if (containerH.value > 0f) containerW.value / containerH.value else 1f
                         val (fitW, fitH) = if (imgAspect > containerAspect) {
                             containerW to (containerW / imgAspect)
                         } else {
@@ -257,11 +311,13 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                 .size(fitW, fitH)
                                 .onSizeChanged { canvasSize = it }
                                 .then(
-                                    if (activeTool == EditorTool.DRAW && !showCompareOriginal) {
-                                        Modifier.pointerInput(
+                                    when {
+                                        activeTool == EditorTool.DRAW && !showCompareOriginal -> Modifier.pointerInput(
                                             activeTool,
+                                            drawMode,
                                             drawColor,
                                             brushSize,
+                                            brushAlpha,
                                             currentPreview.width,
                                             currentPreview.height
                                         ) {
@@ -280,27 +336,77 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                                 onDrag = { change, _ ->
                                                     change.consume()
                                                     if (size.width > 0 && size.height > 0) {
-                                                        activeStroke.add(
-                                                            Offset(
-                                                                (change.position.x / size.width).coerceIn(0f, 1f),
-                                                                (change.position.y / size.height).coerceIn(0f, 1f)
-                                                            )
+                                                        val norm = Offset(
+                                                            (change.position.x / size.width).coerceIn(0f, 1f),
+                                                            (change.position.y / size.height).coerceIn(0f, 1f)
                                                         )
+                                                        if (drawMode == DrawToolMode.PEN ||
+                                                            drawMode == DrawToolMode.HIGHLIGHTER ||
+                                                            drawMode == DrawToolMode.ERASER
+                                                        ) {
+                                                            activeStroke.add(norm)
+                                                        } else if (activeStroke.size >= 2) {
+                                                            activeStroke[activeStroke.lastIndex] = norm
+                                                        } else {
+                                                            activeStroke.add(norm)
+                                                        }
                                                     }
                                                 },
-                                                onDragCancel = {
-                                                    activeStroke.clear()
-                                                },
+                                                onDragCancel = { activeStroke.clear() },
                                                 onDragEnd = {
                                                     if (activeStroke.size >= 2) {
-                                                        viewModel.addStroke(activeStroke.toList(), drawColor, brushSize)
+                                                        viewModel.addStroke(
+                                                            points = activeStroke.toList(),
+                                                            color = drawColor,
+                                                            strokeWidth = brushSize,
+                                                            alpha = brushAlpha,
+                                                            mode = drawMode
+                                                        )
                                                     }
                                                     activeStroke.clear()
                                                 }
                                             )
                                         }
-                                    } else {
-                                        Modifier
+                                        activeTool == EditorTool.TEXT && !showCompareOriginal && uiState.params.textOverlays.isNotEmpty() ->
+                                            Modifier.pointerInput(uiState.params.textOverlays, selectedTextId) {
+                                                detectDragGestures(
+                                                    onDragStart = { start ->
+                                                        if (size.width > 0 && size.height > 0) {
+                                                            val nx = start.x / size.width
+                                                            val ny = start.y / size.height
+                                                            val hit = uiState.params.textOverlays.minByOrNull { ov ->
+                                                                hypot(ov.xFraction - nx, ov.yFraction - ny)
+                                                            }
+                                                            if (hit != null) {
+                                                                selectedTextId = hit.id
+                                                                textColor = Color(hit.colorArgb)
+                                                                textBgColor = hit.backgroundArgb
+                                                                textSizeSp = hit.textSizeSp
+                                                                textBold = hit.isBold
+                                                                textItalic = hit.isItalic
+                                                            }
+                                                        }
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        val targetId =
+                                                            selectedTextId ?: uiState.params.textOverlays.lastOrNull()?.id
+                                                                ?: return@detectDragGestures
+                                                        if (size.width > 0 && size.height > 0) {
+                                                            val dx = dragAmount.x / size.width
+                                                            val dy = dragAmount.y / size.height
+                                                            viewModel.updateTextOverlay(targetId, commitUndo = false) { ov ->
+                                                                ov.copy(
+                                                                    xFraction = (ov.xFraction + dx).coerceIn(0.05f, 0.95f),
+                                                                    yFraction = (ov.yFraction + dy).coerceIn(0.05f, 0.95f)
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = { viewModel.commitPendingTransaction() }
+                                                )
+                                            }
+                                        else -> Modifier
                                     }
                                 )
                         ) {
@@ -311,25 +417,29 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            if (activeStroke.size >= 2 && canvasSize.width > 0 && canvasSize.height > 0) {
-                                Canvas(modifier = Modifier.matchParentSize()) {
-                                    val path = Path()
-                                    activeStroke.forEachIndexed { idx, pt ->
-                                        val px = pt.x * size.width
-                                        val py = pt.y * size.height
-                                        if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
-                                    }
-                                    drawPath(
-                                        path = path,
-                                        color = drawColor,
-                                        style = Stroke(
-                                            width = brushSize * (size.width / 400f),
-                                            cap = StrokeCap.Round,
-                                            join = StrokeJoin.Round
-                                        )
-                                    )
-                                }
+                            if (activeTool == EditorTool.CROP && !showCompareOriginal) {
+                                InteractiveCropOverlay(
+                                    rect = draftCropRect,
+                                    onRectChange = { draftCropRect = it }
+                                )
                             }
+
+                            if (activeStroke.size >= 2 && canvasSize.width > 0 && canvasSize.height > 0) {
+                                LiveStrokePreviewCanvas(
+                                    points = activeStroke,
+                                    mode = drawMode,
+                                    color = drawColor,
+                                    brushSize = brushSize,
+                                    brushAlpha = brushAlpha
+                                )
+                            }
+                        }
+
+                        if (uiState.showHistogram && uiState.histogram != null) {
+                            EditorHistogramOverlay(
+                                histogram = uiState.histogram!!,
+                                modifier = Modifier.align(Alignment.TopStart)
+                            )
                         }
                     }
 
@@ -349,21 +459,52 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                         CropAspect.entries.forEach { aspect ->
                                             FilterChip(
                                                 selected = uiState.params.cropAspect == aspect,
-                                                onClick = { viewModel.setCrop(aspect) },
+                                                onClick = {
+                                                    val ratio = aspect.ratio
+                                                    val imgRatio =
+                                                        currentPreview.width.toFloat() / currentPreview.height.coerceAtLeast(1).toFloat()
+                                                    draftCropRect = if (ratio == null) {
+                                                        CropRectNorm.FULL
+                                                    } else if (imgRatio > ratio) {
+                                                        val wFrac = (ratio / imgRatio).coerceIn(0.1f, 1f)
+                                                        val pad = (1f - wFrac) / 2f
+                                                        CropRectNorm(pad, 0f, 1f - pad, 1f)
+                                                    } else {
+                                                        val hFrac = (imgRatio / ratio).coerceIn(0.1f, 1f)
+                                                        val pad = (1f - hFrac) / 2f
+                                                        CropRectNorm(0f, pad, 1f, 1f - pad)
+                                                    }
+                                                    viewModel.setCropRect(draftCropRect, aspect = aspect, commitUndo = false)
+                                                },
                                                 label = { Text(stringResource(aspect.labelRes)) }
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "${stringResource(R.string.crop)}: ${(uiState.params.cropScale * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                    Slider(
-                                        value = uiState.params.cropScale.coerceIn(0.4f, 1.0f),
-                                        onValueChange = { viewModel.setCrop(uiState.params.cropAspect, it) },
-                                        valueRange = 0.4f..1.0f
-                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                draftCropRect = CropRectNorm.FULL
+                                                viewModel.resetCropRect()
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(stringResource(R.string.editor_crop_reset))
+                                        }
+                                        Button(
+                                            onClick = {
+                                                viewModel.setCropRect(draftCropRect, uiState.params.cropAspect, commitUndo = true)
+                                                viewModel.setCropEditingMode(false)
+                                                activeTool = EditorTool.ADJUST
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(stringResource(R.string.apply))
+                                        }
+                                    }
                                 }
 
                                 EditorTool.TRANSFORM -> {
@@ -404,118 +545,61 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                                 label = { Text(stringResource(R.string.flip_vertical)) }
                                             )
                                         }
-                                        AdjustSlider(
+                                        AdjustSliderRow(
                                             label = stringResource(R.string.straighten),
                                             value = uiState.params.straightenDegrees,
                                             range = -45f..45f,
-                                            onChange = viewModel::setStraighten
+                                            onChange = { viewModel.setStraighten(it, commitUndo = false) },
+                                            onChangeFinished = viewModel::commitPendingTransaction
                                         )
                                     }
                                 }
 
-                                EditorTool.ADJUST -> {
-                                    Column(
-                                        modifier = Modifier
-                                            .heightIn(max = 210.dp)
-                                            .verticalScroll(rememberScrollState())
-                                    ) {
-                                        AdjustSlider(
-                                            label = stringResource(R.string.brightness),
-                                            value = uiState.params.brightness,
-                                            range = -100f..100f,
-                                            onChange = { viewModel.setAdjustments(brightness = it) }
-                                        )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.contrast),
-                                            value = uiState.params.contrast,
-                                            range = 0.5f..2.0f,
-                                            onChange = { viewModel.setAdjustments(contrast = it) }
-                                        )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.saturation),
-                                            value = uiState.params.saturation,
-                                            range = 0.0f..2.0f,
-                                            onChange = { viewModel.setAdjustments(saturation = it) }
-                                        )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.temperature),
-                                            value = uiState.params.temperature,
-                                            range = -50f..50f,
-                                            onChange = { viewModel.setAdjustments(temperature = it) }
-                                        )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.fade),
-                                            value = uiState.params.fadeAmount,
-                                            range = 0f..0.7f,
-                                            onChange = { viewModel.setAdjustments(fadeAmount = it) }
-                                        )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.hue),
-                                            value = uiState.params.hueShiftDegrees,
-                                            range = -180f..180f,
-                                            onChange = { viewModel.setAdjustments(hueShiftDegrees = it) }
-                                        )
-                                    }
-                                }
-
-                                EditorTool.FILTERS -> {
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        EditorFilter.entries.forEach { filter ->
-                                            FilterChip(
-                                                selected = uiState.params.filter == filter,
-                                                onClick = { viewModel.setFilter(filter) },
-                                                label = { Text(stringResource(filter.labelRes)) }
-                                            )
-                                        }
-                                    }
-                                }
-
+                                EditorTool.ADJUST -> EditorAdjustPanel(uiState, viewModel)
+                                EditorTool.FILTERS -> EditorFiltersPanel(uiState, viewModel)
                                 EditorTool.EFFECTS -> {
-                                    Column(
-                                        modifier = Modifier
-                                            .heightIn(max = 210.dp)
-                                            .verticalScroll(rememberScrollState())
-                                    ) {
-                                        AdjustSlider(
-                                            label = stringResource(R.string.vignette),
-                                            value = uiState.params.vignetteAmount,
-                                            range = 0f..1f,
-                                            onChange = { viewModel.setEffects(vignetteAmount = it) }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        AdjustSliderRow(
+                                            stringResource(R.string.vignette),
+                                            uiState.params.vignetteAmount,
+                                            0f..1f,
+                                            { viewModel.setEffects(vignetteAmount = it, commitUndo = false) },
+                                            viewModel::commitPendingTransaction
                                         )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.sharpen),
-                                            value = uiState.params.sharpenAmount,
-                                            range = 0f..1f,
-                                            onChange = { viewModel.setEffects(sharpenAmount = it) }
+                                        AdjustSliderRow(
+                                            stringResource(R.string.sharpen),
+                                            uiState.params.sharpenAmount,
+                                            0f..1f,
+                                            { viewModel.setEffects(sharpenAmount = it, commitUndo = false) },
+                                            viewModel::commitPendingTransaction
                                         )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.blur),
-                                            value = uiState.params.blurRadius,
-                                            range = 0f..16f,
-                                            onChange = { viewModel.setEffects(blurRadius = it) }
+                                        AdjustSliderRow(
+                                            stringResource(R.string.blur),
+                                            uiState.params.blurRadius,
+                                            0f..16f,
+                                            { viewModel.setEffects(blurRadius = it, commitUndo = false) },
+                                            viewModel::commitPendingTransaction
                                         )
-                                        AdjustSlider(
-                                            label = stringResource(R.string.pixelate),
-                                            value = uiState.params.pixelateSize.toFloat(),
-                                            range = 0f..32f,
-                                            onChange = { viewModel.setEffects(pixelateSize = it.toInt()) }
+                                        AdjustSliderRow(
+                                            stringResource(R.string.pixelate),
+                                            uiState.params.pixelateSize.toFloat(),
+                                            0f..32f,
+                                            { viewModel.setEffects(pixelateSize = it.toInt(), commitUndo = false) },
+                                            viewModel::commitPendingTransaction
                                         )
                                     }
                                 }
 
                                 EditorTool.FRAME -> {
                                     val frameColors = listOf(
-                                        android.graphics.Color.WHITE,
-                                        android.graphics.Color.BLACK,
-                                        0xFFF5EFE6.toInt(),
-                                        0xFFDADCE0.toInt(),
-                                        0xFF1E293B.toInt(),
-                                        0xFF8C6D46.toInt()
+                                        Color.White,
+                                        Color.Black,
+                                        Color(0xFFF5EFE6),
+                                        Color(0xFFDADCE0),
+                                        Color(0xFF1E293B),
+                                        Color(0xFF8C6D46)
                                     )
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Row(
                                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -528,222 +612,90 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                                 )
                                             }
                                         }
-                                        val selectedState = stringResource(R.string.state_selected)
-                                        val notSelectedState = stringResource(R.string.state_not_selected)
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            frameColors.forEachIndexed { index, argb ->
-                                                val isColorSelected = uiState.params.frameColorArgb == argb
-                                                val swatchCd = stringResource(R.string.cd_color_swatch_index, index + 1)
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier
-                                                        .size(48.dp)
-                                                        .clip(CircleShape)
-                                                        .semantics {
-                                                            contentDescription = swatchCd
-                                                            stateDescription = if (isColorSelected) selectedState else notSelectedState
-                                                        }
-                                                        .clickable(role = Role.RadioButton) {
-                                                            viewModel.setFrame(frameColorArgb = argb)
-                                                        }
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(28.dp)
-                                                            .clip(CircleShape)
-                                                            .background(Color(argb))
-                                                            .border(
-                                                                width = if (isColorSelected) 3.dp else 1.dp,
-                                                                color = if (isColorSelected) {
-                                                                    MaterialTheme.colorScheme.primary
-                                                                } else {
-                                                                    Color.Gray
-                                                                },
-                                                                shape = CircleShape
-                                                            )
-                                                    )
-                                                }
+                                            ColorSwatchRow(frameColors, uiState.params.frameColorArgb) { argb ->
+                                                viewModel.setFrame(frameColorArgb = argb)
                                             }
                                         }
                                     }
                                 }
 
-                                EditorTool.DRAW -> {
-                                    val palette =
-                                        listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.White, Color.Black)
-                                    val selectedState = stringResource(R.string.state_selected)
-                                    val notSelectedState = stringResource(R.string.state_not_selected)
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                                    ) {
-                                        palette.forEachIndexed { index, c ->
-                                            val isColorSelected = drawColor == c
-                                            val swatchCd = stringResource(R.string.cd_color_swatch_index, index + 1)
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .clip(CircleShape)
-                                                    .semantics {
-                                                        contentDescription = swatchCd
-                                                        stateDescription = if (isColorSelected) selectedState else notSelectedState
-                                                    }
-                                                    .clickable(role = Role.RadioButton) { drawColor = c }
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(30.dp)
-                                                        .clip(CircleShape)
-                                                        .background(c)
-                                                        .border(
-                                                            width = if (isColorSelected) 3.dp else 1.dp,
-                                                            color = if (isColorSelected) MaterialTheme.colorScheme.primary else Color.Gray,
-                                                            shape = CircleShape
-                                                        )
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        "${stringResource(R.string.brush_size)}: ${brushSize.toInt()}",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                    Slider(
-                                        value = brushSize,
-                                        onValueChange = { brushSize = it },
-                                        valueRange = 2f..24f
-                                    )
-                                }
+                                EditorTool.DRAW -> EditorDrawPanel(
+                                    drawMode = drawMode,
+                                    onDrawModeChange = { drawMode = it },
+                                    drawColor = drawColor,
+                                    onDrawColorChange = { drawColor = it },
+                                    brushSize = brushSize,
+                                    onBrushSizeChange = { brushSize = it },
+                                    brushAlpha = brushAlpha,
+                                    onBrushAlphaChange = { brushAlpha = it },
+                                    strokeCount = uiState.params.strokes.size,
+                                    onUndoStroke = viewModel::undoLastStroke,
+                                    onClearStrokes = viewModel::clearStrokes
+                                )
 
                                 EditorTool.TEXT -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        OutlinedTextField(
-                                            value = textInput,
-                                            onValueChange = { textInput = it },
-                                            label = { Text(stringResource(R.string.enter_text)) },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Button(
-                                            onClick = {
-                                                viewModel.addTextAnnotation(textInput, textColor)
-                                                textInput = ""
+                                    val selectedOverlay = uiState.params.textOverlays.firstOrNull { it.id == selectedTextId }
+                                        ?: uiState.params.textOverlays.lastOrNull()
+                                    EditorTextPanel(
+                                        textInput = textInput,
+                                        onTextInputChange = { textInput = it },
+                                        textColor = textColor,
+                                        onTextColorChange = { textColor = it },
+                                        textBgColor = textBgColor,
+                                        onTextBgColorChange = { textBgColor = it },
+                                        textSizeSp = textSizeSp,
+                                        onTextSizeChange = { textSizeSp = it },
+                                        isBold = textBold,
+                                        onToggleBold = { textBold = !textBold },
+                                        isItalic = textItalic,
+                                        onToggleItalic = { textItalic = !textItalic },
+                                        selectedOverlay = selectedOverlay,
+                                        onAddText = {
+                                            val newId = viewModel.addTextAnnotation(
+                                                text = textInput,
+                                                color = textColor,
+                                                sizeSp = textSizeSp,
+                                                backgroundArgb = textBgColor,
+                                                isBold = textBold,
+                                                isItalic = textItalic
+                                            )
+                                            if (newId != null) selectedTextId = newId
+                                            textInput = ""
+                                        },
+                                        onDeleteSelected = {
+                                            selectedOverlay?.let { viewModel.removeTextOverlay(it.id) }
+                                            selectedTextId = null
+                                        },
+                                        onUpdateSelected = { transform ->
+                                            selectedOverlay?.let {
+                                                viewModel.updateTextOverlay(it.id, commitUndo = true, transform = transform)
                                             }
-                                        ) {
-                                            Text(stringResource(R.string.apply))
                                         }
-                                    }
+                                    )
                                 }
 
-                                EditorTool.WATERMARK -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        OutlinedTextField(
-                                            value = watermarkInput,
-                                            onValueChange = { watermarkInput = it },
-                                            label = { Text(stringResource(R.string.enter_watermark)) },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Button(
-                                            onClick = { viewModel.setWatermark(watermarkInput) }
-                                        ) {
-                                            Text(stringResource(R.string.apply))
-                                        }
-                                    }
-                                }
+                                EditorTool.WATERMARK -> EditorWatermarkPanel(
+                                    watermarkInput = watermarkInput,
+                                    onWatermarkInputChange = { watermarkInput = it },
+                                    params = uiState.params,
+                                    viewModel = viewModel
+                                )
 
-                                EditorTool.RESIZE -> {
-                                    val targetWLabel = uiState.params.targetWidth ?: uiState.sourceWidth
-                                    val targetHLabel = uiState.params.targetHeight ?: uiState.sourceHeight
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.editor_output_size, targetWLabel, targetHLabel),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.horizontalScroll(rememberScrollState())
-                                        ) {
-                                            listOf(0.25f to "25%", 0.5f to "50%", 0.75f to "75%").forEach { (factor, label) ->
-                                                FilterChip(
-                                                    selected = false,
-                                                    onClick = {
-                                                        val w = (uiState.sourceWidth.coerceAtLeast(1) * factor).toInt().coerceAtLeast(1)
-                                                        val h = (uiState.sourceHeight.coerceAtLeast(1) * factor).toInt().coerceAtLeast(1)
-                                                        widthInput = w.toString()
-                                                        heightInput = h.toString()
-                                                        viewModel.setResizeDimensions(w, h)
-                                                    },
-                                                    label = { Text(label) }
-                                                )
-                                            }
-                                            FilterChip(
-                                                selected = uiState.params.targetWidth == null && uiState.params.targetHeight == null,
-                                                onClick = {
-                                                    widthInput = uiState.sourceWidth.takeIf { it > 0 }?.toString().orEmpty()
-                                                    heightInput = uiState.sourceHeight.takeIf { it > 0 }?.toString().orEmpty()
-                                                    viewModel.setResizeDimensions(null, null)
-                                                },
-                                                label = { Text(stringResource(R.string.filter_original)) }
-                                            )
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            OutlinedTextField(
-                                                value = widthInput,
-                                                onValueChange = { widthInput = it.filter(Char::isDigit) },
-                                                label = { Text(stringResource(R.string.width_px)) },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            OutlinedTextField(
-                                                value = heightInput,
-                                                onValueChange = { heightInput = it.filter(Char::isDigit) },
-                                                label = { Text(stringResource(R.string.height_px)) },
-                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                singleLine = true,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Button(
-                                                onClick = {
-                                                    val w = widthInput.toIntOrNull()
-                                                    val h = heightInput.toIntOrNull()
-                                                    viewModel.setResizeDimensions(w, h)
-                                                    val refW = currentPreview.width.coerceAtLeast(1)
-                                                    val refH = currentPreview.height.coerceAtLeast(1)
-                                                    if (w != null && w > 0 && (h == null || h <= 0)) {
-                                                        heightInput = ((w.toFloat() * refH) / refW).toInt().coerceAtLeast(1).toString()
-                                                    } else if (h != null && h > 0 && (w == null || w <= 0)) {
-                                                        widthInput = ((h.toFloat() * refW) / refH).toInt().coerceAtLeast(1).toString()
-                                                    }
-                                                }
-                                            ) {
-                                                Text(stringResource(R.string.apply))
-                                            }
-                                        }
-                                    }
-                                }
+                                EditorTool.RESIZE -> EditorResizePanel(
+                                    uiState = uiState,
+                                    currentWidth = currentPreview.width,
+                                    currentHeight = currentPreview.height,
+                                    widthInput = widthInput,
+                                    onWidthInputChange = { widthInput = it },
+                                    heightInput = heightInput,
+                                    onHeightInputChange = { heightInput = it },
+                                    viewModel = viewModel
+                                )
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(Modifier.height(8.dp))
 
-                            // Tool selector strip
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -760,7 +712,11 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
                                     Triple(EditorTool.RESIZE, Icons.Filled.AspectRatio, stringResource(R.string.resize)),
                                     Triple(EditorTool.DRAW, Icons.Filled.Brush, stringResource(R.string.draw)),
                                     Triple(EditorTool.TEXT, Icons.Filled.TextFields, stringResource(R.string.text_annotation)),
-                                    Triple(EditorTool.WATERMARK, Icons.Filled.BrandingWatermark, stringResource(R.string.watermark))
+                                    Triple(
+                                        EditorTool.WATERMARK,
+                                        Icons.AutoMirrored.Filled.BrandingWatermark,
+                                        stringResource(R.string.watermark)
+                                    )
                                 )
                                 tools.forEach { (tool, icon, label) ->
                                     FilterChip(
@@ -780,23 +736,168 @@ fun PhotoEditorScreen(mediaUri: String, onBack: () -> Unit, viewModel: EditorVie
 }
 
 @Composable
-private fun AdjustSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
-    Column {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = label, style = MaterialTheme.typography.labelMedium)
-            Text(
-                text = String.format(java.util.Locale.US, "%.2f", value),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+private fun InteractiveCropOverlay(rect: CropRectNorm, onRectChange: (CropRectNorm) -> Unit) {
+    var activeHandle by remember { mutableStateOf(CropDragHandle.NONE) }
+    var liveRect by remember(rect) { mutableStateOf(rect) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { pos ->
+                        if (size.width <= 0 || size.height <= 0) return@detectDragGestures
+                        val nx = pos.x / size.width
+                        val ny = pos.y / size.height
+                        val tol = 0.09f
+                        activeHandle = when {
+                            hypot(nx - liveRect.left, ny - liveRect.top) < tol -> CropDragHandle.TOP_LEFT
+                            hypot(nx - liveRect.right, ny - liveRect.top) < tol -> CropDragHandle.TOP_RIGHT
+                            hypot(nx - liveRect.left, ny - liveRect.bottom) < tol -> CropDragHandle.BOTTOM_LEFT
+                            hypot(nx - liveRect.right, ny - liveRect.bottom) < tol -> CropDragHandle.BOTTOM_RIGHT
+                            nx in liveRect.left..liveRect.right && ny in liveRect.top..liveRect.bottom -> CropDragHandle.MOVE
+                            else -> CropDragHandle.NONE
+                        }
+                    },
+                    onDrag = { change, drag ->
+                        if (size.width <= 0 || size.height <= 0 || activeHandle == CropDragHandle.NONE) return@detectDragGestures
+                        change.consume()
+                        val dx = drag.x / size.width
+                        val dy = drag.y / size.height
+                        val updated = when (activeHandle) {
+                            CropDragHandle.TOP_LEFT -> liveRect.copy(
+                                left = (liveRect.left + dx).coerceIn(0f, liveRect.right - CropRectNorm.MIN_SIZE),
+                                top = (liveRect.top + dy).coerceIn(0f, liveRect.bottom - CropRectNorm.MIN_SIZE)
+                            )
+                            CropDragHandle.TOP_RIGHT -> liveRect.copy(
+                                right = (liveRect.right + dx).coerceIn(liveRect.left + CropRectNorm.MIN_SIZE, 1f),
+                                top = (liveRect.top + dy).coerceIn(0f, liveRect.bottom - CropRectNorm.MIN_SIZE)
+                            )
+                            CropDragHandle.BOTTOM_LEFT -> liveRect.copy(
+                                left = (liveRect.left + dx).coerceIn(0f, liveRect.right - CropRectNorm.MIN_SIZE),
+                                bottom = (liveRect.bottom + dy).coerceIn(liveRect.top + CropRectNorm.MIN_SIZE, 1f)
+                            )
+                            CropDragHandle.BOTTOM_RIGHT -> liveRect.copy(
+                                right = (liveRect.right + dx).coerceIn(liveRect.left + CropRectNorm.MIN_SIZE, 1f),
+                                bottom = (liveRect.bottom + dy).coerceIn(liveRect.top + CropRectNorm.MIN_SIZE, 1f)
+                            )
+                            CropDragHandle.MOVE -> {
+                                val w = liveRect.width
+                                val h = liveRect.height
+                                val nl = (liveRect.left + dx).coerceIn(0f, 1f - w)
+                                val nt = (liveRect.top + dy).coerceIn(0f, 1f - h)
+                                CropRectNorm(nl, nt, nl + w, nt + h)
+                            }
+                            CropDragHandle.NONE -> liveRect
+                        }
+                        liveRect = updated
+                        onRectChange(updated)
+                    },
+                    onDragEnd = { activeHandle = CropDragHandle.NONE },
+                    onDragCancel = { activeHandle = CropDragHandle.NONE }
+                )
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val l = liveRect.left * size.width
+            val t = liveRect.top * size.height
+            val r = liveRect.right * size.width
+            val b = liveRect.bottom * size.height
+            val mask = Color.Black.copy(alpha = 0.55f)
+            drawRect(mask, Offset.Zero, Size(size.width, t))
+            drawRect(mask, Offset(0f, b), Size(size.width, size.height - b))
+            drawRect(mask, Offset(0f, t), Size(l, b - t))
+            drawRect(mask, Offset(r, t), Size(size.width - r, b - t))
+
+            // Rule-of-thirds grid
+            val thirdW = (r - l) / 3f
+            val thirdH = (b - t) / 3f
+            val gridColor = Color.White.copy(alpha = 0.45f)
+            drawLine(gridColor, Offset(l + thirdW, t), Offset(l + thirdW, b), strokeWidth = 1.2f)
+            drawLine(gridColor, Offset(l + thirdW * 2f, t), Offset(l + thirdW * 2f, b), strokeWidth = 1.2f)
+            drawLine(gridColor, Offset(l, t + thirdH), Offset(r, t + thirdH), strokeWidth = 1.2f)
+            drawLine(gridColor, Offset(l, t + thirdH * 2f), Offset(r, t + thirdH * 2f), strokeWidth = 1.2f)
+
+            drawRect(Color.White, Offset(l, t), Size(r - l, b - t), style = Stroke(width = 2.5f))
+            listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b)).forEach { corner ->
+                drawCircle(Color.White, radius = 10f, center = corner)
+            }
         }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range
-        )
+    }
+}
+
+@Composable
+private fun LiveStrokePreviewCanvas(points: List<Offset>, mode: DrawToolMode, color: Color, brushSize: Float, brushAlpha: Float) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val strokeW = brushSize * (w / 400f)
+        val previewColor = when (mode) {
+            DrawToolMode.ERASER -> Color.White.copy(alpha = 0.65f)
+            DrawToolMode.HIGHLIGHTER -> color.copy(alpha = (brushAlpha * 0.42f).coerceAtLeast(0.15f))
+            DrawToolMode.PIXELATE_RECT, DrawToolMode.BLUR_RECT -> Color.White.copy(alpha = 0.85f)
+            else -> color.copy(alpha = brushAlpha)
+        }
+        val p0 = Offset(points.first().x * w, points.first().y * h)
+        val p1 = Offset(points.last().x * w, points.last().y * h)
+        when (mode) {
+            DrawToolMode.PEN, DrawToolMode.HIGHLIGHTER, DrawToolMode.ERASER -> {
+                val path = Path()
+                points.forEachIndexed { idx, pt ->
+                    val px = pt.x * w
+                    val py = pt.y * h
+                    if (idx == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                drawPath(
+                    path = path,
+                    color = previewColor,
+                    style = Stroke(
+                        width = if (mode == DrawToolMode.HIGHLIGHTER) strokeW * 1.9f else strokeW,
+                        cap = if (mode == DrawToolMode.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
+            DrawToolMode.LINE -> drawLine(previewColor, p0, p1, strokeWidth = strokeW)
+            DrawToolMode.ARROW -> {
+                drawLine(previewColor, p0, p1, strokeWidth = strokeW)
+                val angle = atan2((p1.y - p0.y).toDouble(), (p1.x - p0.x).toDouble())
+                val len = max(18f, strokeW * 3.8f)
+                drawLine(
+                    previewColor,
+                    p1,
+                    Offset(p1.x - (len * cos(angle - PI / 6)).toFloat(), p1.y - (len * sin(angle - PI / 6)).toFloat()),
+                    strokeWidth = strokeW
+                )
+                drawLine(
+                    previewColor,
+                    p1,
+                    Offset(p1.x - (len * cos(angle + PI / 6)).toFloat(), p1.y - (len * sin(angle + PI / 6)).toFloat()),
+                    strokeWidth = strokeW
+                )
+            }
+            DrawToolMode.RECT, DrawToolMode.PIXELATE_RECT, DrawToolMode.BLUR_RECT -> {
+                drawRect(
+                    previewColor,
+                    Offset(min(p0.x, p1.x), min(p0.y, p1.y)),
+                    Size(max(p0.x, p1.x) - min(p0.x, p1.x), max(p0.y, p1.y) - min(p0.y, p1.y)),
+                    style = Stroke(width = strokeW)
+                )
+            }
+            DrawToolMode.BLACKOUT -> {
+                drawRect(
+                    color,
+                    Offset(min(p0.x, p1.x), min(p0.y, p1.y)),
+                    Size(max(p0.x, p1.x) - min(p0.x, p1.x), max(p0.y, p1.y) - min(p0.y, p1.y))
+                )
+            }
+            DrawToolMode.CIRCLE -> {
+                drawOval(
+                    previewColor,
+                    Offset(min(p0.x, p1.x), min(p0.y, p1.y)),
+                    Size(max(p0.x, p1.x) - min(p0.x, p1.x), max(p0.y, p1.y) - min(p0.y, p1.y)),
+                    style = Stroke(width = strokeW)
+                )
+            }
+        }
     }
 }

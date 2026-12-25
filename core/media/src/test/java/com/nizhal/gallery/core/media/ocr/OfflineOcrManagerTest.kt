@@ -1,4 +1,4 @@
-package com.nizhal.gallery.feature.viewer
+package com.nizhal.gallery.core.media.ocr
 
 import android.content.Context
 import android.graphics.Bitmap

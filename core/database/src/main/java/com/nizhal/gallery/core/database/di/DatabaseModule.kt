@@ -12,6 +12,7 @@ import com.nizhal.gallery.core.database.dao.HiddenMediaDao
 import com.nizhal.gallery.core.database.dao.MlFaceDao
 import com.nizhal.gallery.core.database.dao.MlIndexedMediaDao
 import com.nizhal.gallery.core.database.dao.MlPeopleClusterDao
+import com.nizhal.gallery.core.database.dao.OcrIndexedTextDao
 import com.nizhal.gallery.core.database.dao.PinnedMediaDao
 import com.nizhal.gallery.core.database.dao.RecentlyDeletedDao
 import com.nizhal.gallery.core.database.dao.RecentlyViewedDao
@@ -63,4 +64,6 @@ object DatabaseModule {
     @Provides fun provideMlPeopleClusterDao(db: NizhalDatabase): MlPeopleClusterDao = db.mlPeopleClusterDao()
 
     @Provides fun provideMlFaceDao(db: NizhalDatabase): MlFaceDao = db.mlFaceDao()
+
+    @Provides fun provideOcrIndexedTextDao(db: NizhalDatabase): OcrIndexedTextDao = db.ocrIndexedTextDao()
 }
