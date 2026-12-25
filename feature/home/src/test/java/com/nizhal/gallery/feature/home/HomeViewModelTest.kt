@@ -6,18 +6,43 @@ import androidx.paging.testing.asSnapshot
 import androidx.test.core.app.ApplicationProvider
 import com.nizhal.gallery.core.common.AlbumSortOrder
 import com.nizhal.gallery.core.common.MediaSortOrder
+import com.nizhal.gallery.core.common.download.NetworkTransport
+import com.nizhal.gallery.core.common.download.ResumableDownloader
+import com.nizhal.gallery.core.database.dao.FavoriteDao
+import com.nizhal.gallery.core.database.dao.HiddenMediaDao
+import com.nizhal.gallery.core.database.dao.MlFaceDao
+import com.nizhal.gallery.core.database.dao.MlIndexedMediaDao
+import com.nizhal.gallery.core.database.dao.MlPeopleClusterDao
+import com.nizhal.gallery.core.database.dao.OcrIndexedTextDao
 import com.nizhal.gallery.core.database.dao.VaultMediaDao
 import com.nizhal.gallery.core.database.entity.ExcludedFolderEntity
+import com.nizhal.gallery.core.database.entity.FavoriteEntity
+import com.nizhal.gallery.core.database.entity.HiddenMediaEntity
+import com.nizhal.gallery.core.database.entity.MlFaceEntity
+import com.nizhal.gallery.core.database.entity.MlIndexedMediaEntity
+import com.nizhal.gallery.core.database.entity.MlPersonClusterEntity
+import com.nizhal.gallery.core.database.entity.OcrIndexedTextEntity
 import com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity
 import com.nizhal.gallery.core.database.entity.VaultMediaEntity
+import com.nizhal.gallery.core.database.security.EncryptedMlFaceStore
+import com.nizhal.gallery.core.database.security.EncryptedOcrTextStore
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.ml.MlModelManager
+import com.nizhal.gallery.core.media.ml.MlTfliteInferenceEngine
+import com.nizhal.gallery.core.media.ml.SmartMediaRepository
+import com.nizhal.gallery.core.media.ml.VaultMlMediaProvider
+import com.nizhal.gallery.core.media.ml.VaultMlSource
 import com.nizhal.gallery.core.media.model.Album
 import com.nizhal.gallery.core.media.model.FileHashInfo
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.model.MediaMetadataInfo
+import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
+import com.nizhal.gallery.core.media.ocr.OcrSearchIndexer
+import com.nizhal.gallery.core.media.ocr.OfflineOcrManager
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
+import com.nizhal.gallery.core.media.repository.MediaUtilitiesManager
 import com.nizhal.gallery.core.media.repository.MoveOutcome
 import com.nizhal.gallery.core.media.repository.RenameOutcome
 import com.nizhal.gallery.core.security.VaultManager
@@ -87,8 +112,10 @@ class HomeViewModelTest {
         )
     )
 
-    private val repo = object : MediaRepository {
-        private val itemsFlow = MutableStateFlow(sampleItems)
+    private val repo = createFakeRepo(sampleItems)
+
+    private fun createFakeRepo(items: List<MediaItem>): MediaRepository = object : MediaRepository {
+        private val itemsFlow = MutableStateFlow(items)
         override fun getMedia(filter: MediaFilter, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
             itemsFlow.map { list ->
                 when (filter) {
@@ -97,7 +124,7 @@ class HomeViewModelTest {
                     else -> list
                 }
             }
-        override fun getMediaById(id: Long): Flow<MediaItem?> = flowOf(sampleItems.find { it.id == id })
+        override fun getMediaById(id: Long): Flow<MediaItem?> = flowOf(items.find { it.id == id })
         override fun getMediaByAlbum(albumId: String, sortOrder: MediaSortOrder, includeHidden: Boolean): Flow<List<MediaItem>> =
             flowOf(emptyList())
         override fun searchMedia(query: String, includeHidden: Boolean): Flow<List<MediaItem>> = flowOf(emptyList())
@@ -295,5 +322,219 @@ class HomeViewModelTest {
         } finally {
             job.cancel()
         }
+    }
+
+    @Test
+    fun `search scopes isolate name ocr and ml and recommendations come only from model`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesRepository(context)
+        val scopedItems = listOf(
+            sampleItems[0],
+            sampleItems[1].copy(name = "beach_clip.mp4"),
+            MediaItem(
+                3L,
+                Uri.parse("content://m/3"),
+                "IMG_003.jpg",
+                "/sdcard/DCIM/IMG_003.jpg",
+                "DCIM/",
+                "image/jpeg",
+                4000L,
+                4000L,
+                4000_000L,
+                6000L,
+                1000,
+                1000,
+                bucketId = 1L,
+                bucketName = "Camera"
+            )
+        )
+        val scopedRepo = createFakeRepo(scopedItems)
+        val fakeVaultDao = object : VaultMediaDao {
+            override fun getAllVaultMedia(): Flow<List<VaultMediaEntity>> = flowOf(emptyList())
+            override suspend fun getById(id: Long): VaultMediaEntity? = null
+            override suspend fun insert(item: VaultMediaEntity): Long = 1L
+            override suspend fun deleteById(id: Long) {}
+        }
+        val indexedDao = HomeFakeMlIndexedMediaDao()
+        val clusterDao = HomeFakeMlPeopleClusterDao()
+        val faceDao = HomeFakeMlFaceDao()
+        val ocrDao = HomeFakeOcrIndexedTextDao()
+        val ocrStore = EncryptedOcrTextStore(ocrDao)
+        val downloader = ResumableDownloader(networkProvider = { NetworkTransport.UNMETERED })
+        val utilities = MediaUtilitiesManager(
+            context = context,
+            ioDispatcher = Dispatchers.Unconfined,
+            mediaRepository = scopedRepo,
+            favoriteDao = HomeFakeFavoriteDao(),
+            hiddenMediaDao = HomeFakeHiddenMediaDao()
+        )
+        val smartRepo = SmartMediaRepository(
+            context = context,
+            preferencesRepository = prefs,
+            mediaRepository = scopedRepo,
+            utilitiesManager = utilities,
+            mlModelManager = MlModelManager(context, prefs, downloader),
+            mlEngine = MlTfliteInferenceEngine(),
+            mlIndexedMediaDao = indexedDao,
+            mlPeopleClusterDao = clusterDao,
+            mlFaceDao = faceDao,
+            encryptedFaceStore = EncryptedMlFaceStore(faceDao),
+            vaultMlMediaProvider = object : VaultMlMediaProvider {
+                override suspend fun isRealVaultUnlocked(): Boolean = false
+                override suspend fun listUnlockedRealVaultSources(): List<VaultMlSource> = emptyList()
+            }
+        )
+        val ocrIndexer = OcrSearchIndexer(
+            context = context,
+            preferencesRepository = prefs,
+            mediaRepository = scopedRepo,
+            ocrManager = OfflineOcrManager(context, OcrLanguageManager(context, prefs, downloader)),
+            ocrTextStore = ocrStore
+        )
+        val vm = HomeViewModel(
+            mediaRepository = scopedRepo,
+            preferencesRepository = prefs,
+            vaultManager = VaultManager(context, fakeVaultDao),
+            smartMediaRepository = smartRepo,
+            mlModelManager = null,
+            ocrSearchIndexer = ocrIndexer
+        )
+
+        val initialState = vm.uiState.first()
+        assertTrue(initialState.recommendedSearchCategories.isEmpty())
+
+        ocrStore.savePublicOcrText("pub:1", 1L, "sig1", "beach receipt total")
+        indexedDao.upsert(
+            MlIndexedMediaEntity(
+                mediaKey = "pub:3",
+                mediaId = 3L,
+                isVaultMedia = false,
+                contentSignature = "sig3",
+                labelsCsv = "|beach|seashore|",
+                updatedAtMs = 1L
+            )
+        )
+        val populatedState = vm.uiState.first { it.recommendedSearchCategories.isNotEmpty() }
+        assertEquals(listOf("beach"), populatedState.recommendedSearchCategories)
+
+        vm.toggleSearch(true)
+        vm.updateSearchQuery("beach")
+        vm.uiState.first { it.isSearchActive && it.searchQuery == "beach" && it.searchScope == SearchScope.ALL }
+        val allIds = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>().map { it.item.id }.toSet()
+        assertEquals(setOf(1L, 2L, 3L), allIds)
+
+        vm.setSearchScope(SearchScope.NAME)
+        vm.uiState.first { it.searchScope == SearchScope.NAME }
+        val nameIds = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>().map { it.item.id }.toSet()
+        assertEquals(setOf(2L), nameIds)
+
+        vm.setSearchScope(SearchScope.OCR)
+        vm.uiState.first { it.searchScope == SearchScope.OCR }
+        val ocrIds = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>().map { it.item.id }.toSet()
+        assertEquals(setOf(1L), ocrIds)
+
+        vm.setSearchScope(SearchScope.ML)
+        vm.uiState.first { it.searchScope == SearchScope.ML }
+        val mlIds = vm.pagedTimeline.asSnapshot().filterIsInstance<HomeTimelineItem.Media>().map { it.item.id }.toSet()
+        assertEquals(setOf(3L), mlIds)
+
+        vm.toggleSearch(false)
+        val resetState = vm.uiState.first { !it.isSearchActive }
+        assertEquals(SearchScope.ALL, resetState.searchScope)
+    }
+}
+
+private class HomeFakeFavoriteDao : FavoriteDao {
+    override fun getAllFavorites(): Flow<List<FavoriteEntity>> = flowOf(emptyList())
+    override fun getFavoriteIds(): Flow<List<Long>> = flowOf(emptyList())
+    override fun isFavorite(mediaId: Long): Flow<Boolean> = flowOf(false)
+    override suspend fun insert(favorite: FavoriteEntity) = Unit
+    override suspend fun deleteById(mediaId: Long) = Unit
+    override fun getCount(): Flow<Int> = flowOf(0)
+}
+
+private class HomeFakeHiddenMediaDao : HiddenMediaDao {
+    override fun getAllHidden(): Flow<List<HiddenMediaEntity>> = flowOf(emptyList())
+    override fun getHiddenIds(): Flow<List<Long>> = flowOf(emptyList())
+    override suspend fun insert(hidden: HiddenMediaEntity) = Unit
+    override suspend fun deleteById(mediaId: Long) = Unit
+}
+
+private class HomeFakeMlIndexedMediaDao : MlIndexedMediaDao {
+    private val rows = MutableStateFlow<List<MlIndexedMediaEntity>>(emptyList())
+    override fun observeAllIndexed(): Flow<List<MlIndexedMediaEntity>> = rows
+    override fun observePublicIndexed(): Flow<List<MlIndexedMediaEntity>> = rows.map { list -> list.filter { !it.isVaultMedia } }
+    override suspend fun getAllIndexedSync(): List<MlIndexedMediaEntity> = rows.value
+    override suspend fun getByMediaKey(mediaKey: String): MlIndexedMediaEntity? = rows.value.firstOrNull { it.mediaKey == mediaKey }
+    override suspend fun upsert(entity: MlIndexedMediaEntity) {
+        rows.value = rows.value.filterNot { it.mediaKey == entity.mediaKey } + entity
+    }
+    override suspend fun searchPublicByLabel(query: String): List<MlIndexedMediaEntity> {
+        val needle = query.lowercase()
+        return rows.value.filter { !it.isVaultMedia && it.labelsCsv.lowercase().contains("|$needle|") }
+    }
+    override suspend fun markVaultSuggestionDismissed(mediaKey: String) = Unit
+    override suspend fun deleteByMediaKey(mediaKey: String) {
+        rows.value = rows.value.filterNot { it.mediaKey == mediaKey }
+    }
+    override suspend fun deleteByMediaKeys(mediaKeys: List<String>) {
+        val keys = mediaKeys.toSet()
+        rows.value = rows.value.filterNot { it.mediaKey in keys }
+    }
+    override suspend fun deleteVaultIndexed() {
+        rows.value = rows.value.filterNot { it.isVaultMedia }
+    }
+    override suspend fun clearAll() {
+        rows.value = emptyList()
+    }
+}
+
+private class HomeFakeMlPeopleClusterDao : MlPeopleClusterDao {
+    override fun observeAllClusters(): Flow<List<MlPersonClusterEntity>> = flowOf(emptyList())
+    override suspend fun getAllClustersSync(): List<MlPersonClusterEntity> = emptyList()
+    override suspend fun getClusterById(clusterId: Long): MlPersonClusterEntity? = null
+    override suspend fun insert(cluster: MlPersonClusterEntity): Long = 1L
+    override suspend fun renameCluster(clusterId: Long, name: String, updatedAtMs: Long) = Unit
+    override suspend fun setClusterHidden(clusterId: Long, isHidden: Boolean, updatedAtMs: Long) = Unit
+    override suspend fun updateCoverFace(clusterId: Long, coverFaceId: Long?, updatedAtMs: Long) = Unit
+    override suspend fun deleteById(clusterId: Long) = Unit
+    override suspend fun clearAll() = Unit
+}
+
+private class HomeFakeMlFaceDao : MlFaceDao {
+    override fun observeAllFaces(): Flow<List<MlFaceEntity>> = flowOf(emptyList())
+    override suspend fun getAllFacesSync(): List<MlFaceEntity> = emptyList()
+    override suspend fun getFacesByCluster(clusterId: Long): List<MlFaceEntity> = emptyList()
+    override suspend fun getFacesByMediaKey(mediaKey: String): List<MlFaceEntity> = emptyList()
+    override suspend fun insert(face: MlFaceEntity): Long = 1L
+    override suspend fun reassignCluster(oldClusterId: Long, newClusterId: Long) = Unit
+    override suspend fun reassignFacesCluster(faceIds: List<Long>, newClusterId: Long) = Unit
+    override suspend fun deleteByMediaKey(mediaKey: String) = Unit
+    override suspend fun deleteByMediaKeys(mediaKeys: List<String>) = Unit
+    override suspend fun deleteVaultFaces() = Unit
+    override suspend fun clearAll() = Unit
+}
+
+private class HomeFakeOcrIndexedTextDao : OcrIndexedTextDao {
+    private val rows = MutableStateFlow<List<OcrIndexedTextEntity>>(emptyList())
+    override fun observeAllPublic(): Flow<List<OcrIndexedTextEntity>> = rows
+    override suspend fun getAllPublicSync(): List<OcrIndexedTextEntity> = rows.value
+    override suspend fun getPublicWithTextSync(): List<OcrIndexedTextEntity> = rows.value.filter { it.hasText }
+    override suspend fun getByMediaKey(mediaKey: String): OcrIndexedTextEntity? = rows.value.firstOrNull { it.mediaKey == mediaKey }
+    override suspend fun upsert(entity: OcrIndexedTextEntity) {
+        rows.value = rows.value.filterNot { it.mediaKey == entity.mediaKey } + entity
+    }
+    override suspend fun deleteByMediaKey(mediaKey: String) {
+        rows.value = rows.value.filterNot { it.mediaKey == mediaKey }
+    }
+    override suspend fun deleteByMediaId(mediaId: Long) {
+        rows.value = rows.value.filterNot { it.mediaId == mediaId }
+    }
+    override suspend fun deleteByMediaKeys(mediaKeys: List<String>) {
+        val keys = mediaKeys.toSet()
+        rows.value = rows.value.filterNot { it.mediaKey in keys }
+    }
+    override suspend fun clearAll() {
+        rows.value = emptyList()
     }
 }

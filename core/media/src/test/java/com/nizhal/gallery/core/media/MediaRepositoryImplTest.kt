@@ -225,6 +225,7 @@ class MediaRepositoryImplTest {
                 }
             },
             customAlbumMediaDao = object : CustomAlbumMediaDao {
+                override fun getAllEntries(): Flow<List<CustomAlbumMediaEntity>> = customMediaStore
                 override fun getMediaForAlbum(albumId: Long): Flow<List<CustomAlbumMediaEntity>> =
                     customMediaStore.map { list -> list.filter { it.albumId == albumId } }
                 override suspend fun getCountForAlbum(albumId: Long): Int = customMediaStore.value.count { it.albumId == albumId }

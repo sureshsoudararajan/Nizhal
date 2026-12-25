@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.5.0] - 2026-12-25
+
+### Added
+- **Default Offline OCR Indexing & Encrypted Content Search:**
+  - Moved Apache-2.0 Tesseract4Android (`OfflineOcrManager` + bundled `eng.traineddata`) into `:core:media` and added incremental background indexing (`OcrSearchIndexer`, `OcrIndexWorker`), enabled by default via `ocrAutoIndexEnabled`.
+  - Added Room v4 table `ocr_indexed_text` (`MIGRATION_3_4`, schema `4.json`) encrypted at rest with `AndroidKeyStore` AES-256-GCM and domain-separated AAD (`VaultMetadataFieldCipher.AAD_OCR_TEXT = "ocr_indexed_text.text"`). Zero plaintext OCR files are written outside the app database, and the lowercase in-memory search cache is evicted immediately on Vault/App Lock (`NizhalApplication`).
+  - Merged encrypted OCR content matches and Smart ML matches directly into the main Home search grid and `selectAll()` (`MediaPagingSource`, `MediaRepositoryImpl`, `HomeViewModel`).
+  - Strictly excludes Private Vault, Trash, Hidden, and Excluded folders from public OCR indexing, immediately deletes OCR rows when media is deleted or hidden, and schedules debounced indexing on new media changes and folder exclusion updates.
+  - Added an **Auto-index text for search** toggle, progress indicator, **Re-scan**, and **Clear index** controls in `OcrLanguagesScreen`.
+- **Upgraded Pure-Android / FOSS Photo Editor (`:feature:editor`):**
+  - Rebuilt the editor with zero proprietary libraries or SDKs across `EditorModels`, `EditorBitmapProcessor`, `EditorViewModel`, `EditorToolPanels`, and `PhotoEditorScreen`.
+  - **Interactive Crop & Transform:** Draggable corner/edge/move crop handles with rule-of-thirds grid, 11 aspect ratios (`Free`, `1:1`, `4:5`, `5:4`, `4:3`, `3:4`, `3:2`, `2:3`, `16:9`, `9:16`, `21:9`), straighten, rotate, and flip.
+  - **Pro Adjustments & Histogram:** Exposure, Highlights, Shadows, Black/White points, Vibrance, Tint, Fade, Hue, Clarity, deterministic Film Grain, Vignette, O(W·H) sliding-window Blur, Sharpen, Pixelate, **Auto Enhance**, live RGB + Luma Histogram overlay, and two-phase undo/redo transactions.
+  - **Filters, Draw & Privacy Redaction:** 21 ColorMatrix filter presets with thumbnail previews and intensity slider; 10 drawing tools (`Pen`, `Highlighter`, `Eraser` via `PorterDuff.Mode.CLEAR` layer, `Line`, `Arrow`, `Rect`, `Circle`, `Blackout`, `Pixelate`, `Blur` privacy redaction) plus undo/clear stroke.
+  - **Text, Watermark, Frames & Export:** Draggable styled text overlays (color, backdrop pill, size, bold/italic, rotation, delete), 6 watermark positions (including `Tiled`) with opacity and scale, 6 frame styles (including `Rounded`), aspect-preserving resize, and an Export dialog (`JPEG`, `PNG`, `WebP`, quality slider, estimated file size, preserve EXIF / strip GPS toggle, Save & Share).
+- **Scoped Home Search & Dynamic Model Suggestions:**
+  - Added search scope pills (**All**, **File name**, **OCR text**, **ML categories**) in `HomeScreen` and `HomeViewModel` (`SearchScope`, `matchIdsOnly` in `MediaPagingSource` / `MediaRepository`) so users can search across all sources or restrict strictly to file names, encrypted OCR text, or on-device ML labels.
+  - Replaced hardcoded `beach` / `food` / `document` search chips with dynamic suggestions driven strictly by non-empty model-detected categories (`observeSmartCategoryCounts()`), shown only for **All** and **ML categories** scopes once the model indexes matching photos.
+
+### Fixed
+- **EfficientNet-Lite2 Image Classification Label Loading:** Switched TFLite Metadata extraction in `MlTfliteInferenceEngine` from `ZipInputStream` to `ZipFile` because TFLite FlatBuffers prepend binary weights before the appended ZIP archive (previously causing `ZipInputStream.nextEntry` to return `null` and skip classification on every photo). Added preference for `labels_without_background.txt`, leading `"background"` label alignment, `DataType.INT8` input buffer quantization support, expanded ImageNet-1k keyword coverage in `SemanticLabelMapper` (keeping document guards conservative for portraits), and bumped the label heuristic version token (`_d3`) so existing libraries re-evaluate automatically without re-downloading weights.
+- **Home Timeline Continuous Refresh Loop & Spinner:** Deduplicated `contentMatchIdsFlow` and `queryConfigFlow` in `HomeViewModel` so background OCR index updates no longer tear down and restart the `Pager` when search is inactive/empty. Debounced `MediaStore` `ContentObserver` refreshes (`800 ms`), removed double `PagingSource` invalidation in `MediaRepositoryImpl.refreshMedia()`, added `.distinctUntilChanged()` to Room visibility invalidations, refreshed on `hasStoragePermission` only on `false -> true` transitions, and scoped `PullToRefreshBox` spinner strictly to user-initiated pull-to-refresh (`HomeScreen`).
+- **Update Dialog Raw Markdown Rendering:** Added a zero-dependency Compose `MarkdownText` renderer (`:core:ui`) used by `UpdateAvailableDialog` so GitHub Release changelogs render styled headings, nested bullets, numbered lists, rules, **bold**, *italic*, `` `inline code` ``, and link labels instead of raw `**` markers.
+- **Albums "Reset Cover" & Custom Album Fallbacks:** Added `hasCustomCover` to `Album`, stopped `addMediaToCustomAlbum()` from locking in permanent custom covers, validated stale custom cover URIs in `getAlbums()` with fallback to the newest item for both folder and custom albums, emitted confirmation snackbars in `AlbumsViewModel`, and showed **Reset Cover** only when a custom cover is set (`AlbumsScreen`).
+
+---
+
 ## [1.4.0] - 2026-12-23
 
 ### Added

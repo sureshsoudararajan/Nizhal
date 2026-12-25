@@ -7,6 +7,7 @@ import androidx.room.Query
 import com.nizhal.gallery.core.database.entity.MlFaceEntity
 import com.nizhal.gallery.core.database.entity.MlIndexedMediaEntity
 import com.nizhal.gallery.core.database.entity.MlPersonClusterEntity
+import com.nizhal.gallery.core.database.entity.OcrIndexedTextEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -111,5 +112,35 @@ interface MlFaceDao {
     suspend fun deleteVaultFaces()
 
     @Query("DELETE FROM ml_faces")
+    suspend fun clearAll()
+}
+
+@Dao
+interface OcrIndexedTextDao {
+    @Query("SELECT * FROM ocr_indexed_text WHERE isVaultMedia = 0 ORDER BY updatedAtMs DESC")
+    fun observeAllPublic(): Flow<List<OcrIndexedTextEntity>>
+
+    @Query("SELECT * FROM ocr_indexed_text WHERE isVaultMedia = 0")
+    suspend fun getAllPublicSync(): List<OcrIndexedTextEntity>
+
+    @Query("SELECT * FROM ocr_indexed_text WHERE isVaultMedia = 0 AND hasText = 1")
+    suspend fun getPublicWithTextSync(): List<OcrIndexedTextEntity>
+
+    @Query("SELECT * FROM ocr_indexed_text WHERE mediaKey = :mediaKey")
+    suspend fun getByMediaKey(mediaKey: String): OcrIndexedTextEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: OcrIndexedTextEntity)
+
+    @Query("DELETE FROM ocr_indexed_text WHERE mediaKey = :mediaKey")
+    suspend fun deleteByMediaKey(mediaKey: String)
+
+    @Query("DELETE FROM ocr_indexed_text WHERE mediaId = :mediaId")
+    suspend fun deleteByMediaId(mediaId: Long)
+
+    @Query("DELETE FROM ocr_indexed_text WHERE mediaKey IN (:mediaKeys)")
+    suspend fun deleteByMediaKeys(mediaKeys: List<String>)
+
+    @Query("DELETE FROM ocr_indexed_text")
     suspend fun clearAll()
 }

@@ -78,6 +78,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,6 +114,7 @@ import com.nizhal.gallery.core.ui.components.MobileDataDownloadConfirmDialog
 import com.nizhal.gallery.core.ui.components.NizhalTopBar
 import com.nizhal.gallery.core.ui.components.PermissionRequestView
 import com.nizhal.gallery.core.ui.theme.LocalNizhalColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -133,6 +135,9 @@ fun HomeScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showGroupingMenu by remember { mutableStateOf(false) }
     var renameInitialName by remember { mutableStateOf<String?>(null) }
+    var wasStorageGranted by rememberSaveable { mutableStateOf(hasStoragePermission) }
+    var isUserRefreshing by remember { mutableStateOf(false) }
+    var sawRefreshLoading by remember { mutableStateOf(false) }
 
     val deleteConfirmLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -145,7 +150,23 @@ fun HomeScreen(
     }
 
     LaunchedEffect(hasStoragePermission) {
-        if (hasStoragePermission) viewModel.refresh()
+        if (hasStoragePermission && !wasStorageGranted) {
+            viewModel.refresh()
+        }
+        wasStorageGranted = hasStoragePermission
+    }
+
+    LaunchedEffect(isUserRefreshing, pagedItems.loadState.refresh) {
+        if (!isUserRefreshing) return@LaunchedEffect
+        if (pagedItems.loadState.refresh is LoadState.Loading) {
+            sawRefreshLoading = true
+        } else if (sawRefreshLoading) {
+            isUserRefreshing = false
+            sawRefreshLoading = false
+        } else {
+            delay(600L)
+            isUserRefreshing = false
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -483,16 +504,36 @@ fun HomeScreen(
                             .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 2.dp)
                     ) {
-                        val chipTerms = listOf(
-                            stringResource(R.string.smart_search_chip_beach),
-                            stringResource(R.string.smart_search_chip_food),
-                            stringResource(R.string.smart_search_chip_document)
+                        val scopeChips = listOf(
+                            SearchScope.ALL to stringResource(R.string.search_scope_all),
+                            SearchScope.NAME to stringResource(R.string.search_scope_name),
+                            SearchScope.OCR to stringResource(R.string.search_scope_ocr),
+                            SearchScope.ML to stringResource(R.string.search_scope_ml)
                         )
-                        chipTerms.forEach { term ->
-                            AssistChip(
-                                onClick = { viewModel.updateSearchQuery(term) },
-                                label = { Text(term) }
+                        scopeChips.forEach { (scope, label) ->
+                            FilterChip(
+                                selected = uiState.searchScope == scope,
+                                onClick = { viewModel.setSearchScope(scope) },
+                                label = { Text(label) }
                             )
+                        }
+                    }
+                    val showModelSuggestions = (uiState.searchScope == SearchScope.ALL || uiState.searchScope == SearchScope.ML) &&
+                        uiState.recommendedSearchCategories.isNotEmpty()
+                    if (showModelSuggestions) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 2.dp)
+                        ) {
+                            uiState.recommendedSearchCategories.forEach { categoryKey ->
+                                AssistChip(
+                                    onClick = { viewModel.updateSearchQuery(categoryKey) },
+                                    label = { Text(stringResource(smartSearchCategoryLabelRes(categoryKey))) }
+                                )
+                            }
                         }
                     }
                     if (uiState.isClassifierModelMissing) {
@@ -605,8 +646,10 @@ fun HomeScreen(
                 }
                 else -> {
                     PullToRefreshBox(
-                        isRefreshing = pagedItems.loadState.refresh is LoadState.Loading,
+                        isRefreshing = isUserRefreshing,
                         onRefresh = {
+                            sawRefreshLoading = false
+                            isUserRefreshing = true
                             viewModel.refresh()
                             pagedItems.refresh()
                         },
@@ -872,4 +915,16 @@ private fun MediaListContent(
             }
         }
     }
+}
+
+private fun smartSearchCategoryLabelRes(category: String): Int = when (category) {
+    "beach" -> R.string.smart_cat_beach
+    "food" -> R.string.smart_cat_food
+    "nature" -> R.string.smart_cat_nature
+    "animal" -> R.string.smart_cat_animal
+    "vehicle" -> R.string.smart_cat_vehicle
+    "document" -> R.string.smart_cat_document
+    "building" -> R.string.smart_cat_building
+    "tech" -> R.string.smart_cat_tech
+    else -> R.string.smart_hub_groups_section
 }

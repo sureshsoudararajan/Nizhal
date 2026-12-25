@@ -57,6 +57,7 @@ internal object VaultMetadataFieldCipher {
     const val AAD_ORIGINAL_PATH = "vault_media.originalPath"
     const val AAD_DISPLAY_NAME = "vault_media.displayName"
     const val AAD_FACE_EMBEDDING = "ml_faces.embedding"
+    const val AAD_OCR_TEXT = "ocr_indexed_text.text"
 
     private const val CIPHER_PREFIX = "NZLENC1:"
     private val BYTE_CIPHER_MAGIC = "NZLB1".toByteArray(Charsets.US_ASCII)

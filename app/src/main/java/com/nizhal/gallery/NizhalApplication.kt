@@ -8,7 +8,9 @@ import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.nizhal.gallery.core.common.ShareFileHelper
+import com.nizhal.gallery.core.database.security.EncryptedOcrTextStore
 import com.nizhal.gallery.core.datastore.UserPreferencesRepository
+import com.nizhal.gallery.core.media.ocr.OcrSearchIndexer
 import com.nizhal.gallery.core.media.repository.TrashPurgeScheduler
 import com.nizhal.gallery.core.security.AppLockManager
 import com.nizhal.gallery.core.security.VaultManager
@@ -37,6 +39,9 @@ class NizhalApplication :
     @Inject
     lateinit var preferencesRepository: UserPreferencesRepository
 
+    @Inject
+    lateinit var encryptedOcrTextStore: EncryptedOcrTextStore
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     @VisibleForTesting
@@ -55,8 +60,14 @@ class NizhalApplication :
             ShareFileHelper.cleanupShareDir(this@NizhalApplication, maxAgeMs = 0L)
             runCatching { TrashPurgeScheduler.enqueuePeriodicPurge(this@NizhalApplication) }
             runCatching {
-                val autoUpdate = preferencesRepository.userPreferences.first().autoUpdateCheckEnabled
-                AppUpdateScheduler.syncPeriodicSchedule(this@NizhalApplication, autoUpdate)
+                val prefs = preferencesRepository.userPreferences.first()
+                AppUpdateScheduler.syncPeriodicSchedule(this@NizhalApplication, prefs.autoUpdateCheckEnabled)
+                if (prefs.ocrAutoIndexEnabled) {
+                    OcrSearchIndexer.scheduleBackgroundIndexing(
+                        context = this@NizhalApplication,
+                        delaySeconds = 5L
+                    )
+                }
             }
         }
         appLockWarmupJob = applicationScope.launch(Dispatchers.IO) {
@@ -68,6 +79,7 @@ class NizhalApplication :
                 if (unlocked) {
                     wasUnlocked = true
                 } else {
+                    encryptedOcrTextStore.evictMemoryCache()
                     if (wasUnlocked) {
                         withContext(Dispatchers.IO) {
                             VaultManager.wipePreviewCaches(this@NizhalApplication)

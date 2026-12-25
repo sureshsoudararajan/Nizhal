@@ -186,4 +186,60 @@ class NizhalDatabaseMigrationTest {
             reopened.close()
         }
     }
+
+    @Test
+    fun `migration 3 to 4 creates encrypted ocr index and supports search and delete`(): Unit = runBlocking {
+        val dbName = "migration-v3-to-v4-test.db"
+        migrationHelper.createDatabase(dbName, 3).close()
+
+        val migratedDb = migrationHelper.runMigrationsAndValidate(
+            dbName,
+            4,
+            true,
+            *NizhalDatabase.MIGRATIONS
+        )
+        migratedDb.close()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val reopened = Room.databaseBuilder(context, NizhalDatabase::class.java, dbName)
+            .addMigrations(*NizhalDatabase.MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val ocrStore = com.nizhal.gallery.core.database.security.EncryptedOcrTextStore(reopened.ocrIndexedTextDao())
+            ocrStore.savePublicOcrText(
+                mediaKey = "pub:101",
+                mediaId = 101L,
+                contentSignature = "500_1700|lang=eng|v=1",
+                plainText = "Confidential Invoice #2026 Total INR 4500"
+            )
+            ocrStore.savePublicOcrText(
+                mediaKey = "pub:102",
+                mediaId = 102L,
+                contentSignature = "500_1701|lang=eng|v=1",
+                plainText = ""
+            )
+
+            // Verify raw SQLite stores AES-256-GCM ciphertext and never plaintext OCR text
+            reopened.openHelper.readableDatabase
+                .query("SELECT encryptedText, hasText FROM ocr_indexed_text WHERE mediaId = 101")
+                .use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    val raw = cursor.getString(0)
+                    assertTrue(raw.startsWith("NZLENC1:"))
+                    assertFalse(raw.contains("Invoice", ignoreCase = true))
+                    assertFalse(raw.contains("4500"))
+                    assertEquals(1, cursor.getInt(1))
+                }
+
+            assertEquals(setOf(101L), ocrStore.searchPublicMediaIds("invoice 4500"))
+            assertEquals(emptySet<Long>(), ocrStore.searchPublicMediaIds("passport"))
+
+            // Deleting media removes OCR row and search results immediately
+            ocrStore.deleteByMediaId(101L)
+            assertEquals(emptySet<Long>(), ocrStore.searchPublicMediaIds("invoice"))
+        } finally {
+            reopened.close()
+        }
+    }
 }

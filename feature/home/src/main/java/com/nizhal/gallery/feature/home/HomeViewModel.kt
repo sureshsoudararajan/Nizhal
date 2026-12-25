@@ -25,6 +25,7 @@ import com.nizhal.gallery.core.media.ml.SmartFeatureKind
 import com.nizhal.gallery.core.media.ml.SmartMediaRepository
 import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
+import com.nizhal.gallery.core.media.ocr.OcrSearchIndexer
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.RenameOutcome
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -60,9 +62,17 @@ sealed interface HomeTimelineItem {
     }
 }
 
+enum class SearchScope {
+    ALL,
+    NAME,
+    OCR,
+    ML
+}
+
 data class HomeUiState(
     val activeFilter: MediaFilter = MediaFilter.ALL,
     val searchQuery: String = "",
+    val searchScope: SearchScope = SearchScope.ALL,
     val isSearchActive: Boolean = false,
     val selectedIds: Set<Long> = emptySet(),
     val allSelectedFavorites: Boolean = false,
@@ -71,6 +81,7 @@ data class HomeUiState(
     val processingMessage: UiText? = null,
     val errorMessage: UiText? = null,
     val smartSearchMatches: List<MediaItem> = emptyList(),
+    val recommendedSearchCategories: List<String> = emptyList(),
     val isClassifierModelMissing: Boolean = false,
     val pendingMobileConfirmSpec: MlModelSpec? = null
 ) {
@@ -92,17 +103,27 @@ class HomeViewModel @Inject constructor(
     private val preferencesRepository: UserPreferencesRepository,
     private val vaultManager: VaultManager,
     private val smartMediaRepository: SmartMediaRepository?,
-    private val mlModelManager: MlModelManager?
+    private val mlModelManager: MlModelManager?,
+    private val ocrSearchIndexer: OcrSearchIndexer?
 ) : ViewModel() {
 
     constructor(
         mediaRepository: MediaRepository,
         preferencesRepository: UserPreferencesRepository,
         vaultManager: VaultManager
-    ) : this(mediaRepository, preferencesRepository, vaultManager, null, null)
+    ) : this(mediaRepository, preferencesRepository, vaultManager, null, null, null)
+
+    constructor(
+        mediaRepository: MediaRepository,
+        preferencesRepository: UserPreferencesRepository,
+        vaultManager: VaultManager,
+        smartMediaRepository: SmartMediaRepository?,
+        mlModelManager: MlModelManager?
+    ) : this(mediaRepository, preferencesRepository, vaultManager, smartMediaRepository, mlModelManager, null)
 
     private val activeFilter = MutableStateFlow(MediaFilter.ALL)
     private val searchQuery = MutableStateFlow("")
+    private val searchScope = MutableStateFlow(SearchScope.ALL)
     private val isSearchActive = MutableStateFlow(false)
     private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     private val selectedItemsCache = ConcurrentHashMap<Long, MediaItem>()
@@ -114,20 +135,64 @@ class HomeViewModel @Inject constructor(
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
 
-    private val queryConfigFlow = combine(
-        activeFilter,
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val contentMatchIdsFlow: Flow<Set<Long>> = combine(
         searchQuery,
         isSearchActive,
+        searchScope,
+        ocrSearchIndexer?.observeCountWithText() ?: flowOf(0),
+        smartMediaRepository?.observeIndexedCount() ?: flowOf(0)
+    ) { query, searchOn, scope, ocrCount, mlCount ->
+        val clean = if (searchOn) query.trim() else ""
+        if (clean.isEmpty() || scope == SearchScope.NAME) {
+            ContentSearchKey("", SearchScope.NAME, 0, 0)
+        } else {
+            ContentSearchKey(clean, scope, ocrCount, mlCount)
+        }
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { key ->
+            if (key.query.isEmpty() || key.scope == SearchScope.NAME) {
+                flowOf(emptySet())
+            } else {
+                kotlinx.coroutines.flow.flow {
+                    val ids = HashSet<Long>()
+                    if (key.scope == SearchScope.ALL || key.scope == SearchScope.OCR) {
+                        ocrSearchIndexer?.searchMatchingPublicMediaIds(key.query)?.let { ids.addAll(it) }
+                    }
+                    if (key.scope == SearchScope.ALL || key.scope == SearchScope.ML) {
+                        smartMediaRepository?.searchMatchingPublicMediaIds(key.query)?.let { ids.addAll(it) }
+                    }
+                    emit(ids)
+                }
+            }
+        }
+        .distinctUntilChanged()
+
+    private val recommendedCategoriesFlow: Flow<List<String>> =
+        (smartMediaRepository?.observeSmartCategoryCounts() ?: flowOf(emptyList()))
+            .map { summaries -> summaries.filter { it.count > 0 }.map { it.category } }
+            .distinctUntilChanged()
+
+    private val queryConfigFlow = combine(
+        activeFilter,
+        combine(searchQuery, isSearchActive, searchScope) { q, on, scope -> Triple(q, on, scope) },
+        contentMatchIdsFlow,
         preferencesRepository.userPreferences.distinctUntilChangedBy {
             Triple(it.mediaSortOrder, it.timelineGrouping, it.dateFormat)
         }
-    ) { filter, query, searchOn, prefs ->
+    ) { filter, searchState, contentIds, prefs ->
+        val (query, searchOn, scope) = searchState
+        val cleanQuery = if (searchOn) query.trim() else ""
+        val idsOnly = searchOn && cleanQuery.isNotEmpty() && (scope == SearchScope.OCR || scope == SearchScope.ML)
         QueryConfig(
             filter = filter,
-            searchQuery = if (searchOn) query.trim() else "",
-            prefs = prefs
+            searchQuery = cleanQuery,
+            prefs = prefs,
+            contentMatchIds = if (searchOn) contentIds else emptySet(),
+            matchIdsOnly = idsOnly
         )
-    }
+    }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val pagedTimeline: Flow<PagingData<HomeTimelineItem>> = queryConfigFlow
@@ -135,7 +200,9 @@ class HomeViewModel @Inject constructor(
             mediaRepository.getPagedMedia(
                 filter = config.filter,
                 sortOrder = config.prefs.mediaSortOrder,
-                searchQuery = config.searchQuery
+                searchQuery = config.searchQuery,
+                contentMatchIds = config.contentMatchIds,
+                matchIdsOnly = config.matchIdsOnly
             ).map { pagingData ->
                 pagingData
                     .map { item ->
@@ -161,36 +228,24 @@ class HomeViewModel @Inject constructor(
         }
         .cachedIn(viewModelScope)
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     private val smartSearchFlow = combine(
-        searchQuery,
-        isSearchActive,
         mlModelManager?.observeModels() ?: flowOf(emptyList()),
-        pendingMobileConfirmSpec
-    ) { query, searchOn, models, confirmSpec ->
+        pendingMobileConfirmSpec,
+        recommendedCategoriesFlow
+    ) { models, confirmSpec, recommended ->
         val installedIds = models.filter { it.isInstalled }.mapTo(HashSet()) { it.spec.id }
         val classifierMissing = MlModelCatalog.MODEL_IMAGE_CLASSIFIER !in installedIds
-        Triple(if (searchOn) query.trim() else "", classifierMissing, confirmSpec)
-    }.flatMapLatest { (cleanQuery, classifierMissing, confirmSpec) ->
-        if (cleanQuery.isEmpty() || smartMediaRepository == null) {
-            flowOf(SmartSearchTuple(emptyList(), classifierMissing, confirmSpec))
-        } else {
-            kotlinx.coroutines.flow.flow {
-                val ids = smartMediaRepository.searchMatchingPublicMediaIds(cleanQuery)
-                val items = if (ids.isEmpty()) emptyList() else mediaRepository.getMediaItemsByIds(ids)
-                emit(SmartSearchTuple(items, classifierMissing, confirmSpec))
-            }
-        }
+        SmartSearchTuple(emptyList(), recommended, classifierMissing, confirmSpec)
     }
 
     private val baseStateFlow = combine(
         preferencesRepository.userPreferences,
         activeFilter,
-        searchQuery,
+        combine(searchQuery, searchScope) { q, s -> q to s },
         isSearchActive,
         selectedIds
-    ) { prefs, filter, query, searchOn, selected ->
-        HomeBaseTuple(prefs, filter, query, searchOn, selected)
+    ) { prefs, filter, queryAndScope, searchOn, selected ->
+        HomeBaseTuple(prefs, filter, queryAndScope.first, queryAndScope.second, searchOn, selected)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -203,6 +258,7 @@ class HomeViewModel @Inject constructor(
         HomeUiState(
             activeFilter = base.filter,
             searchQuery = base.query,
+            searchScope = base.searchScope,
             isSearchActive = base.searchOn,
             selectedIds = base.selected,
             allSelectedFavorites = flags.first,
@@ -211,6 +267,7 @@ class HomeViewModel @Inject constructor(
             processingMessage = statusMsg,
             errorMessage = errMsg,
             smartSearchMatches = smart.matches,
+            recommendedSearchCategories = smart.recommendedCategories,
             isClassifierModelMissing = smart.classifierMissing,
             pendingMobileConfirmSpec = smart.confirmSpec
         )
@@ -220,15 +277,23 @@ class HomeViewModel @Inject constructor(
         initialValue = HomeUiState()
     )
 
+    private data class ContentSearchKey(val query: String, val scope: SearchScope, val ocrCount: Int, val mlCount: Int)
+
     private data class HomeBaseTuple(
         val prefs: UserPreferences,
         val filter: MediaFilter,
         val query: String,
+        val searchScope: SearchScope,
         val searchOn: Boolean,
         val selected: Set<Long>
     )
 
-    private data class SmartSearchTuple(val matches: List<MediaItem>, val classifierMissing: Boolean, val confirmSpec: MlModelSpec?)
+    private data class SmartSearchTuple(
+        val matches: List<MediaItem>,
+        val recommendedCategories: List<String>,
+        val classifierMissing: Boolean,
+        val confirmSpec: MlModelSpec?
+    )
 
     fun installClassifierModel(allowMobileDataConfirmed: Boolean = false) = viewModelScope.launch {
         val manager = mlModelManager ?: return@launch
@@ -254,7 +319,13 @@ class HomeViewModel @Inject constructor(
         pendingMobileConfirmSpec.value = null
     }
 
-    private data class QueryConfig(val filter: MediaFilter, val searchQuery: String, val prefs: UserPreferences)
+    private data class QueryConfig(
+        val filter: MediaFilter,
+        val searchQuery: String,
+        val prefs: UserPreferences,
+        val contentMatchIds: Set<Long> = emptySet(),
+        val matchIdsOnly: Boolean = false
+    )
 
     fun refresh() {
         viewModelScope.launch {
@@ -269,7 +340,14 @@ class HomeViewModel @Inject constructor(
 
     fun toggleSearch(active: Boolean) {
         isSearchActive.value = active
-        if (!active) searchQuery.value = ""
+        if (!active) {
+            searchQuery.value = ""
+            searchScope.value = SearchScope.ALL
+        }
+    }
+
+    fun setSearchScope(scope: SearchScope) {
+        searchScope.value = scope
     }
 
     fun updateSearchQuery(query: String) {
@@ -304,10 +382,26 @@ class HomeViewModel @Inject constructor(
     fun selectAll() {
         viewModelScope.launch {
             val activeQuery = if (isSearchActive.value) searchQuery.value.trim() else ""
+            val scope = searchScope.value
+            val contentIds = if (activeQuery.isEmpty() || scope == SearchScope.NAME) {
+                emptySet()
+            } else {
+                buildSet {
+                    if (scope == SearchScope.ALL || scope == SearchScope.OCR) {
+                        ocrSearchIndexer?.searchMatchingPublicMediaIds(activeQuery)?.let { addAll(it) }
+                    }
+                    if (scope == SearchScope.ALL || scope == SearchScope.ML) {
+                        smartMediaRepository?.searchMatchingPublicMediaIds(activeQuery)?.let { addAll(it) }
+                    }
+                }
+            }
+            val idsOnly = activeQuery.isNotEmpty() && (scope == SearchScope.OCR || scope == SearchScope.ML)
             val ids = mediaRepository.getFilteredMediaIds(
                 filter = activeFilter.value,
                 sortOrder = uiState.value.preferences.mediaSortOrder,
-                searchQuery = activeQuery
+                searchQuery = activeQuery,
+                contentMatchIds = contentIds,
+                matchIdsOnly = idsOnly
             )
             val idSet = ids.toSet()
             selectedIds.value = idSet

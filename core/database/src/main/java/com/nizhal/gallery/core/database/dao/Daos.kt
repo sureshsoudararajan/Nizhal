@@ -68,6 +68,9 @@ interface HiddenMediaDao {
 
 @Dao
 interface CustomAlbumMediaDao {
+    @Query("SELECT * FROM custom_album_media ORDER BY addedAt DESC")
+    fun getAllEntries(): Flow<List<CustomAlbumMediaEntity>>
+
     @Query("SELECT * FROM custom_album_media WHERE albumId = :albumId ORDER BY addedAt DESC")
     fun getMediaForAlbum(albumId: Long): Flow<List<CustomAlbumMediaEntity>>
 

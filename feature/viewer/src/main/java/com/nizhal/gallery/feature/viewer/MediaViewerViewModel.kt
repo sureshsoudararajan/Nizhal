@@ -18,7 +18,9 @@ import com.nizhal.gallery.core.media.model.MediaFilter
 import com.nizhal.gallery.core.media.model.MediaItem
 import com.nizhal.gallery.core.media.ocr.OcrLanguageCatalog
 import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
+import com.nizhal.gallery.core.media.ocr.OcrLanguageMode
 import com.nizhal.gallery.core.media.ocr.OcrLanguagePack
+import com.nizhal.gallery.core.media.ocr.OfflineOcrManager
 import com.nizhal.gallery.core.media.repository.DeleteRequestOutcome
 import com.nizhal.gallery.core.media.repository.MediaRepository
 import com.nizhal.gallery.core.media.repository.RenameOutcome

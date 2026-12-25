@@ -94,7 +94,92 @@ fun OcrLanguagesScreen(onBack: () -> Unit, viewModel: OcrLanguagesViewModel = hi
 
                 Card(
                     shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = extended.cardSurface),
+                    colors = CardDefaults.cardColors(
+                        containerColor = extended.cardSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.ocr_auto_index_title),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = stringResource(R.string.ocr_auto_index_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = uiState.autoIndexEnabled,
+                                onCheckedChange = viewModel::setAutoIndexEnabled
+                            )
+                        }
+                        if (uiState.indexingProgress.isRunning && uiState.indexingProgress.totalCount > 0) {
+                            val ratio = (
+                                uiState.indexingProgress.processedCount.toFloat() /
+                                    uiState.indexingProgress.totalCount.toFloat()
+                                ).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.ocr_indexing_progress,
+                                    uiState.indexingProgress.processedCount,
+                                    uiState.indexingProgress.totalCount
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(
+                                    R.string.ocr_indexed_summary,
+                                    uiState.indexedPhotoCount,
+                                    uiState.photosWithTextCount
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilledTonalButton(
+                                onClick = viewModel::runOcrRescanNow,
+                                enabled = !uiState.indexingProgress.isRunning
+                            ) {
+                                Text(stringResource(R.string.ocr_rescan_now))
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::clearOcrIndex,
+                                enabled = uiState.indexedPhotoCount > 0
+                            ) {
+                                Text(stringResource(R.string.ocr_clear_index))
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = extended.cardSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(

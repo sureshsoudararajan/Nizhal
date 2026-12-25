@@ -40,6 +40,7 @@ dependencies {
     implementation(libs.documentfile)
     implementation(libs.work.runtime.ktx)
     implementation(libs.litert)
+    implementation(libs.tesseract4android)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     api(libs.paging.runtime)

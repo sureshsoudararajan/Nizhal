@@ -9,8 +9,8 @@ Nizhal is designed as a privacy-first local media gallery and encrypted vault. S
 1. **Strict Network Boundary (`INTERNET` Scoped to Three Optional HTTPS Uses):**
    - [AndroidManifest.xml](app/src/main/AndroidManifest.xml) declares `INTERNET`, `ACCESS_NETWORK_STATE`, and `POST_NOTIFICATIONS` strictly for: (a) GitHub Release update checks (`Settings > App updates`, WorkManager 24h optional toggle, browser handoff only), (b) SHA-256-verified OCR language pack downloads (`Settings > OCR languages`), and (c) SHA-256-verified unbundled LiteRT ML model downloads (`Settings > ML models`).
    - Cleartext HTTP is disabled app-wide (`android:usesCleartextTraffic="false"` and `network_security_config.xml`), cleartext redirects are rejected in code, and no analytics, tracking SDKs, personal identifiers, or user media ever leave the device. Full endpoint table: [docs/PRIVACY_AND_NETWORK.md](docs/PRIVACY_AND_NETWORK.md).
-   - Face embeddings stored in Room (`ml_faces.encryptedEmbedding`) are encrypted with `AndroidKeyStore` **AES-256-GCM** (`VaultMetadataFieldCipher` with column AAD `"ml_faces.embedding"`), and Private Vault items stay excluded from ML indexing unless explicitly opted in while unlocked in `VaultSessionMode.REAL`.
-   - `android:allowBackup="false"` is enforced on `<application>` (with explicit backup/data-extraction exclusions) to prevent OS/cloud backups of Room databases, preferences, encrypted ML face tables, or vault archives.
+   - Face embeddings stored in Room (`ml_faces.encryptedEmbedding`) and background OCR search text (`ocr_indexed_text.encryptedText`, Room v4) are encrypted at rest with `AndroidKeyStore` **AES-256-GCM** (`VaultMetadataFieldCipher` with domain-separated column AAD `"ml_faces.embedding"` and `"ocr_indexed_text.text"`). No plaintext OCR files are written to disk, the in-memory OCR search cache is evicted immediately on Vault/App Lock, and Private Vault / Trash / Hidden / Excluded media are excluded from public OCR indexing (Vault items stay excluded from ML indexing unless explicitly opted in while unlocked in `VaultSessionMode.REAL`).
+   - `android:allowBackup="false"` is enforced on `<application>` (with explicit backup/data-extraction exclusions) to prevent OS/cloud backups of Room databases, preferences, encrypted ML/OCR tables, or vault archives.
 
 2. **Private Vault Storage (`NZL2`, `NZL3` & `NZL4`):**
    - **Master Key:** Hardware-backed AES-256-GCM key stored inside `AndroidKeyStore` under versioned alias `nizhal_vault_aes256_gcm_key_v2` (preserving pre-existing legacy keys under `nizhal_vault_aes256_gcm_key` so older `v1`/`NZL2`/`NZL3` vaults remain decryptable without regeneration).
@@ -60,11 +60,13 @@ Nizhal is designed as a privacy-first local media gallery and encrypted vault. S
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.3.x` | Yes | Current release (`v1.3.0`) adding optional HTTPS update checks, downloadable OCR packs, encrypted ML People embeddings & Smart features |
-| `1.2.x` | Security fixes | Upgrade to `v1.3.0` for video player screen-on fix, unbundled OCR & on-device ML |
-| `1.1.x` | No | Upgrade to `v1.3.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
-| `1.0.x` | No | Upgrade to `v1.3.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
-| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.3.0` or newer |
+| `1.5.x` | Yes | Current release (`v1.5.0`) adding default encrypted offline OCR content search (Room v4), pro pure-Android photo editor, and Albums Reset Cover fix |
+| `1.4.x` | Security fixes | Upgrade to `v1.5.0` for encrypted OCR search, photo editor overhaul, and Reset Cover fix |
+| `1.3.x` | No | Upgrade to `v1.5.0` for Smart Grouping tab, Trash grid/preview, FOSS ML/OCR accuracy upgrades, and encrypted OCR search |
+| `1.2.x` | No | Upgrade to `v1.5.0` for video player screen-on fix, unbundled OCR & on-device ML |
+| `1.1.x` | No | Upgrade to `v1.5.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
+| `1.0.x` | No | Upgrade to `v1.5.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.5.0` or newer |
 
 ---
 

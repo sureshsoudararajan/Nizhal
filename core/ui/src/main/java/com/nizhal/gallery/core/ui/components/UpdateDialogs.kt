@@ -72,10 +72,10 @@ fun UpdateAvailableDialog(release: GitHubReleaseInfo, onDownload: () -> Unit, on
                     )
                     Spacer(Modifier.height(6.dp))
                 }
-                Text(
-                    text = notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                MarkdownText(
+                    markdown = notes,
+                    bodyStyle = MaterialTheme.typography.bodySmall,
+                    bodyColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },

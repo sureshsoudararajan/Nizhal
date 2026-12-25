@@ -1,10 +1,9 @@
-package com.nizhal.gallery.feature.viewer
+package com.nizhal.gallery.core.media.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.annotation.VisibleForTesting
 import com.googlecode.tesseract.android.TessBaseAPI
-import com.nizhal.gallery.core.media.ocr.OcrLanguageCatalog
-import com.nizhal.gallery.core.media.ocr.OcrLanguageManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
@@ -137,6 +136,14 @@ class OfflineOcrManager internal constructor(
     }
 
     companion object {
+        @VisibleForTesting
+        fun createForTesting(
+            context: Context,
+            dataRootDir: File,
+            assetInstaller: (File) -> Unit,
+            engineRunner: (dataPath: File, language: String, bitmap: Bitmap) -> String
+        ): OfflineOcrManager = OfflineOcrManager(context, dataRootDir, assetInstaller, engineRunner)
+
         private const val TESSERACT_DIR_NAME = "tesseract"
         private const val TESSDATA_SUBDIR = "tessdata"
         private const val TRAINEDDATA_EXT = ".traineddata"

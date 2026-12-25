@@ -760,13 +760,15 @@ private fun AlbumCard(
                                 onToggleHide()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.clear_custom_cover)) },
-                            onClick = {
-                                menuExpanded = false
-                                onResetCover()
-                            }
-                        )
+                        if (album.hasCustomCover) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.clear_custom_cover)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onResetCover()
+                                }
+                            )
+                        }
                         if (album.isCustom) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.rename_album)) },

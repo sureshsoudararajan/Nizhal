@@ -232,6 +232,7 @@ class MkvVideoDiscoveryTest {
                 override suspend fun deleteAlbum(id: Long) {}
             },
             customAlbumMediaDao = object : CustomAlbumMediaDao {
+                override fun getAllEntries(): Flow<List<CustomAlbumMediaEntity>> = flowOf(emptyList())
                 override fun getMediaForAlbum(albumId: Long): Flow<List<CustomAlbumMediaEntity>> = flowOf(emptyList())
                 override suspend fun getCountForAlbum(albumId: Long): Int = 0
                 override suspend fun insert(item: CustomAlbumMediaEntity) {}
