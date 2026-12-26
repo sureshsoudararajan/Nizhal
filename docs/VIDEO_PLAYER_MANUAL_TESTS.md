@@ -58,3 +58,14 @@ Set the device **Display > Screen timeout** to **30 seconds** (or 15 seconds) to
 1. Double-tap the right side of the video during playback; confirm a translucent edge glow wave, animated triple chevrons, and `+10s` label animate without obscuring live playback.
 2. Tap again twice in quick succession while the feedback overlay is visible; confirm the indicator accumulates smoothly (`+20s`, `+30s`) while the background video seeks using `CLOSEST_SYNC` without black shutter flashes or frozen frames.
 3. Double-tap the left side to confirm `-10s` reverse chevrons and continuous playback resume cleanly.
+
+## 6. Live Video Scrubbing Mode (Media3)
+
+1. **Slow Drag & Fast Drag:** Drag the seek slider slowly and then quickly forward and backward; confirm full-screen video frames behind the controls update live throughout the drag without any thumbnail popup.
+2. **Single Tap on Slider:** Tap directly along the seek track; confirm the video jumps cleanly to that exact frame without flickering the play/pause button.
+3. **Play / Pause State Preservation:** Confirm dragging a **playing** video resumes playback on release without play/pause icon flicker, and dragging a **paused** video stays paused on release.
+4. **Normal & Encrypted Vault Videos:** Verify smooth live scrubbing on both standard MediaStore videos and encrypted `NZL3`/`NZL4` Private Vault streams (`vault://stream/`).
+5. **Large 1080p File:** Scrub a large 1080p file forward and backward and confirm frames settle cleanly on the final frame upon release without crashes or ANRs.
+6. **Portrait & Landscape:** Repeat dragging in both Portrait and Landscape orientations, confirming controls never auto-hide mid-drag and timestamps update live.
+7. **Mid-Drag Interruption (Background / Exit / Page Switch):** Press Home, swipe to another media item, or press Back mid-drag; confirm scrubbing mode disables cleanly, `isScrubbing` resets, and no transient mid-drag resume position is saved.
+8. **Double-Tap & ±10s Skip Unchanged:** After scrubbing, verify ±10s buttons and left/right double-tap bursts continue seeking via `CLOSEST_SYNC` as before.

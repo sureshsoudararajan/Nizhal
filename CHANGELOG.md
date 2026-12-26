@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.5.1] - 2026-12-26
+
+### Added
+- **Live Video Scrubbing (Media3 Scrubbing Mode):**
+  - Enabled `@UnstableApi` Media3 scrubbing mode inside `VideoPlayerView`: starting a slider drag captures pre-scrub playing state, sets `SeekParameters.EXACT`, and calls `exoPlayer.setScrubbingModeEnabled(true)`; every `onValueChange` seeks live via `exoPlayer.seekTo(scrubPositionMs)` so the full video updates smoothly behind the controls (forward and backward, no thumbnail popup).
+  - Releasing the slider (`onValueChangeFinished`) seeks to the final position, calls `setScrubbingModeEnabled(false)`, restores track state, and persists the final resume position.
+  - Cancels scrubbing mode and resets `isScrubbing` cleanly if the page becomes inactive, the app enters the background (`ON_PAUSE`/`ON_STOP`/`ON_DESTROY`), or the player is disposed mid-drag without saving transient mid-drag resume positions.
+  - Prevents mid-drag play/pause and audio/subtitle icon flicker, ignores `onIsPlayingChanged` and `STATE_ENDED` persistence while scrubbing, preserves playing-resumes vs paused-stays-paused behavior, and leaves double-tap and ±10s `CLOSEST_SYNC` skips unchanged.
+  - Added pure unit tests for scrubbing helpers and real `ExoPlayer` scrubbing mode toggling in `VideoPlayerPlaybackFixTest` (62 unit suites / 176 unit tests).
+
+### Fixed
+- **Immediate Vault Lock Memory Cache Eviction:** Updated `NizhalApplication` to clear Coil's in-memory image cache immediately on Vault lock *before* switching to `Dispatchers.IO` to wipe preview files (and once more after the wipe to clear any in-flight decode). Ensures decrypted thumbnails leave RAM synchronously on lock and fixes the `VaultCoilCacheIsolationTest` timing race on busy CI runners.
+
+---
+
 ## [1.5.0] - 2026-12-25
 
 ### Added

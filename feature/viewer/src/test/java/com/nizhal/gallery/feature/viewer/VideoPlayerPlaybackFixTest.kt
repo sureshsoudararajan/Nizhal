@@ -80,6 +80,52 @@ class VideoPlayerPlaybackFixTest {
     }
 
     @Test
+    fun scrubbingHelpersPreventMidDragSaveAndFlicker() {
+        assertEquals(0L, computeScrubPositionMs(fraction = 0.5f, durationMs = 0L))
+        assertEquals(0L, computeScrubPositionMs(fraction = -0.2f, durationMs = 60_000L))
+        assertEquals(30_000L, computeScrubPositionMs(fraction = 0.5f, durationMs = 60_000L))
+        assertEquals(60_000L, computeScrubPositionMs(fraction = 1.4f, durationMs = 60_000L))
+
+        assertTrue(resolveDisplayPlayingState(isPlaying = false, isScrubbing = true, wasPlayingBeforeScrub = true))
+        assertFalse(resolveDisplayPlayingState(isPlaying = true, isScrubbing = true, wasPlayingBeforeScrub = false))
+        assertTrue(resolveDisplayPlayingState(isPlaying = true, isScrubbing = false, wasPlayingBeforeScrub = false))
+        assertFalse(resolveDisplayPlayingState(isPlaying = false, isScrubbing = false, wasPlayingBeforeScrub = true))
+
+        assertTrue(shouldPersistPlaybackPosition(isScrubbing = false, isScrubbingModeEnabled = false))
+        assertFalse(shouldPersistPlaybackPosition(isScrubbing = true, isScrubbingModeEnabled = false))
+        assertFalse(shouldPersistPlaybackPosition(isScrubbing = false, isScrubbingModeEnabled = true))
+        assertFalse(shouldPersistPlaybackPosition(isScrubbing = true, isScrubbingModeEnabled = true))
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test
+    fun exoPlayerScrubbingModePreservesPlayWhenReadyAndTogglesCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val player = androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
+        try {
+            player.playWhenReady = true
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+            player.setScrubbingModeEnabled(true)
+            assertTrue(player.isScrubbingModeEnabled)
+            assertTrue(player.playWhenReady)
+            assertEquals(androidx.media3.exoplayer.SeekParameters.EXACT, player.seekParameters)
+            player.setScrubbingModeEnabled(false)
+            assertFalse(player.isScrubbingModeEnabled)
+            assertTrue(player.playWhenReady)
+
+            player.playWhenReady = false
+            player.setScrubbingModeEnabled(true)
+            assertTrue(player.isScrubbingModeEnabled)
+            assertFalse(player.playWhenReady)
+            player.setScrubbingModeEnabled(false)
+            assertFalse(player.isScrubbingModeEnabled)
+            assertFalse(player.playWhenReady)
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
     fun playbackPositionPersistsAcrossRecreatedViewerViewModels() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefsRepo = UserPreferencesRepository(context)

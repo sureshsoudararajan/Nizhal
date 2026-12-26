@@ -80,13 +80,12 @@ class NizhalApplication :
                     wasUnlocked = true
                 } else {
                     encryptedOcrTextStore.evictMemoryCache()
+                    clearCoilMemoryCache()
                     if (wasUnlocked) {
+                        wasUnlocked = false
                         withContext(Dispatchers.IO) {
                             VaultManager.wipePreviewCaches(this@NizhalApplication)
                         }
-                        clearCoilMemoryCache()
-                        wasUnlocked = false
-                    } else {
                         clearCoilMemoryCache()
                     }
                 }

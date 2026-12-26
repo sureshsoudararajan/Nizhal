@@ -2,7 +2,7 @@
 
 **An on-device, privacy-first, open-source, Material 3 photo & video gallery for Android — engineered for speed, hardware-backed encryption, zero telemetry, and strictly local media processing (with three optional HTTPS features).**
 
-> **Version `1.5.0`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
+> **Version `1.5.1`** · **Package:** `com.nizhal.gallery` · **License:** [Apache-2.0](LICENSE) · **Min SDK:** Android 8.0 (API 26) · **Target SDK:** Android 17 (API 37)
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%20(Android%208.0)-3DDC84.svg?logo=android)](app/build.gradle.kts)
@@ -32,23 +32,23 @@ Nizhal was originally built 100% offline with zero network permissions. Starting
 | Photos Timeline | Albums & Trash Card | Legacy Explorer Preview | Material 3 Settings |
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/home-timeline.jpg" alt="Nizhal Photos Timeline" width="210"/> | <img src="docs/screenshots/albums.jpg" alt="Nizhal Albums View" width="210"/> | <img src="docs/screenshots/file-manager.png" alt="Nizhal External Drive Explorer (legacy screenshot)" width="210"/> | <img src="docs/screenshots/settings.png" alt="Nizhal Appearance Settings" width="210"/> |
-| Sticky date groups, grouping picker popup, encrypted OCR content search, MKV discovery, and unified bottom-bar multi-select actions | Auto-discovered MediaStore buckets + custom albums, Trash card, automatic External Drive banner when mounted, and hidden folder toggle | SAF External Drive browsing, search, and on-demand checksums (note: standalone File Manager & Manage tab were replaced in v1.4.0) | Expandable Material 3 settings, 18 curated presets + HSV color wheel, OCR/ML controls, security controls, widgets, and localization |
+| Sticky date groups, grouping picker popup, scoped OCR/ML/name search, MKV discovery, and unified bottom-bar multi-select actions | Auto-discovered MediaStore buckets + custom albums, Trash card, automatic External Drive banner when mounted, and hidden folder toggle | SAF External Drive browsing, search, and on-demand checksums (note: standalone File Manager & Manage tab were replaced in v1.4.0) | Expandable Material 3 settings, 18 curated presets + HSV color wheel, OCR/ML controls, security controls, widgets, and localization |
 
 ---
 
 ## Core Features
 
 ### Media Browsing, Viewer & Playback
-- **Adaptive Paging 3 Timeline & MKV/Container Discovery:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with `MediaStore.Files` fallback for MKV, WebM, AVI, MOV, and misclassified video MIME types, Day/Month/Year grouping picker popup, customizable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), TalkBack-accessible single-bar multi-selection actions (move to Vault, dynamic Favorite/Unfavorite & Pin/Unpin, rename single item, share, move to Trash, delete permanently), and unified offline search across filenames, folders, **encrypted OCR image text**, person names, and on-device image labels (`beach`, `food`, `document`, etc.).
+- **Adaptive Paging 3 Timeline & MKV/Container Discovery:** Cursor-windowed Paging 3 feed (`MediaPagingSource`, benchmarked up to 50,000 items) with `MediaStore.Files` fallback for MKV, WebM, AVI, MOV, and misclassified video MIME types, Day/Month/Year grouping picker popup, customizable grid columns (2–6), thumbnail sizes, date/time formatting (`SYSTEM`, `ISO`, `US`, `EU`, `READABLE`), TalkBack-accessible single-bar multi-selection actions (move to Vault, dynamic Favorite/Unfavorite & Pin/Unpin, rename single item, share, move to Trash, delete permanently), and scoped offline search (**All**, **File name**, **OCR text**, **ML categories**) with dynamic suggestions shown only from model-detected categories.
 - **Default Encrypted Offline OCR Search & Viewer Text Extraction:** Powered by Apache-2.0 `Tesseract4Android` (`tessdata_fast`, moved into `:core:media` with `eng` bundled and 124 downloadable languages). By default, `OcrSearchIndexer` / `OcrIndexWorker` indexes public non-hidden non-excluded images in the background and stores extracted text encrypted at rest inside Room v4 (`ocr_indexed_text.encryptedText`, AES-256-GCM + AAD `"ocr_indexed_text.text"` via `VaultMetadataFieldCipher`). Zero plaintext OCR files exist on disk, memory cache is evicted on Vault/App Lock, new images are indexed automatically, and deleting or hiding an image immediately purges its OCR row. Manage **Auto-index text for search**, progress, **Re-scan**, and **Clear index** in **Settings > OCR languages**.
-- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Playback-only `FLAG_KEEP_SCREEN_ON` & `keepScreenOn` wake lock cleared on pause, end, stop, `onStop`, `onDestroy`, and audio-only playback across rotation and PiP ([VIDEO_PLAYER_MANUAL_TESTS.md](docs/VIDEO_PLAYER_MANUAL_TESTS.md)); tappable duration toggling live `-mm:ss` / `-h:mm:ss` remaining countdown; 7-mode aspect cycling (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay; persisted non-Vault per-video playback resume positions across viewer exits and process death (clearing automatically when finished); non-blocking `CLOSEST_SYNC` double-tap ±10s seek with cumulative animated feedback overlay; swipe brightness/volume/seek gestures, external subtitles (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), and `vault://stream/` encrypted streaming.
+- **ExoPlayer Media3 Video Player (Gallery & Private Vault):** Live Media3 scrubbing mode (`setScrubbingModeEnabled(true)` + `SeekParameters.EXACT` during slider drags so full video frames follow forward/backward without thumbnail popups, icon flicker, or mid-drag resume saves); playback-only `FLAG_KEEP_SCREEN_ON` & `keepScreenOn` wake lock cleared on pause, end, stop, `onStop`, `onDestroy`, and audio-only playback across rotation and PiP ([VIDEO_PLAYER_MANUAL_TESTS.md](docs/VIDEO_PLAYER_MANUAL_TESTS.md)); tappable duration toggling live `-mm:ss` / `-h:mm:ss` remaining countdown; 7-mode aspect cycling (`Fit`, `Fill`, `Crop`, `16:9`, `4:3`, `1:1`, `Original`) with brief indicator overlay; persisted non-Vault per-video playback resume positions across viewer exits and process death (clearing automatically when finished); non-blocking `CLOSEST_SYNC` double-tap ±10s seek with cumulative animated feedback overlay; swipe brightness/volume gestures, external subtitles (`.srt`, `.vtt`, `.ass`, `.ssa`, `.ttml`), and `vault://stream/` encrypted streaming.
 - **Albums, Validated Cover Reset, Trash & External Drive Explorer:** System MediaStore folders plus Room-backed custom albums with `hasCustomCover`-aware **Reset Cover** (validated cover URIs with automatic fallback to newest media), hidden albums list, `.nomedia` toggle support, **Trash card** (3-column thumbnail grid + Grid/List toggle + full-screen photo/video preview with no-disk-cache decryption), and **External Drive Explorer (`SAF`)** shown automatically on Albums whenever removable USB OTG / SD drives are mounted. On-demand per-algorithm file checksums (`MD5`, `SHA-1`, `SHA-256`, `SHA-512`) compute only the selected digest.
 
 ### Smart Grouping Tab, ML Models, OCR Packs & Updates
 - **Dedicated Smart Grouping Tab (`SmartHubScreen`):** Optional bottom navigation tab (**Smart**) with People avatar carousel, 2-column category grid, inline gallery filtering, indexing progress/delta reporting, missing-model install prompts, and quick links to **Duplicates**, **Documents**, and **Blurry** review.
 - **Settings & Resumable Downloader:** Dedicated **Settings > App updates**, **Settings > OCR languages**, **Settings > Smart features**, and **Settings > ML models** screens powered by a shared HTTPS `ResumableDownloader` (progress, cancel/pause, HTTP `Range` resume, retry, SHA-256 verification, Wi-Fi-only switch, mobile-data confirmation, and low-storage/offline/process-death recovery). Detailed setup and release publishing steps: [docs/RELEASE_AND_FEATURES_GUIDE.md](docs/RELEASE_AND_FEATURES_GUIDE.md).
-- **On-Device People, Duplicates, Labels & Document Review (Zero Proprietary Models):** **BlazeFace Full-Range** (`1.0 MB`, Apache-2.0, eye-landmark alignment) + **MobileFaceNet** (`5.0 MB`, BSD-3-Clause) clustering with **AES-256-GCM encrypted face embeddings**; **MobileNetV3** (`3.9 MB`, Apache-2.0) + exact SHA-256 + `dHash` duplicate detection; **EfficientNet-Lite2 INT8** (`6.8 MB`, Apache-2.0) offline concept labeling & skin-tone/border-guarded document detection; incremental `SmartMediaIndexer` via WorkManager; **Clear ML data**; and default Vault exclusion.
-- **GitHub Release Compatibility:** Publish releases by pushing a `vX.Y.Z` tag (e.g., `v1.5.0`) matching `CHANGELOG.md` and `compute_version_code.sh`; **App updates** compares GitHub's latest `tag_name` cleanly via semantic versioning.
+- **On-Device People, Duplicates, Labels & Document Review (Zero Proprietary Models):** **BlazeFace Full-Range** (`1.0 MB`, Apache-2.0, eye-landmark alignment) + **MobileFaceNet** (`5.0 MB`, BSD-3-Clause) clustering with **AES-256-GCM encrypted face embeddings**; **MobileNetV3** (`3.9 MB`, Apache-2.0) + exact SHA-256 + `dHash` duplicate detection; **EfficientNet-Lite2 INT8** (`6.8 MB`, Apache-2.0, `ZipFile` metadata label loader) offline concept labeling & skin-tone/border-guarded document detection; incremental `SmartMediaIndexer` via WorkManager; **Clear ML data**; and default Vault exclusion.
+- **GitHub Release Compatibility:** Publish releases by pushing a `vX.Y.Z` tag (e.g., `v1.5.1`) matching `CHANGELOG.md` and `compute_version_code.sh`; **App updates** compares GitHub's latest `tag_name` cleanly via semantic versioning.
 
 ### Built-In Pro Photo Editor (100% Pure Android / FOSS)
 - **Interactive Crop & Transform:** Draggable corner/edge/move crop handles with rule-of-thirds overlay, 11 aspect ratios (`Free`, `1:1`, `4:5`, `5:4`, `4:3`, `3:4`, `3:2`, `2:3`, `16:9`, `9:16`, `21:9`), straighten, rotate (90°/180°/270°), and flip (horizontal/vertical).
@@ -141,7 +141,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Tag["Git Push Tag v1.5.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Tag["Git Push Tag v1.5.1"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
     Secrets --> Tests["./gradlew testDebugUnitTest"]
     Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
     Release --> Debug["./gradlew :app:assembleDebug"]
@@ -153,20 +153,20 @@ flowchart LR
 
 ## APK Variants & Installation
 
-Download pre-built binaries from the **[GitHub Releases (`v1.5.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.5.0)** page.
+Download pre-built binaries from the **[GitHub Releases (`v1.5.1`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.5.1)** page.
 
-### Release Asset Matrix (`v1.5.0`)
+### Release Asset Matrix (`v1.5.1`)
 
 | File Name | ABI / Variant | Recommended For | Signing Status |
 | :--- | :--- | :--- | :--- |
-| `nizhal-v1.5.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
-| `nizhal-v1.5.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
-| `nizhal-v1.5.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
+| `nizhal-v1.5.1-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.5.1-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.5.1-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.5.1-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.5.1-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.5.1-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `nizhal-v1.5.1-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
+| `nizhal-v1.5.1-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
 | `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every release artifact | Checksum Manifest |
 
 ### Verify & Install via ADB
@@ -176,10 +176,10 @@ Download pre-built binaries from the **[GitHub Releases (`v1.5.0`)](https://gith
 sha256sum -c SHA256SUMS.txt
 
 # Install the arm64-v8a release APK onto a connected device
-adb install -r nizhal-v1.5.0-arm64-v8a.apk
+adb install -r nizhal-v1.5.1-arm64-v8a.apk
 
 # Or install the standalone debug APK side-by-side
-adb install -r nizhal-v1.5.0-debug.apk
+adb install -r nizhal-v1.5.1-debug.apk
 ```
 
 > [!CAUTION]
@@ -334,6 +334,6 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
 - **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
-- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.5.0`.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.5.1`.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.

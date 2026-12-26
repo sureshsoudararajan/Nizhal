@@ -238,6 +238,7 @@ fun VideoPlayerView(
     var durationMs by remember { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
+    var wasPlayingBeforeScrub by remember { mutableStateOf(false) }
     var isMuted by remember(startMuted) { mutableStateOf(startMuted) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var playbackError by remember { mutableStateOf<String?>(null) }
@@ -347,8 +348,10 @@ fun VideoPlayerView(
     var lastSavedPositionMs by remember(exoPlayer, uri) { mutableLongStateOf(-1L) }
     var appliedInitialResume by remember(exoPlayer, uri) { mutableStateOf(resumePositionMs > 0L) }
     var hasUserInteractedWithSeek by remember(exoPlayer, uri) { mutableStateOf(false) }
+    var skipPauseSaveAfterCancelledScrub by remember(exoPlayer, uri) { mutableStateOf(false) }
 
     fun persistCurrentPlaybackPosition(force: Boolean = false, markEnded: Boolean = false) {
+        if (!shouldPersistPlaybackPosition(isScrubbing, exoPlayer.isScrubbingModeEnabled)) return
         val rawDur = exoPlayer.duration
         val effectiveDur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else durationMs
         val rawPos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -362,6 +365,48 @@ fun VideoPlayerView(
         if (force || shouldPersistClearedEnd || shouldPersistActive) {
             lastSavedPositionMs = saveValue
             latestOnSavePosition(saveValue)
+        }
+    }
+
+    fun onScrubChange(fraction: Float) {
+        controlsInteractionVersion += 1
+        if (durationMs <= 0L) return
+        val targetMs = computeScrubPositionMs(fraction, durationMs)
+        skipPauseSaveAfterCancelledScrub = false
+        if (!isScrubbing) {
+            wasPlayingBeforeScrub = isPlaying || exoPlayer.isPlaying
+            isScrubbing = true
+            hasUserInteractedWithSeek = true
+            exoPlayer.setSeekParameters(SeekParameters.EXACT)
+            exoPlayer.setScrubbingModeEnabled(true)
+        }
+        scrubPositionMs = targetMs
+        exoPlayer.seekTo(targetMs)
+    }
+
+    fun endScrubbing(seekFinal: Boolean, persistPosition: Boolean) {
+        if (!isScrubbing && !exoPlayer.isScrubbingModeEnabled) return
+        val shouldSeek = seekFinal && isScrubbing && durationMs > 0L
+        val finalPosMs = scrubPositionMs
+        if (shouldSeek) {
+            hasUserInteractedWithSeek = true
+            exoPlayer.seekTo(finalPosMs)
+            currentPosMs = finalPosMs
+        }
+        if (exoPlayer.isScrubbingModeEnabled) {
+            exoPlayer.setScrubbingModeEnabled(false)
+        }
+        val wasPlaying = wasPlayingBeforeScrub
+        isScrubbing = false
+        wasPlayingBeforeScrub = false
+        currentTracks = exoPlayer.currentTracks
+        trackSelectionVersion += 1
+        if (!wasPlaying || exoPlayer.playbackState == Player.STATE_ENDED) {
+            isPlaying = exoPlayer.isPlaying
+        }
+        if (persistPosition && shouldSeek) {
+            skipPauseSaveAfterCancelledScrub = false
+            persistCurrentPlaybackPosition(force = true)
         }
     }
 
@@ -425,9 +470,11 @@ fun VideoPlayerView(
 
     LaunchedEffect(isActivePage) {
         if (!isActivePage) {
-            if (exoPlayer.isPlaying) {
+            endScrubbing(seekFinal = false, persistPosition = false)
+            if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
                 exoPlayer.pause()
             }
+            isPlaying = exoPlayer.isPlaying
             applyWindowBrightness(targetWindow, initialWindowBrightness)
         }
     }
@@ -485,12 +532,29 @@ fun VideoPlayerView(
     DisposableEffect(lifecycleOwner, targetWindow) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> isLifecycleStarted = true
-                Lifecycle.Event.ON_PAUSE -> persistCurrentPlaybackPosition(force = true)
+                Lifecycle.Event.ON_START -> {
+                    isLifecycleStarted = true
+                    skipPauseSaveAfterCancelledScrub = false
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    val wasMidDrag = isScrubbing || exoPlayer.isScrubbingModeEnabled
+                    if (wasMidDrag) {
+                        skipPauseSaveAfterCancelledScrub = true
+                        endScrubbing(seekFinal = false, persistPosition = false)
+                    } else if (!skipPauseSaveAfterCancelledScrub) {
+                        persistCurrentPlaybackPosition(force = true)
+                    }
+                }
                 Lifecycle.Event.ON_STOP,
                 Lifecycle.Event.ON_DESTROY -> {
                     isLifecycleStarted = false
-                    persistCurrentPlaybackPosition(force = true)
+                    val wasMidDrag = isScrubbing || exoPlayer.isScrubbingModeEnabled
+                    if (wasMidDrag) {
+                        skipPauseSaveAfterCancelledScrub = true
+                        endScrubbing(seekFinal = false, persistPosition = false)
+                    } else if (!skipPauseSaveAfterCancelledScrub) {
+                        persistCurrentPlaybackPosition(force = true)
+                    }
                     syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
                     playerViewRef?.keepScreenOn = false
                 }
@@ -540,6 +604,7 @@ fun VideoPlayerView(
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
+                if (isScrubbing || exoPlayer.isScrubbingModeEnabled) return
                 isPlaying = playing
                 if (!playing) {
                     persistCurrentPlaybackPosition(force = true)
@@ -548,7 +613,7 @@ fun VideoPlayerView(
 
             override fun onPlaybackStateChanged(state: Int) {
                 playbackState = state
-                if (state == Player.STATE_ENDED) {
+                if (state == Player.STATE_ENDED && !isScrubbing && !exoPlayer.isScrubbingModeEnabled) {
                     persistCurrentPlaybackPosition(force = true, markEnded = true)
                 }
             }
@@ -559,11 +624,13 @@ fun VideoPlayerView(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if (isScrubbing || exoPlayer.isScrubbingModeEnabled) return
                 currentTracks = tracks
                 trackSelectionVersion += 1
             }
 
             override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) {
+                if (isScrubbing || exoPlayer.isScrubbingModeEnabled) return
                 currentTracks = exoPlayer.currentTracks
                 trackSelectionVersion += 1
             }
@@ -579,9 +646,13 @@ fun VideoPlayerView(
         videoWidthPx = exoPlayer.videoSize.width
         videoHeightPx = exoPlayer.videoSize.height
         onDispose {
+            val wasMidDrag = isScrubbing || exoPlayer.isScrubbingModeEnabled || skipPauseSaveAfterCancelledScrub
+            endScrubbing(seekFinal = false, persistPosition = false)
             syncKeepScreenOnWindowFlag(targetWindow, keepScreenOn = false)
             playerViewRef?.keepScreenOn = false
-            persistCurrentPlaybackPosition(force = true)
+            if (!wasMidDrag) {
+                persistCurrentPlaybackPosition(force = true)
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -594,7 +665,7 @@ fun VideoPlayerView(
             }
             val dur = exoPlayer.duration
             durationMs = if (dur != C.TIME_UNSET && dur > 0L) dur else 0L
-            if (exoPlayer.isPlaying) {
+            if (exoPlayer.isPlaying && !isScrubbing && !exoPlayer.isScrubbingModeEnabled) {
                 persistCurrentPlaybackPosition(force = false)
             }
             delay(250L)
@@ -963,21 +1034,10 @@ fun VideoPlayerView(
                             Slider(
                                 value = sliderFraction,
                                 onValueChange = { fraction ->
-                                    controlsInteractionVersion += 1
-                                    isScrubbing = true
-                                    if (durationMs > 0L) {
-                                        scrubPositionMs = (fraction * durationMs).toLong().coerceIn(0L, durationMs)
-                                    }
+                                    onScrubChange(fraction)
                                 },
                                 onValueChangeFinished = {
-                                    if (isScrubbing && durationMs > 0L) {
-                                        hasUserInteractedWithSeek = true
-                                        exoPlayer.setSeekParameters(SeekParameters.EXACT)
-                                        exoPlayer.seekTo(scrubPositionMs)
-                                        currentPosMs = scrubPositionMs
-                                        persistCurrentPlaybackPosition(force = true)
-                                    }
-                                    isScrubbing = false
+                                    endScrubbing(seekFinal = true, persistPosition = true)
                                     controlsInteractionVersion += 1
                                 },
                                 colors = SliderDefaults.colors(
@@ -1035,6 +1095,11 @@ fun VideoPlayerView(
                                     )
                                 }
 
+                                val displayPlaying = resolveDisplayPlayingState(
+                                    isPlaying = isPlaying,
+                                    isScrubbing = isScrubbing,
+                                    wasPlayingBeforeScrub = wasPlayingBeforeScrub
+                                )
                                 Surface(
                                     color = MaterialTheme.colorScheme.primary,
                                     shape = CircleShape,
@@ -1048,9 +1113,9 @@ fun VideoPlayerView(
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         Icon(
-                                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            imageVector = if (displayPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                             contentDescription = stringResource(
-                                                if (isPlaying) R.string.pause_video else R.string.play_video
+                                                if (displayPlaying) R.string.pause_video else R.string.play_video
                                             ),
                                             tint = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.size(24.dp)
@@ -1916,6 +1981,17 @@ internal fun computeSaveablePlaybackPosition(positionMs: Long, durationMs: Long,
     if (durationMs > 3_000L && positionMs >= durationMs - 1_500L) return 0L
     return positionMs
 }
+
+internal fun computeScrubPositionMs(fraction: Float, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    return (fraction.coerceIn(0f, 1f) * durationMs).toLong().coerceIn(0L, durationMs)
+}
+
+internal fun resolveDisplayPlayingState(isPlaying: Boolean, isScrubbing: Boolean, wasPlayingBeforeScrub: Boolean): Boolean =
+    if (isScrubbing) wasPlayingBeforeScrub else isPlaying
+
+internal fun shouldPersistPlaybackPosition(isScrubbing: Boolean, isScrubbingModeEnabled: Boolean): Boolean =
+    !isScrubbing && !isScrubbingModeEnabled
 
 internal fun isSeekBurstActive(isFeedbackVisible: Boolean, currentDeltaMs: Long, stepDeltaMs: Long): Boolean {
     if (!isFeedbackVisible || currentDeltaMs == 0L || stepDeltaMs == 0L) return false

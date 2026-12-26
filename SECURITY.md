@@ -19,7 +19,7 @@ Nizhal is designed as a privacy-first local media gallery and encrypted vault. S
    - **`NZL3` & `NZL4` Chunked Streaming Format:** Encrypts payload in `1 MiB` (`1,048,576`-byte) AES/GCM/NoPadding chunks, deriving a unique 96-bit IV per chunk (`baseNonce XOR chunkIndex`) and binding chunk index / authenticated metadata hash as Additional Authenticated Data (AAD). `VaultRandomAccessReader` + [VaultStreamDataSource.kt](feature/viewer/src/main/java/com/nizhal/gallery/feature/viewer/VaultStreamDataSource.kt) decrypts requested byte ranges directly in memory for ExoPlayer with **zero** plaintext video temp files on disk.
    - **`NZL2` & `NZL4` Photo & Thumbnail Handling:**
      - **Encrypted Thumbnails:** Vault grid thumbnails remain AES-256-GCM encrypted on disk inside `filesDir/nizhal_vault/*.thumb` and are decrypted directly into memory by `VaultManager.decryptThumbnailBytes` (consumed by Coil with `CachePolicy.DISABLED`); no plaintext thumbnails are persisted in cache, and any legacy `cacheDir/vault_thumb` entries are purged on lock and cold start.
-     - **Photo Previews:** Unlocked full-resolution photo previews are decrypted on demand into private `cacheDir/vault_preview` during an active unlocked session and wiped on every lock transition (`lockVault`, `lockApp`, timeout expiry), `onStop`, and application cold start (alongside clearing Coil's in-memory image cache).
+     - **Photo Previews:** Unlocked full-resolution photo previews are decrypted on demand into private `cacheDir/vault_preview` during an active unlocked session and wiped on every lock transition (`lockVault`, `lockApp`, timeout expiry), `onStop`, and application cold start (with Coil's in-memory image cache cleared immediately *before* disk preview wiping and once more after).
 
 3. **Authentication, Key Hierarchy, Rate Limiting & Recovery Secrets:**
    - Stored in Jetpack Preferences DataStore (`SecureLockStore`) encrypted with an AndroidKeyStore AES-256-GCM key, distinguishing uninitialized installs (`UNINITIALIZED`) from read/decryption failures (`CORRUPTED_LOCKED`). Decryption errors fail closed via `LockStoreRecoveryScreen` and **never** erase credentials or make an existing vault claimable.
@@ -60,13 +60,13 @@ Nizhal is designed as a privacy-first local media gallery and encrypted vault. S
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.5.x` | Yes | Current release (`v1.5.0`) adding default encrypted offline OCR content search (Room v4), pro pure-Android photo editor, and Albums Reset Cover fix |
-| `1.4.x` | Security fixes | Upgrade to `v1.5.0` for encrypted OCR search, photo editor overhaul, and Reset Cover fix |
-| `1.3.x` | No | Upgrade to `v1.5.0` for Smart Grouping tab, Trash grid/preview, FOSS ML/OCR accuracy upgrades, and encrypted OCR search |
-| `1.2.x` | No | Upgrade to `v1.5.0` for video player screen-on fix, unbundled OCR & on-device ML |
-| `1.1.x` | No | Upgrade to `v1.5.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
-| `1.0.x` | No | Upgrade to `v1.5.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
-| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.5.0` or newer |
+| `1.5.x` | Yes | Current release (`v1.5.1`) adding Media3 live video scrubbing, immediate Coil memory-cache eviction on Vault lock, default encrypted offline OCR search (Room v4), pro pure-Android photo editor, and Albums Reset Cover fix |
+| `1.4.x` | Security fixes | Upgrade to `v1.5.1` for live video scrubbing, immediate lock cache clear, encrypted OCR search, photo editor overhaul, and Reset Cover fix |
+| `1.3.x` | No | Upgrade to `v1.5.1` for Smart Grouping tab, Trash grid/preview, FOSS ML/OCR accuracy upgrades, and encrypted OCR search |
+| `1.2.x` | No | Upgrade to `v1.5.1` for video player screen-on/scrubbing fixes, unbundled OCR & on-device ML |
+| `1.1.x` | No | Upgrade to `v1.5.1` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
+| `1.0.x` | No | Upgrade to `v1.5.1` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.5.1` or newer |
 
 ---
 

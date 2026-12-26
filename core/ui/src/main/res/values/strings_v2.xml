@@ -738,7 +738,7 @@
     <string name="changelog_highlights_title">Recent highlights</string>
     <string name="changelog_item_smart_ml">• Smart Grouping tab with incremental on-device indexing, BlazeFace Full-Range &amp; EfficientNet-Lite2 (FOSS LiteRT)</string>
     <string name="changelog_item_ocr">• Default encrypted offline OCR content search (Room v4 AES-256-GCM) with 125+ downloadable Tesseract packs</string>
-    <string name="changelog_item_video">• Media3 video player with resume memory, external subtitles, smooth ±10s double-tap seek &amp; aspect modes</string>
+    <string name="changelog_item_video">• Media3 video player with live scrubbing, resume memory, external subtitles, ±10s double-tap seek &amp; aspect modes</string>
     <string name="changelog_item_vault">• Encrypted NZLB Vault backup &amp; restore, 6-digit PIN default, optional passphrase &amp; Decoy PIN isolation</string>
     <string name="changelog_item_cleanup">• Trash card in Albums with thumbnail grid/preview; automatic External Drive explorer when mounted</string>
     <string name="changelog_item_ux">• Pro pure-Android photo editor (crop handles, histogram, 21 filters, privacy redact, styled text, export) &amp; fixed Albums Reset Cover</string>
