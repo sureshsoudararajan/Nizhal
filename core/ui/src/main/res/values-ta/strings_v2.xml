@@ -729,7 +729,7 @@
     <string name="changelog_highlights_title">சமீபத்திய மாற்றங்கள்</string>
     <string name="changelog_item_smart_ml">• நுண்ணறிவு குழுவாக்கத் தாவல், வேகமான தொடர் அட்டவணைப்படுத்தல், BlazeFace Full-Range &amp; EfficientNet-Lite2 (FOSS LiteRT)</string>
     <string name="changelog_item_ocr">• இயல்புநிலை மறைகுறியாக்கப்பட்ட ஆஃப்லைன் OCR உள்ளடக்கத் தேடல் (AES-256-GCM) &amp; 125+ பதிவிறக்கத் தொகுப்புகள்</string>
-    <string name="changelog_item_video">• Media3 காணொளி இயக்கி: விட்ட இடத்திலிருந்து தொடர்வு, வெளிப்புற துணைத்தலைப்புகள், ±10வி இரட்டைத் தட்டு &amp; விகித முறைகள்</string>
+    <string name="changelog_item_video">• Media3 காணொளி இயக்கி: நேரடி ஸ்க்ரப்பிங், விட்ட இடத்திலிருந்து தொடர்வு, வெளிப்புற துணைத்தலைப்புகள், ±10வி இரட்டைத் தட்டு &amp; விகித முறைகள்</string>
     <string name="changelog_item_vault">• மறைகுறியாக்கப்பட்ட NZLB பெட்டக காப்பு &amp; மீட்டெடுப்பு, 6-இலக்க PIN, கடவுச்சொற்றொடர் &amp; Decoy PIN தனிமை</string>
     <string name="changelog_item_cleanup">• ஆல்பங்களில் குப்பைத் தொட்டி அட்டை (சிறுபடம் &amp; முன்னோட்டம்); வெளிப்புற டிரைவ் இணைக்கப்படும்போது தானாகக் காட்டப்படும்</string>
     <string name="changelog_item_ux">• மேம்படுத்தப்பட்ட புகைப்பட எடிட்டர் (வெட்டு கைப்பிடிகள், ஹிஸ்டோகிராம், 21 வடிகட்டிகள், மறைப்பு, உரை, ஏற்றுமதி) &amp; அட்டைப்பட மீட்டமைப்பு திருத்தம்</string>
