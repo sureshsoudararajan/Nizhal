@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.6.0] - 2026-12-27
+
+### Added
+- **Enhanced FOSS Face Recognition Pipeline:**
+  - Raised face-detection decode resolution to `1024 px` when face indexing runs (keeping `512 px` for non-face tasks), expanded group-photo capacity from `10` to `24` faces per image, lowered detection threshold slightly to `0.55f`, and filtered tiny degenerate boxes (`< 2.5%`).
+  - Added swapped-eye keypoint guarding and eye+mouth vertical proportion blending in `MlTfliteInferenceEngine.computeFaceAlignmentParams` for more consistent `112x112` `MobileFaceNet` crops.
+  - Added horizontal-flip Test-Time Augmentation (TTA) when extracting `MobileFaceNet` embeddings (L2-normalized sum of original + flipped crops) to improve invariance to slight head yaw and uneven lighting.
+  - Added face quality weighting (`PeopleClusteringEngine.computeFaceQualityWeight`: confidence, face area, frontal nose-to-eye symmetry, and sharpness) plus a post-indexing consolidation pass that safely merges duplicate default `"Person N"` clusters (`>= 0.72` cosine similarity) without ever touching user-renamed or hidden clusters. Bumped `faceCapVersion` to `_e2` so previously indexed libraries refresh automatically.
+- **Enhanced Albums Trash UI & Banner Card:**
+  - Upgraded `TrashScreen` with a dynamic quota `LinearProgressIndicator` banner (`"X item(s) • Y of Z"`, warning tint at `>= 85%`), `All` / `Photos` / `Videos` filter chips with counts, days-remaining retention badges (error tint at `<= 3d` left), confirmation dialogs before single/batch permanent deletes, clear error-detail states inside the preview dialog, and unified long-press multi-select mode (`Restore` / `Delete forever` bottom action bar + `Select all` + `BackHandler`).
+  - Refined the Albums Trash card (`TrashBannerAlbumCard`) with a trailing chevron instead of a duplicate trash icon, inline quota progress bar when populated, and localized search matching (`trash`, `recycle`, `bin`, `recently deleted`, and localized title).
+  - Added `TrashDaysRemainingTest` (`63` unit suites / `180` unit tests).
+
+### Fixed
+- **Recycle Bin Large-Movie Quota & Encrypted Video Thumbnail Sidecars:**
+  - Replaced the fixed `1 GiB` Recycle Bin cap with a storage-aware quota (`25%` of total device storage, clamped `1 GiB–16 GiB`) so large 1080p movies (`2–4 GiB+`) move cleanly into Recycle Bin when free space allows, while scaling the safety free-space buffer (`128 MiB` for `>= 50 MiB` items, `512 KiB` otherwise).
+  - Split Recycle Bin quota vs free-space failures into clear, localized English and Tamil messages (`repo_trash_quota_exceeded_detail` with used/limit, `repo_trash_free_space_exceeded` with needed/available) and added a pre-decrypt free-space guard on `decryptTrashToTempFile`.
+  - Captured and stored an `NZLT` v2 encrypted JPEG thumbnail sidecar (`*.nzlt.thumb`) for trashed videos before removing the original, preferring the sidecar for instant grid/card covers, refusing full-file decryption for `> 64 MiB` videos lacking a sidecar, and securely wiping sidecars on rollback, restore, permanent delete, and 30-day purge.
+
+### Maintenance & CI
+- Merged Dependabot workflow updates `#16` (`gradle/actions/wrapper-validation` `6.5.0`), `#17` (`github/codeql-action` `v4.39.7`), and `#18` (`softprops/action-gh-release` `3.0.6`), and closed superseded Dependabot PRs `#6`–`#9`.
+
+---
+
 ## [1.5.1] - 2026-12-26
 
 ### Added

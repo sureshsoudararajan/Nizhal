@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -47,6 +48,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -438,7 +440,13 @@ fun AlbumsScreen(
             }
 
             val trashQuery = uiState.searchQuery.trim().lowercase()
-            val showTrashCard = trashQuery.isEmpty() || "trash".contains(trashQuery) || "recently deleted".contains(trashQuery)
+            val trashLabelLower = stringResource(R.string.trash_title).lowercase()
+            val showTrashCard = trashQuery.isEmpty() ||
+                "trash".contains(trashQuery) ||
+                "recycle".contains(trashQuery) ||
+                "bin".contains(trashQuery) ||
+                "recently deleted".contains(trashQuery) ||
+                trashLabelLower.contains(trashQuery)
 
             when {
                 uiState.isLoading -> LoadingState()
@@ -467,6 +475,7 @@ fun AlbumsScreen(
                                 TrashBannerAlbumCard(
                                     count = uiState.trashCount,
                                     totalBytes = uiState.trashTotalBytes,
+                                    quotaBytes = uiState.trashQuotaBytes,
                                     latestEntity = uiState.latestTrashEntity,
                                     loadCoverBytes = viewModel::loadTrashCoverThumbnail,
                                     onClick = onNavigateToTrash
@@ -510,6 +519,7 @@ fun AlbumsScreen(
 private fun TrashBannerAlbumCard(
     count: Int,
     totalBytes: Long,
+    quotaBytes: Long,
     latestEntity: com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity?,
     loadCoverBytes: suspend (com.nizhal.gallery.core.database.entity.RecentlyDeletedEntity) -> ByteArray?,
     onClick: () -> Unit
@@ -517,6 +527,9 @@ private fun TrashBannerAlbumCard(
     val extended = LocalNizhalColors.current
     val context = LocalContext.current
     var coverBytes by remember(latestEntity?.id) { mutableStateOf<ByteArray?>(null) }
+    val safeQuota = quotaBytes.coerceAtLeast(1L)
+    val usageFraction = (totalBytes.toFloat() / safeQuota.toFloat()).coerceIn(0f, 1f)
+    val nearFull = usageFraction >= 0.85f
 
     LaunchedEffect(latestEntity?.id) {
         coverBytes = if (latestEntity != null) loadCoverBytes(latestEntity) else null
@@ -575,21 +588,39 @@ private fun TrashBannerAlbumCard(
                 Text(
                     text = if (count > 0) {
                         stringResource(
-                            R.string.album_stats_summary_compact,
+                            R.string.trash_usage_quota_summary,
                             count,
-                            totalBytes.formatFileSize()
+                            totalBytes.formatFileSize(),
+                            safeQuota.formatFileSize()
                         )
                     } else {
                         stringResource(R.string.trash_empty_subtitle)
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (count > 0 && nearFull) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
+                if (count > 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { usageFraction },
+                        color = if (nearFull) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Icon(
-                imageVector = Icons.Filled.Delete,
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

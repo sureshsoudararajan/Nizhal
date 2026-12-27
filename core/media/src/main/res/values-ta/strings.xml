@@ -7,6 +7,8 @@
     <string name="repo_rename_permission">பெயர் மாற்ற அனுமதி தேவை</string>
     <string name="repo_rename_failed">பெயர் மாற்ற முடியவில்லை</string>
     <string name="repo_trash_quota_exceeded">மறுசுழற்சி தொட்டி அளவு அல்லது காலி இடம் நிரம்பிவிட்டது; முதலில் உருப்படிகளை நிரந்தரமாக நீக்கவும் அல்லது காலி செய்யவும்.</string>
+    <string name="repo_trash_quota_exceeded_detail">மறுசுழற்சி தொட்டி வரம்பு நிரம்பியது (%2$s இல் %1$s தேவை). முதலில் உருப்படிகளை நிரந்தரமாக நீக்கவும் அல்லது காலி செய்யவும்.</string>
+    <string name="repo_trash_free_space_exceeded">மறுசுழற்சி தொட்டி நகலுக்குப் போதுமான காலி இடம் இல்லை (%1$s தேவை, %2$s உள்ளது). இடத்தைக் காலி செய்யவும் அல்லது நிரந்தரமாக நீக்கவும்.</string>
     <string name="repo_trash_encrypt_failed">தேர்ந்தெடுத்த ஊடகத்தை மறுசுழற்சி தொட்டியில் மறையாக்க முடியவில்லை%s; அசல் கோப்புகள் தக்கவைக்கப்பட்டன.</string>
     <string name="repo_delete_failed_type">தேர்ந்தெடுத்த ஊடகத்தை நீக்க முடியவில்லை (%s)</string>
     <string name="repo_delete_failed">தேர்ந்தெடுத்த ஊடகத்தை நீக்க முடியவில்லை</string>

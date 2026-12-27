@@ -1,4 +1,4 @@
-# Nizhal Feature, Settings & Release Guide (v1.5.1+)
+# Nizhal Feature, Settings & Release Guide (v1.6.0+)
 
 ## 1. Settings Screens & How to Install Packs / Models
 
@@ -17,7 +17,7 @@
 
 ### Smart Features (`Settings > Smart features`) & ML Models (`Settings > ML models`)
 Zero `.tflite` weights are shipped inside the APK. Open **Settings > ML models** (or tap **Install model** prompts inside the **Smart** tab / People / Duplicates / Search) to download models on demand:
-1. **BlazeFace Full-Range Detector** (`1.0 MB`, Apache-2.0) + **MobileFaceNet Embeddings** (`5.0 MB`, BSD-3-Clause) -> powers **People** face clustering (`rename`, `merge`, `split`, `hide`) with AES-256-GCM encrypted embeddings.
+1. **BlazeFace Full-Range Detector** (`1.0 MB`, Apache-2.0, `1024 px` decode / up to `24` faces per image) + **MobileFaceNet Embeddings** (`5.0 MB`, BSD-3-Clause, swapped-eye/mouth alignment, horizontal-flip TTA, quality-weighted centroids & safe auto-merge of unnamed `"Person N"` clusters) -> powers **People** face clustering (`rename`, `merge`, `split`, `hide`) with AES-256-GCM encrypted embeddings.
 2. **MobileNetV3 Visual Embedder** (`3.9 MB`, Apache-2.0) -> enhances perceptual dHash matching on the **Duplicates** screen (`Keep best` / `Delete selected`).
 3. **EfficientNet-Lite2 INT8** (`6.8 MB`, Apache-2.0, `ZipFile`-loaded ImageNet labels) -> powers offline **Image labels & Search** (dynamic category chips shown only from model-detected categories) and **Documents & Screenshots** review.
 - Background indexing runs via **WorkManager** (`setRequiresBatteryNotLow(true)`), skips unchanged files incrementally, supports live progress + **Pause / Resume**, excludes Private Vault items unless explicitly opted in while the real Vault is unlocked, and supports **Clear ML data**.
@@ -47,7 +47,7 @@ To ensure CI builds and in-app update notifications work smoothly:
 1. Update `CHANGELOG.md` with a `## [X.Y.Z] - YYYY-MM-DD` heading and bump `versionName`/`versionCode` in `app/build.gradle.kts` (`versionCode` must match `bash scripts/compute_version_code.sh vX.Y.Z`).
 2. Tag and push a semver tag matching `vX.Y.Z` (or `vX.Y.Z-rc.N`):
    ```bash
-   git tag -a v1.5.1 -m "Release v1.5.1"
-   git push origin v1.5.1
+   git tag -a v1.6.0 -m "Release v1.6.0"
+   git push origin v1.6.0
    ```
 3. `.github/workflows/release.yml` automatically validates `versionCode`, extracts matching notes via `scripts/extract_changelog.py`, builds signed APK/AAB artifacts, and publishes a non-draft GitHub Release whose `tag_name` (`vX.Y.Z`), `body`, and `html_url` are consumed directly by the app's semantic version checker.

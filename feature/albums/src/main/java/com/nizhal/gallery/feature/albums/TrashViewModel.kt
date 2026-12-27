@@ -15,6 +15,7 @@ import com.nizhal.gallery.core.ui.R as UiR
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,9 +30,35 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+enum class TrashFilter {
+    ALL,
+    PHOTOS,
+    VIDEOS
+}
+
+const val TRASH_RETENTION_DAYS = 30
+
+fun computeTrashDaysRemaining(deletedAtMs: Long, nowMs: Long = System.currentTimeMillis(), retentionDays: Int = TRASH_RETENTION_DAYS): Int {
+    val dayMs = TimeUnit.DAYS.toMillis(1L)
+    val retentionMs = TimeUnit.DAYS.toMillis(retentionDays.coerceAtLeast(1).toLong())
+    val elapsedMs = (nowMs - deletedAtMs).coerceAtLeast(0L)
+    val remainingMs = (retentionMs - elapsedMs).coerceAtLeast(0L)
+    return if (remainingMs == 0L) {
+        0
+    } else {
+        ((remainingMs + dayMs - 1L) / dayMs).toInt().coerceIn(1, retentionDays)
+    }
+}
+
 data class TrashUiState(
     val items: List<RecentlyDeletedEntity> = emptyList(),
+    val filteredItems: List<RecentlyDeletedEntity> = emptyList(),
+    val photoCount: Int = 0,
+    val videoCount: Int = 0,
     val totalBytes: Long = 0L,
+    val quotaBytes: Long = 1_073_741_824L,
+    val filter: TrashFilter = TrashFilter.ALL,
+    val selectedIds: Set<Long> = emptySet(),
     val isBusy: Boolean = false,
     val isGridView: Boolean = true
 )
@@ -40,7 +67,7 @@ sealed interface TrashPreviewContent {
     data object Loading : TrashPreviewContent
     data class Photo(val bitmap: Bitmap) : TrashPreviewContent
     data class Video(val tempFile: File) : TrashPreviewContent
-    data object Unavailable : TrashPreviewContent
+    data class Unavailable(val reason: String? = null) : TrashPreviewContent
 }
 
 @HiltViewModel
@@ -49,6 +76,8 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
 
     private val isBusy = MutableStateFlow(false)
     private val isGridView = MutableStateFlow(true)
+    private val activeFilter = MutableStateFlow(TrashFilter.ALL)
+    private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     private val _messages = MutableSharedFlow<UiText>()
     val messages = _messages.asSharedFlow()
 
@@ -58,16 +87,39 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
         override fun sizeOf(key: Long, value: ByteArray): Int = value.size
     }
 
+    private val controlsFlow = combine(
+        isBusy,
+        isGridView,
+        activeFilter,
+        selectedIds
+    ) { busy, grid, filter, selected ->
+        TrashControls(busy, grid, filter, selected)
+    }
+
     val uiState: StateFlow<TrashUiState> = combine(
         mediaRepository.getRecentlyDeleted(),
-        isBusy,
-        isGridView
-    ) { items, busy, grid ->
+        controlsFlow
+    ) { items, controls ->
+        val validIds = items.mapTo(HashSet()) { it.id }
+        val prunedSelection = controls.selectedIds.filterTo(HashSet()) { it in validIds }
+        val filtered = when (controls.filter) {
+            TrashFilter.ALL -> items
+            TrashFilter.PHOTOS -> items.filter { !it.isVideo }
+            TrashFilter.VIDEOS -> items.filter { it.isVideo }
+        }
+        val videoCount = items.count { it.isVideo }
+        val photoCount = items.size - videoCount
         TrashUiState(
             items = items,
+            filteredItems = filtered,
+            photoCount = photoCount,
+            videoCount = videoCount,
             totalBytes = items.sumOf { it.sizeBytes.coerceAtLeast(0L) },
-            isBusy = busy,
-            isGridView = grid
+            quotaBytes = mediaRepository.getTrashQuotaBytes(),
+            filter = controls.filter,
+            selectedIds = prunedSelection,
+            isBusy = controls.isBusy,
+            isGridView = controls.isGridView
         )
     }.stateIn(
         scope = viewModelScope,
@@ -75,8 +127,32 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
         initialValue = TrashUiState()
     )
 
+    private data class TrashControls(val isBusy: Boolean, val isGridView: Boolean, val filter: TrashFilter, val selectedIds: Set<Long>)
+
     fun toggleViewMode() {
         isGridView.value = !isGridView.value
+    }
+
+    fun setFilter(filter: TrashFilter) {
+        activeFilter.value = filter
+    }
+
+    fun toggleSelect(id: Long) {
+        val current = selectedIds.value
+        selectedIds.value = if (id in current) current - id else current + id
+    }
+
+    fun selectAllVisible() {
+        val visible = uiState.value.filteredItems.mapTo(HashSet()) { it.id }
+        selectedIds.value = if (visible.isNotEmpty() && selectedIds.value.containsAll(visible)) {
+            emptySet()
+        } else {
+            visible
+        }
+    }
+
+    fun clearSelection() {
+        selectedIds.value = emptySet()
     }
 
     suspend fun loadThumbnail(entity: RecentlyDeletedEntity): ByteArray? {
@@ -96,7 +172,9 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
         val ext = entity.displayName.substringAfterLast('.', if (entity.isVideo) "mp4" else "jpg")
         val targetFile = File(tmpDir, "preview_${entity.id}_${System.nanoTime()}.$ext")
         val decryptResult = mediaRepository.decryptTrashToTempFile(entity, targetFile)
-        val file = decryptResult.getOrNull() ?: return@withContext TrashPreviewContent.Unavailable
+        val file = decryptResult.getOrElse { err ->
+            return@withContext TrashPreviewContent.Unavailable(err.message)
+        }
 
         if (entity.isVideo) {
             TrashPreviewContent.Video(file)
@@ -106,7 +184,7 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
                 if (bitmap != null) {
                     TrashPreviewContent.Photo(bitmap)
                 } else {
-                    TrashPreviewContent.Unavailable
+                    TrashPreviewContent.Unavailable()
                 }
             } finally {
                 mediaRepository.secureDeleteTrashTempFile(file)
@@ -126,6 +204,7 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
             mediaRepository.restoreFromLocalTrash(entity)
                 .onSuccess {
                     thumbCache.remove(entity.id)
+                    selectedIds.value = selectedIds.value - entity.id
                     _messages.emit(UiText.StringResource(UiR.string.restored_file_msg, entity.displayName))
                 }
                 .onFailure { err ->
@@ -142,12 +221,59 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
         }
     }
 
+    fun restoreSelected() {
+        val targets = uiState.value.items.filter { it.id in selectedIds.value }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            isBusy.value = true
+            var restoredCount = 0
+            var lastError: String? = null
+            targets.forEach { entity ->
+                mediaRepository.restoreFromLocalTrash(entity)
+                    .onSuccess {
+                        thumbCache.remove(entity.id)
+                        restoredCount++
+                    }
+                    .onFailure { err -> lastError = err.message }
+            }
+            selectedIds.value = emptySet()
+            if (restoredCount > 0) {
+                _messages.emit(UiText.StringResource(UiR.string.trash_restored_batch_msg, restoredCount))
+            } else {
+                _messages.emit(
+                    if (lastError != null) {
+                        UiText.DynamicString(lastError)
+                    } else {
+                        UiText.StringResource(UiR.string.restore_failed_msg)
+                    }
+                )
+            }
+            isBusy.value = false
+        }
+    }
+
     fun permanentlyDelete(entity: RecentlyDeletedEntity) {
         viewModelScope.launch {
             isBusy.value = true
             thumbCache.remove(entity.id)
+            selectedIds.value = selectedIds.value - entity.id
             mediaRepository.permanentlyRemoveTrashItem(entity)
             _messages.emit(UiText.StringResource(UiR.string.permanently_deleted_file_msg, entity.displayName))
+            isBusy.value = false
+        }
+    }
+
+    fun deleteSelectedForever() {
+        val targets = uiState.value.items.filter { it.id in selectedIds.value }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            isBusy.value = true
+            targets.forEach { entity ->
+                thumbCache.remove(entity.id)
+                mediaRepository.permanentlyRemoveTrashItem(entity)
+            }
+            selectedIds.value = emptySet()
+            _messages.emit(UiText.StringResource(UiR.string.trash_deleted_batch_msg, targets.size))
             isBusy.value = false
         }
     }
@@ -156,6 +282,7 @@ class TrashViewModel @Inject constructor(@ApplicationContext private val context
         viewModelScope.launch {
             isBusy.value = true
             thumbCache.evictAll()
+            selectedIds.value = emptySet()
             uiState.value.items.forEach { mediaRepository.permanentlyRemoveTrashItem(it) }
             _messages.emit(UiText.StringResource(UiR.string.trash_emptied_msg))
             isBusy.value = false

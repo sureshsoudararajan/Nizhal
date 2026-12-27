@@ -314,6 +314,116 @@ class TrashStorageAndPurgeTest {
         assertTrue(trashDao.getAllTrashed().first().isEmpty())
     }
 
+    @Test
+    fun `dynamic trash quota scales for multi-gb movies and separates quota vs free-space errors`(): Unit = runBlocking {
+        val gib = 1_073_741_824L
+        assertEquals(gib, TrashCryptoEnvelope.computeTrashQuotaBytes(0L))
+        assertEquals(gib, TrashCryptoEnvelope.computeTrashQuotaBytes(2L * gib))
+        assertEquals(8L * gib, TrashCryptoEnvelope.computeTrashQuotaBytes(32L * gib))
+        assertEquals(16L * gib, TrashCryptoEnvelope.computeTrashQuotaBytes(64L * gib))
+        assertEquals(16L * gib, TrashCryptoEnvelope.computeTrashQuotaBytes(256L * gib))
+        assertEquals(512L, TrashCryptoEnvelope.computeTrashQuotaBytes(128L * gib, overrideBytes = 512L))
+        assertEquals(
+            TrashCryptoEnvelope.MIN_TRASH_FREE_BUFFER_BYTES,
+            TrashCryptoEnvelope.computeRequiredFreeBufferBytes(10_000_000L)
+        )
+        assertEquals(
+            TrashCryptoEnvelope.LARGE_TRASH_FREE_BUFFER_BYTES,
+            TrashCryptoEnvelope.computeRequiredFreeBufferBytes(100_000_000L)
+        )
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val trashDao = MemoryRecentlyDeletedDao()
+        val repo = buildRepo(app, trashDao)
+        val movie = MediaItem(
+            id = 777L,
+            uri = Uri.parse("file:///nonexistent_movie.mkv"),
+            name = "movie_1080p.mkv",
+            path = "/nonexistent_movie.mkv",
+            mimeType = "video/x-matroska",
+            dateAdded = 1700000000L,
+            dateModified = 1700000000L,
+            dateTaken = 1700000000000L,
+            size = 2_500_000_000L,
+            width = 1920,
+            height = 1080
+        )
+
+        repo.trashQuotaBytesOverride = 1_000_000_000L
+        repo.availableTrashStorageProvider = { 50_000_000_000L }
+        val quotaFail = repo.backupToLocalTrashAndCreateDeleteIntent(listOf(movie), moveToTrash = true)
+            as DeleteRequestOutcome.Failed
+        val quotaMsg = (quotaFail.error as com.nizhal.gallery.core.common.UiText.StringResource).resId
+        assertEquals(com.nizhal.gallery.core.media.R.string.repo_trash_quota_exceeded_detail, quotaMsg)
+
+        repo.trashQuotaBytesOverride = 16L * gib
+        repo.availableTrashStorageProvider = { 1_000_000_000L }
+        val spaceFail = repo.backupToLocalTrashAndCreateDeleteIntent(listOf(movie), moveToTrash = true)
+            as DeleteRequestOutcome.Failed
+        val spaceMsg = (spaceFail.error as com.nizhal.gallery.core.common.UiText.StringResource).resId
+        assertEquals(com.nizhal.gallery.core.media.R.string.repo_trash_free_space_exceeded, spaceMsg)
+    }
+
+    @Test
+    fun `video trash thumbnail sidecar avoids full video decrypt and is cleaned up on delete and purge`(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val trashDir = File(app.filesDir, "nizhal_trash").apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
+        val trashDao = MemoryRecentlyDeletedDao()
+        val repo = buildRepo(app, trashDao)
+        val nowMs = 2_000_000_000_000L
+
+        val largeVideo = File(trashDir, "large_movie.nzlt").apply {
+            TrashCryptoEnvelope.encryptStreamToFile(byteArrayOf(10, 20, 30).inputStream(), this)
+            setLastModified(nowMs - TimeUnit.DAYS.toMillis(2))
+        }
+        val sidecar = TrashCryptoEnvelope.sidecarThumbFileFor(largeVideo).apply {
+            TrashCryptoEnvelope.encryptStreamToFile(byteArrayOf(1, 2, 3, 4, 5).inputStream(), this)
+            setLastModified(nowMs - TimeUnit.DAYS.toMillis(2))
+        }
+        val largeEntity = RecentlyDeletedEntity(
+            displayName = "large_movie.mkv",
+            originalPath = "/sdcard/large_movie.mkv",
+            trashFilePath = largeVideo.absolutePath,
+            mimeType = "video/x-matroska",
+            sizeBytes = 2_500_000_000L,
+            isVideo = true,
+            deletedAt = nowMs - TimeUnit.DAYS.toMillis(2)
+        )
+        val rowId = trashDao.insert(largeEntity)
+        val stored = largeEntity.copy(id = rowId)
+
+        // Sidecar decrypt feeds through JPEG decode/scale path (Robolectric synthesizes a Bitmap and compresses JPEG)
+        val loaded = repo.decryptTrashThumbnailBytes(stored, maxDim = 256)
+        assertTrue("Expected thumbnail bytes from encrypted sidecar", loaded != null && loaded.isNotEmpty())
+        assertEquals(0xFF.toByte(), loaded!![0])
+        assertEquals(0xD8.toByte(), loaded[1])
+
+        // Active sidecar survives purgeExpiredTrash
+        val purgedActive = repo.purgeExpiredTrash(nowMs = nowMs, maxAgeDays = 30)
+        assertEquals(0, purgedActive)
+        assertTrue(sidecar.exists())
+
+        // Without sidecar, large >64 MiB video must NOT trigger full decryption
+        TrashCryptoEnvelope.secureDeleteFile(sidecar)
+        assertEquals(null, repo.decryptTrashThumbnailBytes(stored, maxDim = 256))
+
+        // Low-space preview guard fails cleanly before touching disk
+        repo.availableTrashStorageProvider = { 1_000_000L }
+        val previewOut = File(app.cacheDir, "tmp_large_preview.mkv")
+        val previewResult = repo.decryptTrashToTempFile(stored, previewOut)
+        assertTrue(previewResult.isFailure)
+        assertFalse(previewOut.exists())
+
+        // Recreate sidecar and ensure permanentlyRemoveTrashItem deletes both files
+        TrashCryptoEnvelope.encryptStreamToFile(byteArrayOf(9, 8, 7).inputStream(), sidecar)
+        repo.permanentlyRemoveTrashItem(stored)
+        assertFalse(largeVideo.exists())
+        assertFalse(sidecar.exists())
+    }
+
     private fun emptyFavoriteDao() = object : FavoriteDao {
         override fun getAllFavorites(): Flow<List<FavoriteEntity>> = flowOf(emptyList())
         override fun getFavoriteIds(): Flow<List<Long>> = flowOf(emptyList())

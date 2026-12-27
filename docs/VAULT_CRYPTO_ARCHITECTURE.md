@@ -15,7 +15,7 @@
   - Format `NZL4`: Random per-file 256-bit Data Encryption Key (`DEK`) wrapped by active `VMK` (with locked-gated migration path for legacy `v1`/`v2` Keystore archives), 1 MiB AES-256-GCM chunked encryption, per-chunk AAD (`headerHash || chunkIndex || isFinal`), and authenticated EOF trailer (`NZLF`).
   - Restoring decrypted media returns files to their original relative directory (e.g., `DCIM/Camera`, `Pictures`, `Movies`, `Download` via `MediaStore` / `MediaStore.Files`) with preserved original timestamps (`DATE_TAKEN`, `DATE_MODIFIED`, `DATE_ADDED`, and file `lastModified`).
 - **Recycle Bin Encryption (`TrashCryptoEnvelope`)**:
-  - Format `NZLT` v2: Streaming 1 MiB AES-256-GCM chunks protected by hardware-backed/random archive DEK, preventing whole-file heap allocations (`OutOfMemoryError` on large videos) and authenticating truncation/tampering.
+  - Format `NZLT` v2: Streaming 1 MiB AES-256-GCM chunks protected by hardware-backed/random archive DEK, preventing whole-file heap allocations (`OutOfMemoryError` on large videos) and authenticating truncation/tampering, with a dynamic storage-aware quota (`25%` of total device storage, clamped `1 GiB–16 GiB`) and encrypted `*.nzlt.thumb` JPEG sidecars for instant video thumbnails without decrypting multi-GB movies.
 
 ## 2. Encrypted Vault Backup & Restore (`VaultBackupManager`, Feature 4)
 
