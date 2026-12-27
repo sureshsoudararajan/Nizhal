@@ -107,6 +107,8 @@ class MlTfliteInferenceEngine @Inject constructor() {
                 PeopleClusteringEngine.decodeBlazeFaceDetections(
                     regressors = regressors[0],
                     classificators = classificators[0],
+                    scoreThreshold = PeopleClusteringEngine.DEFAULT_SCORE_THRESHOLD,
+                    maxFaces = PeopleClusteringEngine.DEFAULT_MAX_FACES,
                     letterboxPadX = letterbox.padX,
                     letterboxPadY = letterbox.padY
                 )
@@ -129,8 +131,14 @@ class MlTfliteInferenceEngine @Inject constructor() {
                 } else {
                     Bitmap.createScaledBitmap(aligned, inputSize, inputSize, true)
                 }
+                val flippedBitmap = runCatching {
+                    val flipMatrix = Matrix().apply { postScale(-1f, 1f) }
+                    Bitmap.createBitmap(inputBitmap, 0, 0, inputBitmap.width, inputBitmap.height, flipMatrix, true)
+                }.getOrNull()
                 try {
-                    val inputBuffer = fillFloatBuffer(
+                    val outShape = interpreter.getOutputTensor(0).shape()
+                    val outDim = if (outShape.isNotEmpty() && outShape.last() > 0) outShape.last() else MOBILEFACENET_EMBED_DIM
+                    val origBuffer = fillFloatBuffer(
                         buffer = cached.obtainFloatBuffer(inputSize, inputSize),
                         pixels = cached.obtainPixels(inputSize * inputSize),
                         bitmap = inputBitmap,
@@ -139,12 +147,31 @@ class MlTfliteInferenceEngine @Inject constructor() {
                         mean = 127.5f,
                         std = 128.0f
                     )
-                    val outShape = interpreter.getOutputTensor(0).shape()
-                    val outDim = if (outShape.isNotEmpty() && outShape.last() > 0) outShape.last() else MOBILEFACENET_EMBED_DIM
-                    val output = Array(1) { FloatArray(outDim) }
-                    interpreter.run(inputBuffer, output)
-                    MlVectorMath.l2Normalize(output[0])
+                    val origOutput = Array(1) { FloatArray(outDim) }
+                    interpreter.run(origBuffer, origOutput)
+                    val origNorm = MlVectorMath.l2Normalize(origOutput[0])
+                    if (flippedBitmap == null) {
+                        origNorm
+                    } else {
+                        // Horizontal-flip TTA improves invariance to slight head yaw & uneven lighting
+                        val flipBuffer = fillFloatBuffer(
+                            buffer = cached.obtainFloatBuffer(inputSize, inputSize),
+                            pixels = cached.obtainPixels(inputSize * inputSize),
+                            bitmap = flippedBitmap,
+                            width = inputSize,
+                            height = inputSize,
+                            mean = 127.5f,
+                            std = 128.0f
+                        )
+                        val flipOutput = Array(1) { FloatArray(outDim) }
+                        interpreter.run(flipBuffer, flipOutput)
+                        val flipNorm = MlVectorMath.l2Normalize(flipOutput[0])
+                        combineFlippedEmbeddings(origNorm, flipNorm)
+                    }
                 } finally {
+                    if (flippedBitmap != null && flippedBitmap !== inputBitmap && !flippedBitmap.isRecycled) {
+                        flippedBitmap.recycle()
+                    }
                     if (inputBitmap !== aligned) inputBitmap.recycle()
                 }
             }
@@ -370,46 +397,74 @@ class MlTfliteInferenceEngine @Inject constructor() {
         private const val EFFICIENTNET_DEFAULT_INPUT_SIZE = 260
         private const val FACE_THUMB_SIZE = 128
 
+        internal data class FaceAlignmentParams(val eyesCenterX: Float, val eyesCenterY: Float, val angleDeg: Float, val scale: Float)
+
+        internal fun combineFlippedEmbeddings(original: FloatArray, flipped: FloatArray): FloatArray {
+            if (original.size != flipped.size) return MlVectorMath.l2Normalize(original)
+            val summed = FloatArray(original.size) { idx -> original[idx] + flipped[idx] }
+            return MlVectorMath.l2Normalize(summed)
+        }
+
+        internal fun computeFaceAlignmentParams(width: Int, height: Int, box: DetectedFaceBox, outputSize: Int): FaceAlignmentParams? {
+            val rawFirst = box.rightEye ?: return null
+            val rawSecond = box.leftEye ?: return null
+            // Guard against swapped eye keypoints so tilted faces are never rotated upside down
+            val (leftOnImage, rightOnImage) = if (rawFirst.x <= rawSecond.x) {
+                rawFirst to rawSecond
+            } else {
+                rawSecond to rawFirst
+            }
+            val rX = leftOnImage.x * width
+            val rY = leftOnImage.y * height
+            val lX = rightOnImage.x * width
+            val lY = rightOnImage.y * height
+            val dx = lX - rX
+            val dy = lY - rY
+            val eyeDist = hypot(dx, dy)
+            if (eyeDist < 4f) return null
+            val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+            if (angleDeg !in -65f..65f) return null
+
+            val eyesCenterX = (rX + lX) * 0.5f
+            val eyesCenterY = (rY + lY) * 0.5f
+            val eyeScale = (outputSize * 0.36f) / eyeDist
+            val blendedScale = box.mouthCenter?.let { mouth ->
+                val mouthX = mouth.x * width
+                val mouthY = mouth.y * height
+                val eyeToMouthDist = hypot(mouthX - eyesCenterX, mouthY - eyesCenterY)
+                if (eyeToMouthDist >= eyeDist * 0.45f) {
+                    val mouthScale = ((outputSize * 0.34f) / eyeToMouthDist)
+                        .coerceIn(eyeScale * 0.72f, eyeScale * 1.28f)
+                    eyeScale * 0.65f + mouthScale * 0.35f
+                } else {
+                    eyeScale
+                }
+            } ?: eyeScale
+            return FaceAlignmentParams(eyesCenterX, eyesCenterY, angleDeg, blendedScale)
+        }
+
         /**
-         * Produces an eye-aligned face crop using BlazeFace eye keypoints (rotating the eye line
-         * horizontal and scaling inter-eye distance to ~36% of the output width), dramatically
-         * improving MobileFaceNet embedding consistency. Falls back to padded bbox crop if
-         * keypoints are absent or degenerate.
+         * Produces an eye-aligned face crop using BlazeFace eye keypoints (and optional mouth
+         * anchor for better vertical framing), matching MobileFaceNet's canonical 112x112 layout.
+         * Falls back to a padded bounding-box crop if keypoints are absent or degenerate.
          */
         fun cropAlignedFaceBitmap(source: Bitmap, box: DetectedFaceBox, outputSize: Int): Bitmap? {
             if (source.width <= 0 || source.height <= 0 || outputSize <= 0) return null
-            val rEye = box.rightEye
-            val lEye = box.leftEye
-            if (rEye != null && lEye != null) {
-                val rX = rEye.x * source.width
-                val rY = rEye.y * source.height
-                val lX = lEye.x * source.width
-                val lY = lEye.y * source.height
-                val dx = lX - rX
-                val dy = lY - rY
-                val eyeDist = hypot(dx, dy)
-                if (eyeDist >= 4f) {
-                    val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                    if (angleDeg in -65f..65f) {
-                        val aligned = runCatching {
-                            val out = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
-                            val canvas = Canvas(out)
-                            val eyesCenterX = (rX + lX) * 0.5f
-                            val eyesCenterY = (rY + lY) * 0.5f
-                            val desiredEyeDist = outputSize * 0.36f
-                            val scale = desiredEyeDist / eyeDist
-                            val matrix = Matrix().apply {
-                                postTranslate(-eyesCenterX, -eyesCenterY)
-                                postRotate(-angleDeg)
-                                postScale(scale, scale)
-                                postTranslate(outputSize * 0.5f, outputSize * 0.38f)
-                            }
-                            canvas.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-                            out
-                        }.getOrNull()
-                        if (aligned != null) return aligned
+            val params = computeFaceAlignmentParams(source.width, source.height, box, outputSize)
+            if (params != null) {
+                val aligned = runCatching {
+                    val out = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(out)
+                    val matrix = Matrix().apply {
+                        postTranslate(-params.eyesCenterX, -params.eyesCenterY)
+                        postRotate(-params.angleDeg)
+                        postScale(params.scale, params.scale)
+                        postTranslate(outputSize * 0.5f, outputSize * 0.38f)
                     }
-                }
+                    canvas.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    out
+                }.getOrNull()
+                if (aligned != null) return aligned
             }
             val crop = cropFaceBitmap(source, box) ?: return null
             return if (crop.width == outputSize && crop.height == outputSize) {

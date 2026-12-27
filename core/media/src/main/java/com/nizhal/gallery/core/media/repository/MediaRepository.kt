@@ -144,6 +144,7 @@ interface MediaRepository {
         nowMs: Long = System.currentTimeMillis(),
         maxAgeDays: Int = TrashCryptoEnvelope.DEFAULT_TRASH_RETENTION_DAYS
     ): Int
+    fun getTrashQuotaBytes(): Long = 1_073_741_824L
     suspend fun extractMetadata(item: MediaItem): MediaMetadataInfo
     suspend fun createGpsStrippedCopy(item: MediaItem): Result<Uri>
     suspend fun createShareableUri(item: MediaItem, stripGps: Boolean = false): Result<Uri>

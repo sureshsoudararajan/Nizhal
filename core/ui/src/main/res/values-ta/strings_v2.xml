@@ -727,11 +727,11 @@
     <string name="seek_delta_forward">+%dவி</string>
     <string name="seek_delta_backward">-%dவி</string>
     <string name="changelog_highlights_title">சமீபத்திய மாற்றங்கள்</string>
-    <string name="changelog_item_smart_ml">• நுண்ணறிவு குழுவாக்கத் தாவல், வேகமான தொடர் அட்டவணைப்படுத்தல், BlazeFace Full-Range &amp; EfficientNet-Lite2 (FOSS LiteRT)</string>
+    <string name="changelog_item_smart_ml">• நுண்ணறிவு குழுவாக்கத் தாவல்: மேம்படுத்தப்பட்ட முக அறிதல் (1024px, 24 முகங்கள், flip-TTA, தர எடை &amp; தானியங்கி இணைப்பு) &amp; EfficientNet-Lite2</string>
     <string name="changelog_item_ocr">• இயல்புநிலை மறைகுறியாக்கப்பட்ட ஆஃப்லைன் OCR உள்ளடக்கத் தேடல் (AES-256-GCM) &amp; 125+ பதிவிறக்கத் தொகுப்புகள்</string>
     <string name="changelog_item_video">• Media3 காணொளி இயக்கி: நேரடி ஸ்க்ரப்பிங், விட்ட இடத்திலிருந்து தொடர்வு, வெளிப்புற துணைத்தலைப்புகள், ±10வி இரட்டைத் தட்டு &amp; விகித முறைகள்</string>
     <string name="changelog_item_vault">• மறைகுறியாக்கப்பட்ட NZLB பெட்டக காப்பு &amp; மீட்டெடுப்பு, 6-இலக்க PIN, கடவுச்சொற்றொடர் &amp; Decoy PIN தனிமை</string>
-    <string name="changelog_item_cleanup">• ஆல்பங்களில் குப்பைத் தொட்டி அட்டை (சிறுபடம் &amp; முன்னோட்டம்); வெளிப்புற டிரைவ் இணைக்கப்படும்போது தானாகக் காட்டப்படும்</string>
+    <string name="changelog_item_cleanup">• மேம்படுத்தப்பட்ட குப்பைத் தொட்டி (1–16 GiB அளவு பட்டை, வடிகட்டி, காலாவதி பேட்ஜ், பல தேர்வு &amp; மறையாக்கப்பட்ட காணொளி சிறுபடம்); வெளிப்புற டிரைவ் உலாவி</string>
     <string name="changelog_item_ux">• மேம்படுத்தப்பட்ட புகைப்பட எடிட்டர் (வெட்டு கைப்பிடிகள், ஹிஸ்டோகிராம், 21 வடிகட்டிகள், மறைப்பு, உரை, ஏற்றுமதி) &amp; அட்டைப்பட மீட்டமைப்பு திருத்தம்</string>
     <string name="trash_title">குப்பைத் தொட்டி</string>
     <string name="trash_empty_confirm_title">குப்பைத் தொட்டியைக் காலியாக்கவா?</string>
@@ -821,4 +821,23 @@
     <string name="search_scope_name">கோப்பு பெயர்</string>
     <string name="search_scope_ocr">OCR உரை</string>
     <string name="search_scope_ml">ML வகைகள்</string>
+    <!-- Enhanced Trash UI -->
+    <string name="trash_usage_quota_summary">%1$d உருப்படி(கள்) • %3$s இல் %2$s</string>
+    <string name="trash_filter_all">அனைத்தும் (%d)</string>
+    <string name="trash_filter_photos">புகைப்படங்கள் (%d)</string>
+    <string name="trash_filter_videos">காணொளிகள் (%d)</string>
+    <string name="trash_days_left">%dநாள் மீதி</string>
+    <string name="trash_expires_today">இன்று நீக்கப்படும்</string>
+    <string name="trash_selected_count">%d தேர்ந்தெடுக்கப்பட்டது</string>
+    <string name="trash_delete_selected_title">தேர்ந்தெடுத்த உருப்படிகளை நீக்கவா?</string>
+    <string name="trash_delete_selected_message">தேர்ந்தெடுத்த %d உருப்படி(களையும்) நிரந்தரமாக நீக்கவா? இதைத் திரும்பப் பெற முடியாது.</string>
+    <string name="trash_delete_single_title">நிரந்தரமாக நீக்கவா?</string>
+    <string name="trash_delete_single_message">\"%s\" ஐ நிரந்தரமாக நீக்கவா? இதைத் திரும்பப் பெற முடியாது.</string>
+    <string name="trash_restored_batch_msg">%d உருப்படி(கள்) மீட்டெடுக்கப்பட்டன</string>
+    <string name="trash_deleted_batch_msg">%d உருப்படி(கள்) நிரந்தரமாக நீக்கப்பட்டன</string>
+    <string name="trash_type_photo">புகைப்படம்</string>
+    <string name="trash_type_video">காணொளி</string>
+    <string name="trash_empty_filter_title">பொருந்தும் உருப்படிகள் இல்லை</string>
+    <string name="trash_empty_filter_subtitle">மற்ற உருப்படிகளைப் பார்க்க வடிகட்டியை மாற்றவும்.</string>
+    <string name="trash_empty_action">காலியாக்கு</string>
 </resources>

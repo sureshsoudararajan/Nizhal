@@ -141,7 +141,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Tag["Git Push Tag v1.5.1"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
+    Tag["Git Push Tag v1.6.0"] --> Secrets["Validate 4 Release Secrets\n& Decode PKCS12 Keystore"]
     Secrets --> Tests["./gradlew testDebugUnitTest"]
     Tests --> Release["./gradlew :app:assembleRelease\n(RELEASE_ABI_SPLITS=true)"]
     Release --> Debug["./gradlew :app:assembleDebug"]
@@ -153,20 +153,20 @@ flowchart LR
 
 ## APK Variants & Installation
 
-Download pre-built binaries from the **[GitHub Releases (`v1.5.1`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.5.1)** page.
+Download pre-built binaries from the **[GitHub Releases (`v1.6.0`)](https://github.com/sureshsoudararajan/Nizhal/releases/tag/v1.6.0)** page.
 
-### Release Asset Matrix (`v1.5.1`)
+### Release Asset Matrix (`v1.6.0`)
 
 | File Name | ABI / Variant | Recommended For | Signing Status |
 | :--- | :--- | :--- | :--- |
-| `nizhal-v1.5.1-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.1-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.1-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.1-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.1-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
-| `nizhal-v1.5.1-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
-| `nizhal-v1.5.1-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
-| `nizhal-v1.5.1-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
+| `nizhal-v1.6.0-arm64-v8a.apk` | `arm64-v8a` (64-bit ARM) | Modern phones & tablets (2018+, smallest size) | Signed (v1 + v2 + v3) |
+| `nizhal-v1.6.0-armeabi-v7a.apk` | `armeabi-v7a` (32-bit ARM) | Older / entry-level 32-bit Android devices | Signed (v1 + v2 + v3) |
+| `nizhal-v1.6.0-x86_64.apk` | `x86_64` | Desktop Android emulators & Chromebooks | Signed (v1 + v2 + v3) |
+| `nizhal-v1.6.0-x86.apk` | `x86` | Legacy 32-bit x86 emulators / tablets | Signed (v1 + v2 + v3) |
+| `nizhal-v1.6.0-universal.apk` | All ABIs bundled | Any Android 8.0+ device if unsure of CPU ABI | Signed (v1 + v2 + v3) |
+| `nizhal-v1.6.0-debug.apk` | Debug (`com.nizhal.gallery.debug`) | Testing alongside release build (`.debug` suffix) | Android Debug Key |
+| `nizhal-v1.6.0-mapping.txt` | R8 / ProGuard Mapping | Deobfuscating release stack traces | Build Artifact |
+| `nizhal-v1.6.0-sbom.cdx.json` | CycloneDX SBOM | Software Bill of Materials & dependency audit | Build Artifact |
 | `SHA256SUMS.txt` | SHA-256 Checksums | Verifying integrity of every release artifact | Checksum Manifest |
 
 ### Verify & Install via ADB
@@ -176,10 +176,10 @@ Download pre-built binaries from the **[GitHub Releases (`v1.5.1`)](https://gith
 sha256sum -c SHA256SUMS.txt
 
 # Install the arm64-v8a release APK onto a connected device
-adb install -r nizhal-v1.5.1-arm64-v8a.apk
+adb install -r nizhal-v1.6.0-arm64-v8a.apk
 
 # Or install the standalone debug APK side-by-side
-adb install -r nizhal-v1.5.1-debug.apk
+adb install -r nizhal-v1.6.0-debug.apk
 ```
 
 > [!CAUTION]
@@ -334,6 +334,6 @@ Nizhal is completely free, ad-free, and open-source. If Nizhal keeps your memori
 
 - **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md) for code conventions, branch guidelines, and localization checklists (including Tamil `values-ta`).
 - **Security:** See [SECURITY.md](SECURITY.md) for cryptographic architecture details and vulnerability reporting.
-- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.5.1`.
+- **Changelog:** See [CHANGELOG.md](CHANGELOG.md) for release notes across `v1.0.0`–`v1.6.0`.
 - **Code of Conduct:** See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Distributed under the **Apache License 2.0**. See [LICENSE](LICENSE) for full terms.

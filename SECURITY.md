@@ -35,7 +35,7 @@ Nizhal is designed as a privacy-first local media gallery and encrypted vault. S
    - `MainActivity` gates external `ACTION_VIEW` intents behind `isAppUnlocked`, validates MIME/scheme, and avoids persisting external permissions; [file_paths.xml](app/src/main/res/xml/file_paths.xml) restricts `FileProvider` strictly to `cacheDir/share/`.
 
 5. **App Storage Data Notice:**
-   - Encrypted vault archives (`*.nzl`, `*.thumb`, `*.meta`) live strictly inside Nizhal's private app storage (`filesDir/nizhal_vault`), and items moved to the in-app Recycle Bin are encrypted with streaming `NZLT` v2 (`1 MiB` AES-256-GCM chunks via `TrashCryptoEnvelope`) inside `filesDir/nizhal_trash` with a `1 GiB` storage quota, immediate secure overwrite on permanent delete, and a 30-day automatic WorkManager purge (`TrashPurgeWorker`).
+   - Encrypted vault archives (`*.nzl`, `*.thumb`, `*.meta`) live strictly inside Nizhal's private app storage (`filesDir/nizhal_vault`), and items moved to the in-app Recycle Bin are encrypted with streaming `NZLT` v2 (`1 MiB` AES-256-GCM chunks via `TrashCryptoEnvelope`) inside `filesDir/nizhal_trash` with a dynamic storage-aware quota (`25%` of total device storage, clamped `1 GiB–16 GiB`), encrypted `*.nzlt.thumb` video thumbnail sidecars, immediate secure overwrite on permanent delete, and a 30-day automatic WorkManager purge (`TrashPurgeWorker`).
    - Clearing App Storage in Android System Settings or uninstalling Nizhal permanently destroys un-restored Vault archives and Keystore keys unless an encrypted `NZLB` backup was exported first.
 
 ---
@@ -60,13 +60,14 @@ Nizhal is designed as a privacy-first local media gallery and encrypted vault. S
 
 | Version | Supported | Notes |
 | :---: | :---: | :--- |
-| `1.5.x` | Yes | Current release (`v1.5.1`) adding Media3 live video scrubbing, immediate Coil memory-cache eviction on Vault lock, default encrypted offline OCR search (Room v4), pro pure-Android photo editor, and Albums Reset Cover fix |
-| `1.4.x` | Security fixes | Upgrade to `v1.5.1` for live video scrubbing, immediate lock cache clear, encrypted OCR search, photo editor overhaul, and Reset Cover fix |
-| `1.3.x` | No | Upgrade to `v1.5.1` for Smart Grouping tab, Trash grid/preview, FOSS ML/OCR accuracy upgrades, and encrypted OCR search |
-| `1.2.x` | No | Upgrade to `v1.5.1` for video player screen-on/scrubbing fixes, unbundled OCR & on-device ML |
-| `1.1.x` | No | Upgrade to `v1.5.1` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
-| `1.0.x` | No | Upgrade to `v1.5.1` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
-| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.5.1` or newer |
+| `1.6.x` | Yes | Current release (`v1.6.0`) adding dynamic `1–16 GiB` Recycle Bin quota + encrypted video `.thumb` sidecars, enhanced FOSS face recognition (flip-TTA, quality weighting, safe auto-merge), and upgraded Albums Trash UI |
+| `1.5.x` | Security fixes | Upgrade to `v1.6.0` for large-movie Recycle Bin fixes, encrypted video trash sidecars, enhanced face recognition, and Trash UI upgrades |
+| `1.4.x` | No | Upgrade to `v1.6.0` for live video scrubbing, immediate lock cache clear, encrypted OCR search, photo editor overhaul, and Recycle Bin/ML upgrades |
+| `1.3.x` | No | Upgrade to `v1.6.0` for Smart Grouping tab, Trash grid/preview, FOSS ML/OCR accuracy upgrades, and encrypted OCR search |
+| `1.2.x` | No | Upgrade to `v1.6.0` for video player screen-on/scrubbing fixes, unbundled OCR & on-device ML |
+| `1.1.x` | No | Upgrade to `v1.6.0` for `VMK` PIN-binding, lock-store fail-closed handling & backup |
+| `1.0.x` | No | Upgrade to `v1.6.0` for `NZL4`, streaming `NZLT` v2, and vault security hardening |
+| `< 1.0.0` | No | Pre-release snapshots; upgrade to `v1.6.0` or newer |
 
 ---
 

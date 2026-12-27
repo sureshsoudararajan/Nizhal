@@ -156,7 +156,7 @@ internal class SmartMediaIndexer(
                 val existingFaceKeys = mlFaceDao.observeAllFaces().first().mapTo(HashSet()) { it.mediaKey }
 
                 val screenshotIds = MlMediaDecodeHelpers.computeScreenshotIds(publicItems)
-                val faceCapVersion = if (detectorSpec != null && faceEmbedFile != null) "${detectorSpec.second}" else null
+                val faceCapVersion = if (detectorSpec != null && faceEmbedFile != null) "${detectorSpec.second}_e2" else null
                 val visualCapVersion = visualEmbedFile?.let {
                     MlModelCatalog.findById(MlModelCatalog.MODEL_VISUAL_EMBEDDER)?.modelVersion?.toString() ?: "1"
                 }
@@ -164,12 +164,16 @@ internal class SmartMediaIndexer(
 
                 var faceCentroidIndex: ClusterCentroidIndex? = null
                 var nextPersonOrdinal = 1
+                var anyFacesIndexed = false
                 suspend fun ensureFaceIndex(): ClusterCentroidIndex {
                     faceCentroidIndex?.let { return it }
                     val existingFaces = encryptedFaceStore.getAllDecryptedFaces().map {
-                        FaceClusterSample(it.faceId, it.clusterId, it.embedding, weight = it.confidence)
+                        val qualityWeight = PeopleClusteringEngine.computeFaceQualityWeight(
+                            DetectedFaceBox(it.boxLeft, it.boxTop, it.boxRight, it.boxBottom, it.confidence)
+                        )
+                        FaceClusterSample(it.faceId, it.clusterId, it.embedding, weight = qualityWeight)
                     }
-                    nextPersonOrdinal = mlPeopleClusterDao.getAllClustersSync().size + 1
+                    nextPersonOrdinal = (mlPeopleClusterDao.getAllClustersSync().maxOfOrNull { it.clusterId }?.toInt() ?: 0) + 1
                     return ClusterCentroidIndex(existingFaces).also { faceCentroidIndex = it }
                 }
 
@@ -237,11 +241,12 @@ internal class SmartMediaIndexer(
                     if (!plan.hasWork) {
                         skipped++
                     } else {
+                        val decodeMaxDim = if (plan.needFaces) FACE_BITMAP_MAX_DIM else INDEX_BITMAP_MAX_DIM
                         val bitmap = MlMediaDecodeHelpers.decodeOrientedBitmapFromUri(
                             context,
                             item.uri,
                             item.orientation,
-                            INDEX_BITMAP_MAX_DIM
+                            decodeMaxDim
                         )
                         if (bitmap != null) {
                             try {
@@ -265,6 +270,7 @@ internal class SmartMediaIndexer(
                                     nextOrdinalProvider = { nextPersonOrdinal++ },
                                     existingFaceKeys = existingFaceKeys
                                 )
+                                if (plan.needFaces) anyFacesIndexed = true
                             } finally {
                                 bitmap.recycle()
                             }
@@ -286,8 +292,9 @@ internal class SmartMediaIndexer(
                     if (!plan.hasWork) {
                         skipped++
                     } else {
+                        val decodeMaxDim = if (plan.needFaces) FACE_BITMAP_MAX_DIM else INDEX_BITMAP_MAX_DIM
                         val bytes = vaultSource.loadThumbnailBytes()
-                        val bitmap = bytes?.let { MlMediaDecodeHelpers.decodeOrientedBitmapFromBytes(it, INDEX_BITMAP_MAX_DIM) }
+                        val bitmap = bytes?.let { MlMediaDecodeHelpers.decodeOrientedBitmapFromBytes(it, decodeMaxDim) }
                         if (bitmap != null) {
                             try {
                                 existingMap[mediaKey] = processBitmapEntry(
@@ -310,6 +317,7 @@ internal class SmartMediaIndexer(
                                     nextOrdinalProvider = { nextPersonOrdinal++ },
                                     existingFaceKeys = existingFaceKeys
                                 )
+                                if (plan.needFaces) anyFacesIndexed = true
                             } finally {
                                 bitmap.recycle()
                             }
@@ -326,6 +334,10 @@ internal class SmartMediaIndexer(
                     }
                     processed++
                     maybeEmitProgress()
+                }
+
+                if (anyFacesIndexed) {
+                    consolidateUnnamedClusters(latestPrefs.mlIncludeVaultMedia)
                 }
 
                 maybeEmitProgress(force = true)
@@ -510,6 +522,7 @@ internal class SmartMediaIndexer(
                 faceEmbedFile = faceEmbedFile,
                 faceIndex = faceIndexProvider(),
                 nextOrdinalProvider = nextOrdinalProvider,
+                photoBlurScore = blurScore,
                 now = now
             )
             hasFacesInPhoto = detectedCount > 0
@@ -582,6 +595,7 @@ internal class SmartMediaIndexer(
         faceEmbedFile: File,
         faceIndex: ClusterCentroidIndex,
         nextOrdinalProvider: () -> Int,
+        photoBlurScore: Double?,
         now: Long
     ): Int {
         encryptedFaceStore.deleteByMediaKey(mediaKey)
@@ -597,9 +611,10 @@ internal class SmartMediaIndexer(
         val createdClusterMap = mutableMapOf<Long, Long>()
 
         extracted.forEachIndexed { index, (box, embedding) ->
+            val qualityWeight = PeopleClusteringEngine.computeFaceQualityWeight(box, photoBlurScore)
             val rawClusterKey = faceIndex.assign(
                 rawEmbedding = embedding,
-                weight = box.confidence
+                weight = qualityWeight
             )
             val persistedClusterId = if (rawClusterKey > 0L) {
                 rawClusterKey
@@ -644,9 +659,55 @@ internal class SmartMediaIndexer(
         return extracted.size
     }
 
+    internal suspend fun consolidateUnnamedClusters(includeVaultMedia: Boolean): Int {
+        val clusters = mlPeopleClusterDao.getAllClustersSync()
+        if (clusters.size < 2) return 0
+        val facesByCluster = encryptedFaceStore.getAllDecryptedFaces()
+            .filter { (includeVaultMedia || !it.isVaultMedia) && it.embedding.isNotEmpty() }
+            .groupBy { it.clusterId }
+        val entries = clusters.mapNotNull { cluster ->
+            val faces = facesByCluster[cluster.clusterId].orEmpty()
+            if (faces.isEmpty()) return@mapNotNull null
+            val dim = faces.first().embedding.size
+            val sum = FloatArray(dim)
+            for (face in faces) {
+                if (face.embedding.size != dim) continue
+                val w = PeopleClusteringEngine.computeFaceQualityWeight(
+                    DetectedFaceBox(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom, face.confidence)
+                )
+                val norm = MlVectorMath.l2Normalize(face.embedding)
+                for (i in 0 until dim) {
+                    sum[i] += norm[i] * w
+                }
+            }
+            PeopleClusteringEngine.ClusterCentroidEntry(
+                clusterId = cluster.clusterId,
+                name = cluster.name,
+                isHidden = cluster.isHidden,
+                centroid = MlVectorMath.l2Normalize(sum),
+                faceCount = faces.size
+            )
+        }
+        val mergePairs = PeopleClusteringEngine.findUnnamedMergePairs(entries)
+        if (mergePairs.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        val clusterMap = clusters.associateBy { it.clusterId }
+        for ((sourceId, targetId) in mergePairs) {
+            encryptedFaceStore.reassignCluster(sourceId, targetId)
+            val targetCover = clusterMap[targetId]?.coverFaceId
+            val sourceCover = clusterMap[sourceId]?.coverFaceId
+            if (targetCover == null && sourceCover != null) {
+                mlPeopleClusterDao.updateCoverFace(targetId, sourceCover, now)
+            }
+            mlPeopleClusterDao.deleteById(sourceId)
+        }
+        return mergePairs.size
+    }
+
     companion object {
         const val QUALITY_ALGO_VERSION = "2"
         private const val INDEX_BITMAP_MAX_DIM = 512
+        private const val FACE_BITMAP_MAX_DIM = 1024
         private const val PROGRESS_BATCH_ITEMS = 10
         private const val PROGRESS_INTERVAL_MS = 250L
         private const val PREF_REFRESH_INTERVAL = 25

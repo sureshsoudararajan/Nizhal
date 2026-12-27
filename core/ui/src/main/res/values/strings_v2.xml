@@ -736,11 +736,11 @@
     <string name="seek_delta_forward">+%ds</string>
     <string name="seek_delta_backward">-%ds</string>
     <string name="changelog_highlights_title">Recent highlights</string>
-    <string name="changelog_item_smart_ml">• Smart Grouping tab with incremental on-device indexing, BlazeFace Full-Range &amp; EfficientNet-Lite2 (FOSS LiteRT)</string>
+    <string name="changelog_item_smart_ml">• Smart Grouping tab with enhanced face recognition (1024px, 24 faces/photo, flip-TTA, quality weighting &amp; auto-merge) &amp; EfficientNet-Lite2</string>
     <string name="changelog_item_ocr">• Default encrypted offline OCR content search (Room v4 AES-256-GCM) with 125+ downloadable Tesseract packs</string>
     <string name="changelog_item_video">• Media3 video player with live scrubbing, resume memory, external subtitles, ±10s double-tap seek &amp; aspect modes</string>
     <string name="changelog_item_vault">• Encrypted NZLB Vault backup &amp; restore, 6-digit PIN default, optional passphrase &amp; Decoy PIN isolation</string>
-    <string name="changelog_item_cleanup">• Trash card in Albums with thumbnail grid/preview; automatic External Drive explorer when mounted</string>
+    <string name="changelog_item_cleanup">• Upgraded Trash UI (dynamic 1–16 GiB quota bar, filters, retention badges, multi-select &amp; encrypted video thumbs); auto External Drive explorer</string>
     <string name="changelog_item_ux">• Pro pure-Android photo editor (crop handles, histogram, 21 filters, privacy redact, styled text, export) &amp; fixed Albums Reset Cover</string>
     <string name="trash_title">Trash</string>
     <string name="trash_empty_confirm_title">Empty Trash?</string>
@@ -830,4 +830,23 @@
     <string name="search_scope_name">File name</string>
     <string name="search_scope_ocr">OCR text</string>
     <string name="search_scope_ml">ML categories</string>
+    <!-- Enhanced Trash UI -->
+    <string name="trash_usage_quota_summary">%1$d item(s) • %2$s of %3$s</string>
+    <string name="trash_filter_all">All (%d)</string>
+    <string name="trash_filter_photos">Photos (%d)</string>
+    <string name="trash_filter_videos">Videos (%d)</string>
+    <string name="trash_days_left">%dd left</string>
+    <string name="trash_expires_today">Expires today</string>
+    <string name="trash_selected_count">%d selected</string>
+    <string name="trash_delete_selected_title">Delete selected items?</string>
+    <string name="trash_delete_selected_message">Permanently delete %d selected item(s)? This cannot be undone.</string>
+    <string name="trash_delete_single_title">Delete forever?</string>
+    <string name="trash_delete_single_message">Permanently delete \"%s\"? This cannot be undone.</string>
+    <string name="trash_restored_batch_msg">Restored %d item(s)</string>
+    <string name="trash_deleted_batch_msg">Permanently deleted %d item(s)</string>
+    <string name="trash_type_photo">Photo</string>
+    <string name="trash_type_video">Video</string>
+    <string name="trash_empty_filter_title">No matching items</string>
+    <string name="trash_empty_filter_subtitle">Switch the filter to view other items in Trash.</string>
+    <string name="trash_empty_action">Empty</string>
 </resources>

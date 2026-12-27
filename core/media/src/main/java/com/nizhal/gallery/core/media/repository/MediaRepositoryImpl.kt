@@ -32,6 +32,7 @@ import com.nizhal.gallery.core.common.MediaSortOrder
 import com.nizhal.gallery.core.common.ShareFileHelper
 import com.nizhal.gallery.core.common.UiText
 import com.nizhal.gallery.core.common.aspectRatioLabel
+import com.nizhal.gallery.core.common.formatFileSize
 import com.nizhal.gallery.core.common.getFileExtension
 import com.nizhal.gallery.core.common.isVideoMediaFile
 import com.nizhal.gallery.core.common.resolveSafeChildFile
@@ -1649,24 +1650,43 @@ class MediaRepositoryImpl @Inject constructor(
         }
     }
 
+    override fun getTrashQuotaBytes(): Long = TrashCryptoEnvelope.computeTrashQuotaBytes(
+        totalStorageBytes = TrashCryptoEnvelope.queryTotalBytes(trashDir),
+        overrideBytes = trashQuotaBytesOverride
+    )
+
     override suspend fun backupToLocalTrashAndCreateDeleteIntent(items: List<MediaItem>, moveToTrash: Boolean): DeleteRequestOutcome =
         withContext(ioDispatcher) {
             if (items.isEmpty()) return@withContext DeleteRequestOutcome.Completed(0)
             var deleteCandidates = items
             if (moveToTrash) {
-                val effectiveQuota = trashQuotaBytesOverride ?: TrashCryptoEnvelope.DEFAULT_TRASH_QUOTA_BYTES
+                val effectiveQuota = getTrashQuotaBytes()
                 val currentTrashUsage = trashDir.listFiles()
                     ?.filter { it.isFile }
                     ?.sumOf { it.length() }
                     ?: 0L
                 val batchEstimatedBytes = items.sumOf { maxOf(it.size, 0L) }
+                val requiredBuffer = TrashCryptoEnvelope.computeRequiredFreeBufferBytes(batchEstimatedBytes)
                 val availableBytes = availableTrashStorageProvider?.invoke()
                     ?: TrashCryptoEnvelope.queryAvailableBytes(trashDir)
-                if (currentTrashUsage + batchEstimatedBytes > effectiveQuota ||
-                    availableBytes < batchEstimatedBytes + 524_288L
-                ) {
+                val projectedUsage = currentTrashUsage + batchEstimatedBytes
+                if (projectedUsage > effectiveQuota) {
                     return@withContext DeleteRequestOutcome.Failed(
-                        UiText.StringResource(R.string.repo_trash_quota_exceeded)
+                        UiText.StringResource(
+                            R.string.repo_trash_quota_exceeded_detail,
+                            projectedUsage.formatFileSize(),
+                            effectiveQuota.formatFileSize()
+                        )
+                    )
+                }
+                val requiredFree = batchEstimatedBytes + requiredBuffer
+                if (availableBytes < requiredFree) {
+                    return@withContext DeleteRequestOutcome.Failed(
+                        UiText.StringResource(
+                            R.string.repo_trash_free_space_exceeded,
+                            requiredFree.formatFileSize(),
+                            availableBytes.formatFileSize()
+                        )
                     )
                 }
 
@@ -1690,6 +1710,9 @@ class MediaRepositoryImpl @Inject constructor(
                             TrashCryptoEnvelope.secureDeleteFile(tmpFile)
                         }
                         if (trashFile.exists() && trashFile.length() > 16L) {
+                            if (item.isVideo) {
+                                extractAndEncryptVideoTrashThumbnail(item.uri, trashFile)
+                            }
                             val rowId = recentlyDeletedDao.insert(
                                 RecentlyDeletedEntity(
                                     displayName = item.name,
@@ -1714,7 +1737,7 @@ class MediaRepositoryImpl @Inject constructor(
                     } finally {
                         if (!committed) {
                             TrashCryptoEnvelope.secureDeleteFile(tmpFile)
-                            TrashCryptoEnvelope.secureDeleteFile(trashFile)
+                            deleteTrashFileAndSidecar(trashFile)
                         }
                     }
                     if (backedUpId != null) {
@@ -1733,7 +1756,7 @@ class MediaRepositoryImpl @Inject constructor(
                     insertedTrashIds.forEach { id ->
                         runCatching {
                             recentlyDeletedDao.getById(id)?.let { entity ->
-                                TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
+                                deleteTrashFileAndSidecar(File(entity.trashFilePath))
                             }
                             recentlyDeletedDao.deleteById(id)
                         }
@@ -1875,7 +1898,7 @@ class MediaRepositoryImpl @Inject constructor(
                 toRollback.forEach { id ->
                     runCatching {
                         recentlyDeletedDao.getById(id)?.let { entity ->
-                            TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
+                            deleteTrashFileAndSidecar(File(entity.trashFilePath))
                         }
                         recentlyDeletedDao.deleteById(id)
                     }
@@ -1942,7 +1965,7 @@ class MediaRepositoryImpl @Inject constructor(
                     values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                     context.contentResolver.update(outUri, values, null, null)
                 }
-                TrashCryptoEnvelope.secureDeleteFile(file)
+                deleteTrashFileAndSidecar(file)
                 recentlyDeletedDao.deleteById(entity.id)
                 refreshMedia()
                 outUri
@@ -1954,7 +1977,7 @@ class MediaRepositoryImpl @Inject constructor(
     }
 
     override suspend fun permanentlyRemoveTrashItem(entity: RecentlyDeletedEntity) = withContext(ioDispatcher) {
-        TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
+        deleteTrashFileAndSidecar(File(entity.trashFilePath))
         recentlyDeletedDao.deleteById(entity.id)
     }
 
@@ -1964,7 +1987,27 @@ class MediaRepositoryImpl @Inject constructor(
         val safeMaxDim = maxDim.coerceIn(96, 1024)
         runCatching {
             if (entity.isVideo) {
+                val sidecarFile = TrashCryptoEnvelope.sidecarThumbFileFor(trashFile)
+                if (sidecarFile.isFile) {
+                    val sidecarBytes = java.io.ByteArrayOutputStream().use { out ->
+                        TrashCryptoEnvelope.decryptFileToStream(sidecarFile, out)
+                        out.toByteArray()
+                    }
+                    if (sidecarBytes.isNotEmpty()) {
+                        return@runCatching decodeScaledJpegFromBytes(sidecarBytes, safeMaxDim) ?: sidecarBytes
+                    }
+                }
+                // Never decrypt multi-GB videos to disk merely to render a grid or card thumbnail
+                if (entity.sizeBytes > TrashCryptoEnvelope.MAX_INLINE_VIDEO_THUMB_DECRYPT_BYTES ||
+                    trashFile.length() > TrashCryptoEnvelope.MAX_INLINE_VIDEO_THUMB_DECRYPT_BYTES
+                ) {
+                    return@runCatching null
+                }
                 val tmpDir = File(context.cacheDir, "trash_preview_tmp").apply { mkdirs() }
+                val available = TrashCryptoEnvelope.queryAvailableBytes(tmpDir)
+                if (available < trashFile.length() + TrashCryptoEnvelope.MIN_TRASH_FREE_BUFFER_BYTES) {
+                    return@runCatching null
+                }
                 val tmpFile = File(tmpDir, "thumb_${entity.id}_${System.nanoTime()}.tmp")
                 try {
                     tmpFile.outputStream().buffered().use { out ->
@@ -1992,45 +2035,86 @@ class MediaRepositoryImpl @Inject constructor(
                     TrashCryptoEnvelope.decryptFileToStream(trashFile, out)
                     out.toByteArray()
                 }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(plainBytes, 0, plainBytes.size, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-                var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= safeMaxDim) {
-                    sample *= 2
-                }
-                val decoded = BitmapFactory.decodeByteArray(
-                    plainBytes,
-                    0,
-                    plainBytes.size,
-                    BitmapFactory.Options().apply { inSampleSize = sample }
-                ) ?: return@runCatching null
-                val exifDegrees = runCatching {
-                    val exif = ExifInterface(java.io.ByteArrayInputStream(plainBytes))
-                    when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                        else -> 0f
-                    }
-                }.getOrDefault(0f)
-                val oriented = if (exifDegrees != 0f) {
-                    val matrix = android.graphics.Matrix().apply { postRotate(exifDegrees) }
-                    runCatching {
-                        android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
-                            if (it !== decoded) decoded.recycle()
-                        }
-                    }.getOrDefault(decoded)
-                } else {
-                    decoded
-                }
-                try {
-                    encodeScaledJpeg(oriented, safeMaxDim)
-                } finally {
-                    if (!oriented.isRecycled) oriented.recycle()
-                }
+                decodeScaledJpegFromBytes(plainBytes, safeMaxDim)
             }
         }.getOrNull()
+    }
+
+    private fun decodeScaledJpegFromBytes(plainBytes: ByteArray, safeMaxDim: Int): ByteArray? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(plainBytes, 0, plainBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= safeMaxDim) {
+            sample *= 2
+        }
+        val decoded = BitmapFactory.decodeByteArray(
+            plainBytes,
+            0,
+            plainBytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: return null
+        val exifDegrees = runCatching {
+            val exif = ExifInterface(java.io.ByteArrayInputStream(plainBytes))
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        }.getOrDefault(0f)
+        val oriented = if (exifDegrees != 0f) {
+            val matrix = android.graphics.Matrix().apply { postRotate(exifDegrees) }
+            runCatching {
+                android.graphics.Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            }.getOrDefault(decoded)
+        } else {
+            decoded
+        }
+        return try {
+            encodeScaledJpeg(oriented, safeMaxDim)
+        } finally {
+            if (!oriented.isRecycled) oriented.recycle()
+        }
+    }
+
+    private fun extractAndEncryptVideoTrashThumbnail(uri: Uri, trashFile: File) {
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            val jpegBytes = try {
+                retriever.setDataSource(context, uri)
+                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return@runCatching
+                try {
+                    encodeScaledJpeg(frame, TRASH_VIDEO_THUMB_MAX_DIM)
+                } finally {
+                    if (!frame.isRecycled) frame.recycle()
+                }
+            } finally {
+                runCatching { retriever.release() }
+            }
+            if (jpegBytes.isNotEmpty()) {
+                val sidecarFile = TrashCryptoEnvelope.sidecarThumbFileFor(trashFile)
+                val tmpThumb = File("${sidecarFile.absolutePath}.tmp")
+                try {
+                    TrashCryptoEnvelope.encryptStreamToFile(jpegBytes.inputStream(), tmpThumb)
+                    if (!tmpThumb.renameTo(sidecarFile)) {
+                        tmpThumb.copyTo(sidecarFile, overwrite = true)
+                        TrashCryptoEnvelope.secureDeleteFile(tmpThumb)
+                    }
+                } catch (err: Throwable) {
+                    TrashCryptoEnvelope.secureDeleteFile(tmpThumb)
+                    TrashCryptoEnvelope.secureDeleteFile(sidecarFile)
+                    throw err
+                }
+            }
+        }
+    }
+
+    private fun deleteTrashFileAndSidecar(trashFile: File) {
+        TrashCryptoEnvelope.secureDeleteFile(trashFile)
+        TrashCryptoEnvelope.secureDeleteFile(TrashCryptoEnvelope.sidecarThumbFileFor(trashFile))
     }
 
     private fun encodeScaledJpeg(source: android.graphics.Bitmap, maxDim: Int): ByteArray {
@@ -2057,7 +2141,20 @@ class MediaRepositoryImpl @Inject constructor(
         runCatching {
             val trashFile = File(entity.trashFilePath)
             check(trashFile.isFile) { "Trash file missing" }
-            targetFile.parentFile?.mkdirs()
+            val targetDir = targetFile.parentFile ?: context.cacheDir
+            targetDir.mkdirs()
+            val estimatedPlain = maxOf(entity.sizeBytes, trashFile.length())
+            val requiredBuffer = TrashCryptoEnvelope.computeRequiredFreeBufferBytes(estimatedPlain)
+            val requiredFree = estimatedPlain + requiredBuffer
+            val availableBytes = availableTrashStorageProvider?.invoke()
+                ?: TrashCryptoEnvelope.queryAvailableBytes(targetDir)
+            check(availableBytes >= requiredFree) {
+                context.getString(
+                    R.string.repo_trash_free_space_exceeded,
+                    requiredFree.formatFileSize(),
+                    availableBytes.formatFileSize()
+                )
+            }
             targetFile.outputStream().buffered().use { out ->
                 TrashCryptoEnvelope.decryptFileToStream(trashFile, out)
             }
@@ -2076,12 +2173,14 @@ class MediaRepositoryImpl @Inject constructor(
         var purgedCount = 0
         val activePaths = HashSet<String>()
         for (entity in allTrashed) {
+            val trashFile = File(entity.trashFilePath)
             if (entity.deletedAt <= cutoffMs) {
-                TrashCryptoEnvelope.secureDeleteFile(File(entity.trashFilePath))
+                deleteTrashFileAndSidecar(trashFile)
                 recentlyDeletedDao.deleteById(entity.id)
                 purgedCount++
             } else {
-                activePaths.add(entity.trashFilePath)
+                activePaths.add(trashFile.absolutePath)
+                activePaths.add(TrashCryptoEnvelope.sidecarThumbFileFor(trashFile).absolutePath)
             }
         }
         // Clean up any orphaned files inside nizhal_trash older than cutoff
@@ -2483,6 +2582,7 @@ class MediaRepositoryImpl @Inject constructor(
     companion object {
         private const val MEDIA_OBSERVER_DEBOUNCE_MS = 800L
         private const val OCR_OBSERVER_DEBOUNCE_MS = 4_000L
+        private const val TRASH_VIDEO_THUMB_MAX_DIM = 360
 
         internal fun isExcludedRecoveryFile(name: String, relativePath: String, path: String): Boolean {
             if (!name.startsWith("nizhal_recovery_", ignoreCase = true)) return false

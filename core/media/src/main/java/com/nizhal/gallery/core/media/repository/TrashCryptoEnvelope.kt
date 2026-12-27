@@ -66,7 +66,12 @@ private object AndroidTrashMasterKeyProvider : TrashMasterKeyProvider {
 }
 
 internal object TrashCryptoEnvelope {
-    const val DEFAULT_TRASH_QUOTA_BYTES = 1_073_741_824L // 1 GiB
+    const val DEFAULT_TRASH_QUOTA_BYTES = 1_073_741_824L // 1 GiB minimum default
+    const val MAX_TRASH_QUOTA_BYTES = 17_179_869_184L // 16 GiB upper cap
+    const val MIN_TRASH_FREE_BUFFER_BYTES = 524_288L // 512 KiB
+    const val LARGE_TRASH_FREE_BUFFER_BYTES = 134_217_728L // 128 MiB
+    const val LARGE_MEDIA_THRESHOLD_BYTES = 52_428_800L // 50 MiB
+    const val MAX_INLINE_VIDEO_THUMB_DECRYPT_BYTES = 67_108_864L // 64 MiB
     const val DEFAULT_TRASH_RETENTION_DAYS = 30
 
     private val ENVELOPE_MAGIC = byteArrayOf('N'.code.toByte(), 'Z'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte())
@@ -378,6 +383,30 @@ internal object TrashCryptoEnvelope {
         }
         return file.delete()
     }
+
+    fun sidecarThumbFileFor(trashFile: File): File = File("${trashFile.absolutePath}.thumb")
+
+    fun computeTrashQuotaBytes(totalStorageBytes: Long, overrideBytes: Long? = null): Long {
+        if (overrideBytes != null) return overrideBytes
+        if (totalStorageBytes <= 0L) return DEFAULT_TRASH_QUOTA_BYTES
+        return (totalStorageBytes / 4L).coerceIn(DEFAULT_TRASH_QUOTA_BYTES, MAX_TRASH_QUOTA_BYTES)
+    }
+
+    fun computeRequiredFreeBufferBytes(batchBytes: Long): Long = if (batchBytes >= LARGE_MEDIA_THRESHOLD_BYTES) {
+        LARGE_TRASH_FREE_BUFFER_BYTES
+    } else {
+        MIN_TRASH_FREE_BUFFER_BYTES
+    }
+
+    fun queryTotalBytes(dir: File): Long = runCatching {
+        dir.mkdirs()
+        val statBytes = StatFs(dir.absolutePath).totalBytes
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true) && statBytes == 0L) {
+            dir.totalSpace.takeIf { it > 0L } ?: 0L
+        } else {
+            statBytes
+        }
+    }.getOrDefault(0L)
 
     fun queryAvailableBytes(dir: File): Long = runCatching {
         dir.mkdirs()

@@ -175,9 +175,13 @@ object PeopleClusteringEngine {
     private const val FULL_RANGE_INPUT_SIZE = 192f
     private const val FULL_RANGE_ANCHOR_COUNT = 2304
     private const val FULL_RANGE_GRID_SIZE = 48
-    private const val DEFAULT_SCORE_THRESHOLD = 0.60f
+    const val DEFAULT_SCORE_THRESHOLD = 0.55f
     private const val DEFAULT_NMS_IOU_THRESHOLD = 0.30f
+    const val DEFAULT_MAX_FACES = 24
+    const val MIN_FACE_BOX_FRACTION = 0.025f
     const val DEFAULT_FACE_MATCH_THRESHOLD = 0.60f
+    const val AUTO_MERGE_CLUSTER_THRESHOLD = 0.72f
+    private val DEFAULT_PERSON_NAME_REGEX = Regex("^Person \\d+$")
 
     private val shortRangeAnchors: Array<FloatArray> by lazy { generateBlazeFaceShortRangeAnchors() }
     private val fullRangeAnchors: Array<FloatArray> by lazy { generateBlazeFaceFullRangeAnchors() }
@@ -216,7 +220,7 @@ object PeopleClusteringEngine {
         classificators: Array<FloatArray>,
         scoreThreshold: Float = DEFAULT_SCORE_THRESHOLD,
         iouThreshold: Float = DEFAULT_NMS_IOU_THRESHOLD,
-        maxFaces: Int = 10,
+        maxFaces: Int = DEFAULT_MAX_FACES,
         letterboxPadX: Float = 0f,
         letterboxPadY: Float = 0f
     ): List<DetectedFaceBox> {
@@ -244,7 +248,9 @@ object PeopleClusteringEngine {
             val top = unprojectY(cy - h / 2f)
             val right = unprojectX(cx + w / 2f)
             val bottom = unprojectY(cy + h / 2f)
-            if (right <= left || bottom <= top) continue
+            val boxW = right - left
+            val boxH = bottom - top
+            if (boxW < MIN_FACE_BOX_FRACTION || boxH < MIN_FACE_BOX_FRACTION) continue
 
             val hasKeypoints = reg.size >= 12
             val rightEye = if (hasKeypoints) {
@@ -359,6 +365,105 @@ object PeopleClusteringEngine {
             noseTip = if (noseW > 0f) FaceKeypoint(noseX / noseW, noseY / noseW) else null,
             mouthCenter = if (mouthW > 0f) FaceKeypoint(mouthX / mouthW, mouthY / mouthW) else null
         )
+    }
+
+    data class ClusterCentroidEntry(
+        val clusterId: Long,
+        val name: String,
+        val isHidden: Boolean,
+        val centroid: FloatArray,
+        val faceCount: Int
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ClusterCentroidEntry) return false
+            return clusterId == other.clusterId &&
+                name == other.name &&
+                isHidden == other.isHidden &&
+                faceCount == other.faceCount &&
+                centroid.contentEquals(other.centroid)
+        }
+
+        override fun hashCode(): Int {
+            var result = clusterId.hashCode()
+            result = 31 * result + name.hashCode()
+            result = 31 * result + isHidden.hashCode()
+            result = 31 * result + faceCount
+            result = 31 * result + centroid.contentHashCode()
+            return result
+        }
+    }
+
+    fun isDefaultPersonClusterName(name: String): Boolean = DEFAULT_PERSON_NAME_REGEX.matches(name.trim())
+
+    /**
+     * Scores a detected face for centroid weighting so sharp, large, frontal faces anchor
+     * person clusters more strongly than tiny, profile, or motion-blurred detections.
+     */
+    fun computeFaceQualityWeight(box: DetectedFaceBox, sharpnessScore: Double? = null): Float {
+        val confFactor = box.confidence.coerceIn(0.4f, 1.0f)
+        val area = ((box.right - box.left) * (box.bottom - box.top)).coerceAtLeast(0f)
+        val sizeFactor = (sqrt(area) / 0.18f).coerceIn(0.35f, 1.15f)
+        val frontalFactor = computeFrontalSymmetryFactor(box)
+        val sharpFactor = if (sharpnessScore != null && sharpnessScore >= 0.0) {
+            (sharpnessScore.toFloat() / 120f).coerceIn(0.55f, 1.15f)
+        } else {
+            1.0f
+        }
+        return (confFactor * sizeFactor * frontalFactor * sharpFactor).coerceIn(0.25f, 2.0f)
+    }
+
+    private fun computeFrontalSymmetryFactor(box: DetectedFaceBox): Float {
+        val rEye = box.rightEye ?: return 1.0f
+        val lEye = box.leftEye ?: return 1.0f
+        val nose = box.noseTip ?: return 1.0f
+        val minEyeX = min(rEye.x, lEye.x)
+        val maxEyeX = max(rEye.x, lEye.x)
+        val span = maxEyeX - minEyeX
+        if (span <= 0.005f) return 1.0f
+        val eyeCenterX = (minEyeX + maxEyeX) * 0.5f
+        val offsetRatio = (kotlin.math.abs(nose.x - eyeCenterX) / span).coerceIn(0f, 1.5f)
+        return (1.1f - offsetRatio * 0.55f).coerceIn(0.45f, 1.1f)
+    }
+
+    /**
+     * Finds safe `(sourceClusterId to targetClusterId)` merge pairs among default auto-named
+     * (`"Person N"`) visible clusters whose centroids meet [similarityThreshold].
+     * Never auto-merges user-renamed or hidden clusters.
+     */
+    fun findUnnamedMergePairs(
+        clusters: List<ClusterCentroidEntry>,
+        similarityThreshold: Float = AUTO_MERGE_CLUSTER_THRESHOLD
+    ): List<Pair<Long, Long>> {
+        val eligible = clusters
+            .filter { !it.isHidden && isDefaultPersonClusterName(it.name) && it.centroid.isNotEmpty() && it.faceCount > 0 }
+            .sortedWith(compareByDescending<ClusterCentroidEntry> { it.faceCount }.thenBy { it.clusterId })
+        if (eligible.size < 2) return emptyList()
+
+        val mergedInto = mutableMapOf<Long, Long>()
+        fun findRoot(id: Long): Long {
+            var cur = id
+            while (true) {
+                val parent = mergedInto[cur] ?: return cur
+                cur = parent
+            }
+        }
+
+        val pairs = mutableListOf<Pair<Long, Long>>()
+        for (i in eligible.indices) {
+            val primary = eligible[i]
+            if (findRoot(primary.clusterId) != primary.clusterId) continue
+            for (j in i + 1 until eligible.size) {
+                val candidate = eligible[j]
+                if (findRoot(candidate.clusterId) != candidate.clusterId) continue
+                val sim = MlVectorMath.cosineSimilarity(primary.centroid, candidate.centroid)
+                if (sim >= similarityThreshold) {
+                    mergedInto[candidate.clusterId] = primary.clusterId
+                    pairs.add(candidate.clusterId to primary.clusterId)
+                }
+            }
+        }
+        return pairs
     }
 
     /**

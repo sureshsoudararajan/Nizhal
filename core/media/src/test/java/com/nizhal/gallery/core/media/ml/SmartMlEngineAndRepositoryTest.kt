@@ -400,6 +400,85 @@ class SmartMlEngineAndRepositoryTest {
         assertTrue(clusterDao.getAllClustersSync().isEmpty())
     }
 
+    @Test
+    fun enhancedFaceDetectionQualityWeightingAlignmentAndUnnamedConsolidationWork() {
+        // 1) Tiny degenerate box (< 2.5% fraction) rejected; group photo cap supports > 10 faces
+        val regressors = Array(2304) { FloatArray(16) }
+        val classificators = Array(2304) { FloatArray(1) { -10f } }
+        // Tiny noise box at anchor 0
+        classificators[0][0] = 6f
+        regressors[0][2] = 2f
+        regressors[0][3] = 2f
+        // 15 well-separated valid faces across the 48x48 grid
+        for (idx in 0 until 15) {
+            val anchorIdx = (idx / 4) * 10 * 48 + (idx % 4) * 10 + 48 * 2 + 2
+            classificators[anchorIdx][0] = 5f
+            regressors[anchorIdx][2] = 24f
+            regressors[anchorIdx][3] = 24f
+        }
+        val detected = PeopleClusteringEngine.decodeBlazeFaceDetections(regressors, classificators)
+        assertEquals(15, detected.size)
+
+        // 2) Quality weighting favors large sharp frontal face over tiny blurry profile
+        val sharpFrontal = DetectedFaceBox(
+            left = 0.3f,
+            top = 0.2f,
+            right = 0.6f,
+            bottom = 0.6f,
+            confidence = 0.95f,
+            rightEye = FaceKeypoint(0.38f, 0.35f),
+            leftEye = FaceKeypoint(0.52f, 0.35f),
+            noseTip = FaceKeypoint(0.45f, 0.43f)
+        )
+        val tinyProfile = DetectedFaceBox(
+            left = 0.1f,
+            top = 0.1f,
+            right = 0.15f,
+            bottom = 0.15f,
+            confidence = 0.60f,
+            rightEye = FaceKeypoint(0.11f, 0.12f),
+            leftEye = FaceKeypoint(0.14f, 0.12f),
+            noseTip = FaceKeypoint(0.16f, 0.13f)
+        )
+        val wGood = PeopleClusteringEngine.computeFaceQualityWeight(sharpFrontal, sharpnessScore = 180.0)
+        val wWeak = PeopleClusteringEngine.computeFaceQualityWeight(tinyProfile, sharpnessScore = 25.0)
+        assertTrue("Expected frontal sharp weight ($wGood) > tiny profile weight ($wWeak)", wGood > wWeak * 2f)
+
+        // 3) Swapped eye keypoints stay upright (small angle instead of ~180 deg) and mouth adjusts scale
+        val swappedWithMouth = DetectedFaceBox(
+            left = 0.2f,
+            top = 0.2f,
+            right = 0.8f,
+            bottom = 0.8f,
+            confidence = 0.9f,
+            rightEye = FaceKeypoint(0.6f, 0.38f),
+            leftEye = FaceKeypoint(0.4f, 0.38f),
+            mouthCenter = FaceKeypoint(0.5f, 0.58f)
+        )
+        val params = MlTfliteInferenceEngine.computeFaceAlignmentParams(1000, 1000, swappedWithMouth, 112)
+        assertNotNull(params)
+        assertEquals(0f, params!!.angleDeg, 0.1f)
+
+        // 4) Flip-TTA combiner returns L2-normalized vector
+        val combined = MlTfliteInferenceEngine.combineFlippedEmbeddings(
+            floatArrayOf(1f, 0f, 0f),
+            floatArrayOf(0f, 1f, 0f)
+        )
+        assertEquals(1f, MlVectorMath.dotProduct(combined, combined), 1e-4f)
+
+        // 5) Unnamed consolidation merges duplicate "Person N" clusters, never renamed or hidden clusters
+        val pairs = PeopleClusteringEngine.findUnnamedMergePairs(
+            listOf(
+                PeopleClusteringEngine.ClusterCentroidEntry(1L, "Person 1", false, floatArrayOf(1f, 0f, 0f), 5),
+                PeopleClusteringEngine.ClusterCentroidEntry(2L, "Person 2", false, floatArrayOf(0.95f, 0.31f, 0f), 2),
+                PeopleClusteringEngine.ClusterCentroidEntry(3L, "Alice", false, floatArrayOf(1f, 0f, 0f), 10),
+                PeopleClusteringEngine.ClusterCentroidEntry(4L, "Person 4", true, floatArrayOf(1f, 0f, 0f), 3),
+                PeopleClusteringEngine.ClusterCentroidEntry(5L, "Person 5", false, floatArrayOf(0f, 1f, 0f), 4)
+            )
+        )
+        assertEquals(listOf(2L to 1L), pairs)
+    }
+
     private fun createSmartRepo(mediaItems: List<MediaItem>, vaultUnlocked: Boolean, onVaultQuery: () -> Unit): SmartMediaRepository {
         val fakeRepo = object : MediaRepository {
             private val flow = MutableStateFlow(mediaItems)
