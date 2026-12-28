@@ -34,7 +34,7 @@ robolectric = "4.18.1"
 paging = "3.4.2"
 cyclonedx = "3.6.1"
 detekt = "2.0.0-alpha.8"
-ktlint = "14.2.0"
+ktlint = "15.0.1"
 
 [libraries]
 # Core
